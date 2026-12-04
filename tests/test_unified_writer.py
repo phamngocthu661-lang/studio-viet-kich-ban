@@ -506,3 +506,138 @@ def test_padre_mx_v52_seeds_and_both_channels_empty_cluster_guards(isolated_writ
         hdr = {"X-Studio-Channel": ck}
         assert client.post("/api/cluster/run", headers=hdr, json={}).status_code == 400
         assert client.post("/api/cluster/check-outlines", headers=hdr, json={}).status_code == 400
+
+
+def test_nhat_drama_title_engine_pushed_ideas_bypass_story_card_gate(isolated_writer_env, monkeypatch: pytest.MonkeyPatch):
+    """
+    Hồi quy bug v2.1.5: Khi cài đặt sạch thiếu channels/nhat_drama/config.json, require_story_card()
+    mặc định là True khiến tiêu đề đẩy từ Tab 3 Kho Tiêu Đề (N0001..) bị chặn StoryCardError.
+    Phải cho phép các ý tưởng hợp lệ từ Tab 3 chạy STEP 3 Dàn Ý, trong khi vẫn chặn ý tưởng nhập tay trơn.
+    """
+    from channels.nhat_drama.backend import adas_script_engine as nhat_adas_mod
+    from channels.nhat_drama.backend.story_diversity import StoryCardError
+
+    app, _, tmp_path = isolated_writer_env
+    ctx = app.state.contexts["nhat_drama"]
+    engine = ctx["adas_engine"]
+    title_eng = ctx["title_engine"]
+    sb = tmp_path / "nhat_drama"
+
+    # Cô lập TitleResearchService & CGProjectManager vào tmp_path
+    title_eng.history_dir = sb / "lich_su_truyen"
+    title_eng.archive_file = sb / "lich_su_truyen" / "title_archive.json"
+    title_eng.batches_dir = sb / "lich_su_truyen" / "batches_tieu_de"
+    title_eng.batches_dir.mkdir(parents=True, exist_ok=True)
+    title_eng.config_file = sb / "config.json"
+    title_eng._archive = title_eng._load_archive()
+
+    engine.cg_project_manager.config_file = sb / "config.json"
+    engine.cg_project_manager.registry_file = sb / "lich_su_truyen" / "chatgpt_projects_registry.json"
+    engine.cg_project_manager._state = engine.cg_project_manager._load_registry_from_disk()
+
+    # 1. Xác nhận máy khách sạch (chưa có config.json) -> require_story_card() mặc định trả về True
+    clean_dummy = type("DummyCleanRoot", (), {"root_dir": sb})()
+    assert nhat_adas_mod.ADASScriptEngine.require_story_card(clean_dummy) is True
+    monkeypatch.setattr(engine, "require_story_card", lambda: True)
+
+    # 2. Đẩy 1 tiêu đề hợp lệ từ Kho Tiêu Đề Tab 3 sang Danh sách ý tưởng -> N0001
+    title_eng._archive["items"]["ST-TEST-001"] = {
+        "story_id": "ST-TEST-001",
+        "batch_id": "BATCH-TEST-01",
+        "title_ja": "定年後、義母が隠していた一通の預金通帳の真実",
+        "title_vi": "Sau nghỉ hưu, sự thật về cuốn sổ tiết kiệm mẹ chồng giấu kín",
+        "mini_outline_vi": "Nhân vật phát hiện sổ tiết kiệm cùng bức thư cũ hé lộ ân nghĩa năm xưa.",
+        "status": "APPROVED",
+        "pillar": "secret_gratitude",
+        "style_id": "S03",
+        "mechanism_id": "found_object",
+        "seed_card_id": "S00001",
+        "seed_category": "A",
+        "seed_elements_brief": "Sổ tiết kiệm cũ + thư viết tay",
+        "fingerprint": {},
+    }
+    push_res = title_eng.push_titles_to_outlines(["ST-TEST-001"], run_outlines_now=False)
+    assert push_res["ok"] is True
+    assert push_res["ma_ids"] == ["N0001"]
+    ideas_after_push = engine.load_saved_ideas()
+    n1_idea = next(it for it in ideas_after_push if it["ma_id"] == "N0001")
+    assert n1_idea["seed_card_id"] == "S00001"
+    assert (engine.projects_dir / "N0001" / "title_handoff_22_fields.txt").exists()
+
+    # 3. Thêm 1 ý tưởng N0002 kiểu đã đẩy trước khi cập nhật (không có seed_card_id, chỉ có title_engine_story_id)
+    #    và 1 ý tưởng MANUAL01 nhập tay không thẻ, không nguồn Kho Tiêu Đề
+    (engine.projects_dir / "N0002").mkdir(parents=True, exist_ok=True)
+    (engine.projects_dir / "N0002" / "title_handoff_22_fields.txt").write_text("LOCKED_TITLE: テストタイトル2\n", encoding="utf-8")
+    (engine.projects_dir / "MANUAL01").mkdir(parents=True, exist_ok=True)
+    engine.save_ideas_list(
+        ideas_after_push
+        + [
+            {
+                "ma_id": "N0002",
+                "draft_title_ja": "60歳の誕生日に娘が黙って差し出した古い鍵の理由",
+                "locked_title": "60歳の誕生日に娘が黙って差し出した古い鍵の理由",
+                "title_engine_story_id": "ST-LEGACY-002",
+                "title_engine_batch_id": "BATCH-OLD",
+                "title_handoff_context": "LOCKED_TITLE: 60歳の誕生日に娘が黙って差し出した古い鍵の理由",
+                "needs_manual_approval": True,
+                "approved_for_script": False,
+                "has_outline": False,
+                "status": "SAVED",
+            },
+            {
+                "ma_id": "MANUAL01",
+                "draft_title_ja": "Tiêu đề nhập tay chưa qua kiểm trùng",
+                "has_outline": False,
+                "status": "SAVED",
+            },
+        ]
+    )
+
+    class FakeChatGPTWebSession:
+        def __init__(self, project_id="", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+            self.project_id = project_id
+            self.acc_id = acc_id or "acc_1"
+            self.port = 9222
+            self.cfg = {"label": f"Mock-{self.acc_id}", "port": 9222}
+            self.cg_project_url = cg_project_url
+
+        def open_session_tab(self, force_new_chat=False, lock_thinking_medium=True):
+            return True
+
+        def create_project_only_on_chatgpt(self, project_name="ProjTest", should_stop_cb=None):
+            return {
+                "cg_project_id": "g-p-testmock01",
+                "project_url": "https://chatgpt.com/g/g-p-testmock01/project",
+                "project_name": project_name,
+            }
+
+        def set_project_url(self, url):
+            self.cg_project_url = url
+
+        def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+            return True
+
+        def send_prompt_and_wait(self, prompt, step_label="", timeout_sec=600, progress_cb=None, should_stop_cb=None):
+            assert "LOCKED_TITLE" in prompt or "STORY" in prompt or len(prompt) > 50
+            return "STORY BIBLE\nLOGIC LEDGER\n" + ("感動的な家族の物語と論理構成。" * 250)
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+    monkeypatch.setattr(nhat_adas_mod, "ChatGPTWebSession", FakeChatGPTWebSession)
+    monkeypatch.setattr(nhat_adas_mod, "select_best_available_account", lambda *a, **kw: "acc_1")
+    monkeypatch.setattr(engine, "_acquire_acc_tab_slot", lambda acc_id="acc_1": 1)
+    monkeypatch.setattr(engine, "_release_acc_tab_slot", lambda *a, **kw: None)
+
+    # 4. Cả N0001 (mới đẩy) lẫn N0002 (đẩy trước khi fix) đều phải chạy STEP 3 Dàn Ý thành công
+    res1 = engine.run_single_idea_pipeline_sync("N0001", auto_produce_video=False, only_outline=True)
+    assert res1["has_outline"] is True
+    assert (engine.projects_dir / "N0001" / "step3_architecture.txt").exists()
+
+    res2 = engine.run_single_idea_pipeline_sync("N0002", auto_produce_video=False, only_outline=True)
+    assert res2["has_outline"] is True
+    assert (engine.projects_dir / "N0002" / "step3_architecture.txt").exists()
+
+    # 5. Ý tưởng nhập tay trơn MANUAL01 vẫn phải bị chặn StoryCardError
+    with pytest.raises(StoryCardError):
+        engine.run_single_idea_pipeline_sync("MANUAL01", auto_produce_video=False, only_outline=True)

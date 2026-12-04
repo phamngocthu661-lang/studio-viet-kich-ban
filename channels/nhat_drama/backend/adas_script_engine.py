@@ -4741,6 +4741,40 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         except (OSError, ValueError):
             return True
 
+    def is_verified_title_engine_or_existing_idea(
+        self,
+        idea: Optional[Dict[str, Any]],
+        proj_dir: Optional[Path] = None,
+    ) -> bool:
+        """
+        Kiểm tra ý tưởng có nguồn gốc chống trùng hợp lệ để cho phép chạy STEP 3 Dàn Ý / Kịch bản:
+        - Từ Kho 50 Tiêu Đề (Tab 3 `push_titles_to_outlines`): mang `title_engine_story_id`,
+          `title_handoff_context`, `seed_card_id`, `title_engine_batch_id` hoặc file `title_handoff_22_fields.txt`.
+        - Hoặc dự án đã có file trung gian/viết dở (`step2_title_thumbnail.txt`, `step3_architecture.txt`, `part_a.txt`).
+        """
+        if not isinstance(idea, dict):
+            return False
+        if any(
+            str(idea.get(k) or "").strip()
+            for k in (
+                "title_engine_story_id",
+                "title_handoff_context",
+                "seed_card_id",
+                "title_engine_batch_id",
+            )
+        ):
+            return True
+        if proj_dir is not None:
+            for fname in (
+                "title_handoff_22_fields.txt",
+                "step2_title_thumbnail.txt",
+                "step3_architecture.txt",
+                "part_a.txt",
+            ):
+                if (proj_dir / fname).exists():
+                    return True
+        return False
+
     def card_block_reason(self, idea: Optional[Dict[str, Any]]) -> str:
         """Lý do kịch bản có Thẻ truyện chưa được render ("" = được phép). Kịch bản cũ không có thẻ không bị ảnh hưởng."""
         if not story_div.is_card_idea(idea):
@@ -5364,9 +5398,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         card_mode = story_div.is_card_idea(idea)
         if card_mode:
             story_div.card_of(idea)  # thẻ lỗi hoặc khác phiên bản kho -> dừng trước khi mở ChatGPT
-        elif self.require_story_card() and not any(
-            (proj_dir / f).exists() for f in ("step2_title_thumbnail.txt", "part_a.txt")
-        ):
+        elif self.require_story_card() and not self.is_verified_title_engine_or_existing_idea(idea, proj_dir):
             raise StoryCardError(
                 f"[{ma_id}] Ý tưởng này chưa có Thẻ truyện nên không thể bảo đảm không trùng. "
                 "Hãy tạo tiêu đề bằng nút 'Tự Tạo Tiêu Đề Chống Trùng'."
