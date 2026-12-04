@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-04 18:53",
-  "changelog": "Fix Windows Batch delayed expansion va escape dau & trong Cap_Nhat_Ca_2_App.bat va Cap_Nhat_Nhanh.bat"
+  "released_at": "2026-12-04 18:57",
+  "changelog": "Dung ping delay on dinh thay timeout trong batch updater"
 }

@@ -100,7 +100,7 @@ echo.
 echo [2/4] Chu ky hop le 100%%! Dang tat sach cac ung dung dang chay...
 powershell -NoProfile -Command "foreach ($p in @(8900,8899)) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -in @('python.exe','pythonw.exe') -and ($_.CommandLine -like '*STUDIO_VIET_KICH_BAN*main.py*' -or $_.CommandLine -like '*STUDIO_RENDER_TONG_HOP*main.py*')) -or ($_.Name -in @('chrome.exe','msedge.exe') -and ($_.CommandLine -like '*--app=http://127.0.0.1:8900*' -or $_.CommandLine -like '*--app=http://127.0.0.1:8899*' -or $_.CommandLine -like '*Studio_Viet_Kich_Ban_Tong_Hop_UI*' -or $_.CommandLine -like '*Studio_Render_Tong_Hop_UI*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 for %%I in (run.exe ffmpeg.exe ffprobe.exe yt-dlp.exe) do taskkill /F /IM %%I /T >nul 2>&1
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 
 echo [3/4] Dang cai dat ma nguon moi (giu nguyen 100%% du lieu va cau hinh)...
 if not defined APP1_DIR goto :INSTALL_APP2

@@ -52,7 +52,7 @@ if errorlevel 1 goto :ERR_FAIL
 
 echo [2/4] Dang tat Studio Viet Kich Ban (Port 8900)...
 powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 8900 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -in @('python.exe','pythonw.exe') -and $_.CommandLine -like '*STUDIO_VIET_KICH_BAN*main.py*') -or ($_.Name -in @('chrome.exe','msedge.exe') -and ($_.CommandLine -like '*--app=http://127.0.0.1:8900*' -or $_.CommandLine -like '*Studio_Viet_Kich_Ban_Tong_Hop_UI*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
-timeout /t 2 /nobreak >nul
+ping -n 3 127.0.0.1 >nul
 
 echo [3/4] Dang cai dat ma nguon moi...
 "%PY_EXE%" -B -I "%ORIG_DIR%\shared\shared_ota.py" install --package "%SRC_DIR%" --root "%ORIG_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
