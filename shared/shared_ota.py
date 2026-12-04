@@ -82,6 +82,7 @@ DEFAULT_PROTECTED_NAMES: Tuple[str, ...] = (
     "voicestudio",
     "bin",
     "assets",
+    "cache",
     "logs",
     "admin_keygen",
     "config",
@@ -148,6 +149,7 @@ _PROTECTED_SUFFIXES: Tuple[str, ...] = (
     ".pyc",
     ".pyo",
     ".tsv",
+    ".nut",
 )
 
 _update_check_cache: Dict[str, Dict[str, Any]] = {}

@@ -22,6 +22,7 @@ def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     for rel in (
         "config.json",
         "channels/nhat_drama/config.json",
+        "channels/nhat_drama/storage_paths.json",
         "channels/nhat_drama/saved_ideas.json",
         "channels/padre_mx/config.json",
         "channels/padre_mx/lich_su_truyen/saved_ideas.json",

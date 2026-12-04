@@ -1070,6 +1070,11 @@ class ADASScriptEngine:
             pass
 
     def _sync_storage_paths_to_pipeline(self):
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from shared.shared_paths import is_temp_or_test_path
+
         if self.video_pipeline is not None:
             try:
                 self.video_pipeline.projects_dir = self.projects_dir
@@ -1079,6 +1084,8 @@ class ADASScriptEngine:
                 self.video_pipeline.use_ssd_staging = self.use_ssd_staging
             except Exception:
                 pass
+        if is_temp_or_test_path(self.projects_dir) or "PYTEST_CURRENT_TEST" in os.environ:
+            return
         try:
             for root_sp in (self.root_dir / "storage_paths.json", self.root_dir / "app" / "storage_paths.json"):
                 if root_sp.parent.exists():
@@ -1106,6 +1113,11 @@ class ADASScriptEngine:
         2. `final_video_dir`: Nơi Chứa Video Cuối (Ổ lưu MP4 hoàn chỉnh sau khi Render trên SSD xong).
         3. `ssd_staging_dir`: Ổ SSD Render Tạm (Scratch Disk NVMe tốc độ cao).
         """
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from shared.shared_paths import resolve_portable_dir
+
         appdata_dir = self._get_persistent_appdata_dir()
         sp_file = appdata_dir / "storage_paths.json"
         cfg_file = self.root_dir / "config.json"
@@ -1124,32 +1136,18 @@ class ADASScriptEngine:
         default_proj = (self.root_dir / default_proj_name).resolve()
         self.skip_thumbnail_generation = bool(raw_cfg.get("skip_thumbnail_generation", False))
         proj_str = str(raw_cfg.get("projects_dir") or "").strip()
-        if proj_str:
-            try:
-                self.projects_dir = self._normalize_projects_folder_path(proj_str)
-            except Exception:
-                self.projects_dir = default_proj
-        else:
+        resolved_proj = resolve_portable_dir(proj_str, default_proj)
+        try:
+            self.projects_dir = self._normalize_projects_folder_path(str(resolved_proj))
+        except Exception:
             self.projects_dir = default_proj
 
         final_str = str(raw_cfg.get("final_video_dir") or "").strip()
-        if final_str:
-            try:
-                self.final_video_dir = Path(final_str).resolve()
-            except Exception:
-                self.final_video_dir = self.projects_dir
-        else:
-            self.final_video_dir = self.projects_dir
+        self.final_video_dir = resolve_portable_dir(final_str, self.projects_dir)
 
         ssd_str = str(raw_cfg.get("ssd_staging_dir") or "").strip()
         default_ssd = appdata_dir / "SSD_Render_Staging"
-        if ssd_str:
-            try:
-                self.ssd_staging_dir = Path(ssd_str).resolve()
-            except Exception:
-                self.ssd_staging_dir = default_ssd
-        else:
-            self.ssd_staging_dir = default_ssd
+        self.ssd_staging_dir = resolve_portable_dir(ssd_str, default_ssd)
 
         self.use_ssd_staging = bool(raw_cfg.get("use_ssd_staging", True))
 
@@ -1426,6 +1424,13 @@ class ADASScriptEngine:
         Tuyệt đối KHÔNG tự động copy ngầm các thư mục dự án cũ từ thư mục khác sang `projects/` để đảm bảo
         khi người dùng xóa hết folder trong `projects/`, ứng dụng luôn phản ánh đúng 100% trạng thái thực tế của `projects/`.
         """
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from shared.shared_paths import is_temp_or_test_path
+
+        if is_temp_or_test_path(self.projects_dir) or "PYTEST_CURRENT_TEST" in os.environ:
+            return
         appdata_dir = self._get_persistent_appdata_dir()
         reg_file = appdata_dir / "projects_dirs_registry.json"
         known_dirs: List[str] = []

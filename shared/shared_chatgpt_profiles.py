@@ -30,7 +30,13 @@ _DEFAULT_LEASE_TTL_SEC = 1800.0
 
 def get_shared_chatgpt_root() -> Path:
     env_dir = (os.environ.get("STUDIO_SHARED_CHATGPT_DIR") or "").strip()
-    root = Path(env_dir) if env_dir else Path(r"D:\STUDIO_CHATGPT_PROFILES")
+    if env_dir:
+        root = Path(env_dir)
+    elif Path("D:/").exists():
+        root = Path(r"D:\STUDIO_CHATGPT_PROFILES")
+    else:
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        root = Path(local_app) / "StudioTongHop" / "STUDIO_CHATGPT_PROFILES"
     try:
         root.mkdir(parents=True, exist_ok=True)
     except Exception:

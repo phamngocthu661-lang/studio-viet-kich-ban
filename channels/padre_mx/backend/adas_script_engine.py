@@ -100,21 +100,39 @@ class ADASScriptEngine:
         }
 
     def _apply_storage_paths_from_config(self) -> None:
+        import os
+        import sys
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from shared.shared_paths import resolve_portable_dir
+
+        default_proj = (self.root_dir / "projects_kho").resolve()
         if self.config_file.exists():
             try:
                 cfg = json.loads(self.config_file.read_text(encoding="utf-8-sig"))
                 p_dir = str(cfg.get("projects_dir") or "").strip()
                 if p_dir:
-                    self.projects_dir = Path(p_dir).resolve()
+                    resolved = resolve_portable_dir(p_dir, default_proj)
+                    self.projects_dir = resolved
                     self.projects_dir.mkdir(parents=True, exist_ok=True)
             except Exception:
                 pass
 
     def set_storage_paths(self, projects_dir: Optional[str] = None) -> None:
+        import os
+        import sys
+        repo_root = Path(__file__).resolve().parents[3]
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        from shared.shared_paths import is_temp_or_test_path
+
         if projects_dir:
             target = Path(projects_dir).resolve()
             target.mkdir(parents=True, exist_ok=True)
             self.projects_dir = target
+            if is_temp_or_test_path(target) or "PYTEST_CURRENT_TEST" in os.environ:
+                return
             cfg: Dict[str, Any] = {}
             if self.config_file.exists():
                 try:

@@ -81,3 +81,6 @@ CODE_PROGRESS.md
 _ota_backup/
 _ota_update_tmp/
 CACHEDIR.TAG
+cache/
+channels/*/cache/
+*.nut

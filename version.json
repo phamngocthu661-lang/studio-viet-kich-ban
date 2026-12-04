@@ -1,6 +1,6 @@
 {
-  "version": "V2.1.3-UNIFIED",
-  "build_number": 213,
+  "version": "V2.1.4-UNIFIED",
+  "build_number": 214,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-04 20:35",
-  "changelog": "Sua loi V5.2 seeds, empty cluster guard, window-closed Unified Host va favicon"
+  "released_at": "2026-12-04 21:09",
+  "changelog": "Sua portable launcher, shared_paths, sibling Writer dirs va test thuc te"
 }

@@ -26,6 +26,62 @@ os.environ.pop("https_proxy", None)
 os.environ["NO_PROXY"] = "127.0.0.1,localhost"
 os.environ["no_proxy"] = "127.0.0.1,localhost"
 
+
+def _ensure_preferred_python_runtime() -> None:
+    """Tự chuyển sang Python đã cài đủ fastapi/uvicorn/websockets nếu chạy nhầm Python thiếu gói."""
+    if os.environ.get("STUDIO_PYTHON_SWITCHED") == "1":
+        return
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    candidates = []
+    pf = ROOT_DIR / "python_path.txt"
+    if pf.exists():
+        try:
+            saved = pf.read_text(encoding="utf-8").strip().strip('"')
+            if saved and os.path.exists(saved):
+                candidates.append(saved)
+        except Exception:
+            pass
+    for std_py in (
+        str(ROOT_DIR / ".venv" / "Scripts" / "python.exe"),
+        str(ROOT_DIR / "venv" / "Scripts" / "python.exe"),
+        os.path.join(local_app, "Programs", "Python", "Python311", "python.exe"),
+        os.path.join(local_app, "Programs", "Python", "Python312", "python.exe"),
+        r"C:\Program Files\Python311\python.exe",
+    ):
+        if os.path.exists(std_py) and std_py not in candidates:
+            candidates.append(std_py)
+
+    cur_exe = os.path.normcase(os.path.abspath(sys.executable))
+    try:
+        import fastapi  # noqa: F401
+        import uvicorn  # noqa: F401
+        return
+    except Exception:
+        pass
+
+    for cand in candidates:
+        if os.path.normcase(os.path.abspath(cand)) == cur_exe:
+            return
+        try:
+            chk = subprocess.run(
+                [cand, "-c", "import fastapi, uvicorn"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+            if chk.returncode == 0:
+                env = os.environ.copy()
+                env["STUDIO_PYTHON_SWITCHED"] = "1"
+                res = subprocess.run([cand, str(Path(__file__).resolve()), *sys.argv[1:]], env=env)
+                raise SystemExit(res.returncode)
+        except SystemExit:
+            raise
+        except Exception:
+            continue
+
+
+_ensure_preferred_python_runtime()
+
 PORT = 8900
 URL = f"http://127.0.0.1:{PORT}"
 UI_PROFILE_DIR = (
