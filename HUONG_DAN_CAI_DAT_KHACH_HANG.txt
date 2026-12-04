@@ -1,0 +1,41 @@
+================================================================================
+   HƯỚNG DẪN CÀI ĐẶT & SỬ DỤNG — STUDIO VIẾT KỊCH BẢN TỔNG HỢP (CỔNG 8900)
+================================================================================
+
+BƯỚC 1: GIẢI NÉN ĐÚNG CÁCH
+--------------------------------------------------------------------------------
+- Giải nén toàn bộ file "STUDIO_Viet_Kich_Ban_Tong_Hop_Bo_Cai.zip" ra ổ đĩa
+  (Khuyên dùng ổ D:\ hoặc E:\, ví dụ: D:\STUDIO_VIET_KICH_BAN).
+- Mẹo dùng chung với App Render: Nên đặt 2 thư mục cạnh nhau cùng cấp trên
+  cùng một ổ đĩa (VD: D:\STUDIO_VIET_KICH_BAN và D:\STUDIO_RENDER_TONG_HOP) để
+  App Render tự động nhận nút "Nạp Kịch Bản 1-Chạm" và nút cập nhật chung.
+
+BƯỚC 2: CÀI ĐẶT MÔI TRƯỜNG LẦN ĐẦU (1-CLICK SETUP)
+--------------------------------------------------------------------------------
+- Bấm đúp vào file:  Cai_Dat_May_Moi.bat
+- Script sẽ tự động:
+  1. Gỡ chặn bảo mật file tải từ Internet (Windows Smart App Control).
+  2. Tự động tải & cài Python 3.11.9 nếu máy chưa có.
+  3. Cài đủ toàn bộ thư viện viết kịch bản, ChatGPT/Gemini CDP, OTA Ed25519
+     (rất nhẹ, chỉ mất khoảng 15–30 giây).
+
+BƯỚC 3: MỞ ỨNG DỤNG & KÍCH HOẠT KEY DÙNG CHUNG
+--------------------------------------------------------------------------------
+- Từ các lần sau, bấm đúp vào:  Studio_Viet_Kich_Ban.exe
+  (hoặc Chay_Viet_Kich_Ban_Tong_Hop.bat).
+- Khi mở lần đầu, màn hình khóa bản quyền sẽ hiện Mã Máy (VD: STD-BEA6-E82A):
+  1. Bấm "Copy Mã Máy" gửi Admin để nhận Key Tổng Hợp (mở đồng thời cả Nhật Drama
+     & Ông Già Mexico trên CẢ App Viết Kịch Bản lẫn App Render GPU).
+  2. Dán Key vào ô và bấm Mở Khóa.
+
+BƯỚC 4: CHỌN KÊNH, TÀI KHOẢN AI & CẬP NHẬT TỪ GITHUB
+--------------------------------------------------------------------------------
+- Giao diện chính hỗ trợ 2 kênh tách biệt:
+  + 🇯🇵 Nhật Drama (Audio Drama Nhật — VOICEVOX Workflow)
+  + 🇲🇽 Ông Già Mexico (PADRE MX V5.2 — es-MX)
+- Dùng chung 5 hồ sơ Chrome ChatGPT (cổng 9222, 9223, 9224, 9228, 9229) với
+  App Render (tự động chuyển sang %LOCALAPPDATA% nếu máy không có ổ D:\).
+- Khi có bản cập nhật mới từ Admin: Bấm đúp Cap_Nhat_Nhanh.bat (hoặc bấm nút
+  cập nhật trên thanh công cụ). App tự tắt, tải & xác thực chữ ký Ed25519
+  từ GitHub và tự mở lại mà không mất dự án/cấu hình của bạn.
+================================================================================

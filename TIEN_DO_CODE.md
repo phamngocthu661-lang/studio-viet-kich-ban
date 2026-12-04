@@ -76,3 +76,8 @@
   - Tự động fallback ChatGPT profile root sang `%LOCALAPPDATA%\StudioTongHop\STUDIO_CHATGPT_PROFILES` khi máy khách không có ổ `D:\`.
   - Bổ sung `resolve_portable_dir()` tự khôi phục về thư mục hiện tại của app khi phát hiện đường dẫn cũ/ổ đĩa không tồn tại/rác `pytest`, đồng thời chặn test ghi đè `storage_paths.json` thật và dọn `value="C:\Users\hungp\Downloads\TES"` trên UI Mexico (`frontend/ui/padre_mx/index.html`).
 - **Bảo Vệ Cache OTA ([`shared/shared_ota.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_ota.py), [`.gitignore`](file:///D:/STUDIO_VIET_KICH_BAN/.gitignore)):** bổ sung `cache/`, `*.nut` vào vùng bảo vệ OTA & Git ignore.
+
+## Cập nhật V2.1.5-UNIFIED — 04/12/2026: Bổ Sung Bộ Cài Đặt Khách Hàng Độc Lập (`STUDIO_Viet_Kich_Ban_Tong_Hop_Bo_Cai.zip`)
+- **Trình cài đặt 1-Click cho máy mới ([`Cai_Dat_May_Moi.bat`](file:///D:/STUDIO_VIET_KICH_BAN/Cai_Dat_May_Moi.bat), [`install_setup.py`](file:///D:/STUDIO_VIET_KICH_BAN/install_setup.py), [`requirements.txt`](file:///D:/STUDIO_VIET_KICH_BAN/requirements.txt), [`HUONG_DAN_CAI_DAT_KHACH_HANG.txt`](file:///D:/STUDIO_VIET_KICH_BAN/HUONG_DAN_CAI_DAT_KHACH_HANG.txt)):**
+  - Tự động gỡ Mark-of-the-Web, cài Python 3.11.9 nếu máy khách chưa có và chỉ cài bộ gói nhẹ (`fastapi`, `uvicorn`, `websockets`, `cryptography`, `Pillow`, `playwright`, `yt-dlp`) mà không kéo 3 GB PyTorch CUDA.
+  - Đóng gói tách biệt ra `D:\STUDIO_Viet_Kich_Ban_Tong_Hop_Bo_Cai.zip` kèm `Studio_Viet_Kich_Ban.exe`, loại bỏ 100% file riêng tư (`license*`, `config.json`, `saved_ideas.json`, `BROWSER_PROFILE*`, `ADMIN_KEYGEN`, `.git`).

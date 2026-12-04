@@ -18,6 +18,7 @@ channels/*/lich_su_truyen/saved_ideas.json
 license*.json
 .local_api_token
 python_path.txt
+.setup_done
 *_secret*
 .env
 .env.*
