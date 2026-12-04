@@ -60,6 +60,7 @@
 
   // Tab 1: Ideas & Config
   let ideasCache = [];
+  let lastAdasStateMX = null;
 
   async function loadWfConfig() {
     try {
@@ -100,32 +101,81 @@
     } catch (_) {}
   }
 
+  let latestOutlineItemsInKho = [];
+
+  function updateIdeasLiveBannerMX(cntRunning, cntOutlineReady, adState) {
+    const banner = $("ideas-live-banner");
+    if (!banner) return;
+    if ((adState && adState.running) || cntRunning > 0) {
+      const curId = adState && adState.current_ma_id ? `<strong>${escapeHtml(adState.current_ma_id)}</strong> · ` : "";
+      const msgTxt = escapeHtml((adState && (adState.message || adState.current_step)) || "Đang xử lý...");
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "#3b82f6";
+      banner.style.background = "rgba(37, 99, 235, 0.14)";
+      banner.style.color = "#dbeafe";
+      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã)</strong>: ${curId}${msgTxt} <span class="muted">· Tự cập nhật mỗi 2.2s</span>`;
+      return;
+    }
+    if (cntOutlineReady > 0) {
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "#f59e0b";
+      banner.style.background = "rgba(245, 158, 11, 0.12)";
+      banner.style.color = "#fef3c7";
+      banner.innerHTML = `🧩 Hiện có <strong>${cntOutlineReady} dự án Đã Xong Dàn Ý</strong> chưa viết Kịch bản — bấm <strong>Xem</strong> hoặc tích chọn rồi bấm <strong>✅ Duyệt Dàn Ý Đã Chọn</strong> / sang Tab 2 Check Trùng Dàn Ý.`;
+      return;
+    }
+    banner.classList.add("hidden");
+  }
+
   function renderIdeas() {
     const f = $("ideas-filter").value;
+    const cntRunning = ideasCache.filter((it) => it.status === "RUNNING").length;
+    const cntOutlineReady = ideasCache.filter((it) => !!it.has_outline && !it.has_script).length;
+    updateIdeasLiveBannerMX(cntRunning, cntOutlineReady, lastAdasStateMX);
+
     const rows = ideasCache.filter((it) => {
+      if (f === "running_now") return it.status === "RUNNING";
+      if (f === "outline_ready") return !!it.has_outline && !it.has_script;
       if (f === "done") return !!(it.has_script && it.has_seo);
       if (f === "approved") return !!it.approved_for_script && !it.has_script;
       if (f === "queue_pending") return !it.has_script;
       return true;
-    });
-    $("ideas-tbody").innerHTML = rows.map((it) => `
-      <tr>
-        <td><input type="checkbox" class="idea-chk" value="${it.ma_id}" /></td>
-        <td><strong>${it.ma_id}</strong></td>
-        <td>${(it.locked_title || it.draft_title_ja || "").slice(0, 95)}</td>
-        <td><span class="pill ${it.has_outline ? "ok" : "warn"}">${it.has_outline ? "Có Dàn Ý" : "Chưa"}</span></td>
+    }).slice().sort((a, b) => ((a.status === "RUNNING" ? 0 : 1) - (b.status === "RUNNING" ? 0 : 1)));
+
+    if (!rows.length) {
+      $("ideas-tbody").innerHTML = '<tr><td colspan="9" class="muted">Không có dự án nào khớp bộ lọc.</td></tr>';
+      return;
+    }
+    $("ideas-tbody").innerHTML = rows.map((it) => {
+      const isRun = it.status === "RUNNING";
+      const rowStyle = isRun ? ' style="background:rgba(56,189,248,0.09);"' : (it.has_outline && !it.has_script ? ' style="background:rgba(16,185,129,0.05);"' : "");
+      const olPill = isRun && !it.has_outline
+        ? '<span class="pill warn">⏳ Đang viết DY</span>'
+        : `<span class="pill ${it.has_outline ? "ok" : "warn"}">${it.has_outline ? "🧩 Đã xong DY" : "Chưa"}</span>`;
+      const stepLine = it.current_step
+        ? `<div style="font-size:11px; color:${isRun ? "#7dd3fc" : (it.has_outline && !it.has_script ? "#6ee7b7" : "var(--muted)")}; margin-top:2px;">${escapeHtml(it.current_step)}</div>`
+        : "";
+      return `
+      <tr${rowStyle}>
+        <td><input type="checkbox" class="idea-chk" value="${escapeHtml(it.ma_id)}" /></td>
+        <td><strong>${escapeHtml(it.ma_id)}</strong></td>
+        <td>
+          <div>${escapeHtml((it.locked_title || it.draft_title_ja || "").slice(0, 95))}</div>
+          ${stepLine}
+        </td>
+        <td>${olPill}</td>
         <td><span class="pill ${it.approved_for_script ? "ok" : "warn"}">${it.approved_for_script ? "Đã duyệt" : "Chờ duyệt"}</span></td>
         <td><span class="pill ${it.has_script ? "ok" : "warn"}">${it.has_script ? (it.pure_chars || "Xong") : "Chưa"}</span></td>
         <td><span class="pill ${it.has_seo ? "ok" : "warn"}">${it.has_seo ? "Xong" : "Chưa"}</span></td>
         <td><span class="pill ${it.has_green ? "ok" : "warn"}">${it.has_green ? "9:16 OK" : "Chưa"}</span></td>
         <td class="row">
-          ${!it.approved_for_script ? `<button class="btn-purple" onclick="window._appApprove('${it.ma_id}')">Duyệt</button>` : ""}
-          <button onclick="window._appDetail('${it.ma_id}')">Xem</button>
-          <button onclick="window._appOpen('${it.ma_id}')">Mở</button>
-          <button class="btn-red" onclick="window._appDel('${it.ma_id}')">Xóa</button>
+          ${!it.approved_for_script ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(it.ma_id)}')">Duyệt</button>` : ""}
+          <button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button>
+          <button onclick="window._appOpen('${escapeHtml(it.ma_id)}')">Mở</button>
+          <button class="btn-red" onclick="window._appDel('${escapeHtml(it.ma_id)}')">Xóa</button>
         </td>
-      </tr>
-    `).join("");
+      </tr>`;
+    }).join("");
   }
 
   window._appApprove = async (mid) => { await api("/api/adas/approve-outline", "POST", { ma_id: mid, approved: true }); refreshIdeas(); };
@@ -175,6 +225,8 @@
         ai_provider: $("sel-ai-provider").value,
         only_outline: true,
       });
+      await refreshIdeas();
+      poll();
     } catch (e) { alert(e.message); }
   });
 
@@ -194,6 +246,8 @@
         run_qa_step5: $("chk-qa-step5").checked,
         generate_green_only: $("chk-green-only").checked,
       });
+      await refreshIdeas();
+      poll();
     } catch (e) { alert(e.message); }
   });
 
@@ -378,6 +432,21 @@
     if (!thead || !tbody) return;
     _updateTierCardsAndBadges();
 
+    if (activeClusterFilter === "outlines_in_kho") {
+      thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Trong Kho</th><th style="width:150px;">Trạng Thái Duyệt</th><th style="width:170px;">Thao tác</th></tr>';
+      if (!latestOutlineItemsInKho.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">Hiện chưa có Dàn Ý nào đang chờ viết Kịch bản trong Kho gốc.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = latestOutlineItemsInKho.map((it) => {
+        const apprPill = it.approved_for_script
+          ? '<span class="pill ok">🔒 Đã duyệt viết KB</span>'
+          : '<span class="pill warn">👀 Chờ kiểm tra &amp; duyệt</span>';
+        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(it.ma_id)}')">📂 Mở</button></td></tr>`;
+      }).join("");
+      return;
+    }
+
     if (activeClusterFilter === "outline_report") {
       thead.innerHTML = '<tr><th style="width:90px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:130px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
       const outRep = latestOutlineReport;
@@ -496,10 +565,26 @@
       latestClusterReport = sum.latest_report || null;
       latestOutlineReport = sum.latest_outline_report || null;
       latestOutlineVsScript = sum.outline_vs_script || null;
+      latestOutlineItemsInKho = Array.isArray(sum.outline_items) ? sum.outline_items : [];
+      if ($("cls-cnt-outlines-kho")) $("cls-cnt-outlines-kho").textContent = String(latestOutlineItemsInKho.length);
+      const clBanner = $("cluster-outlines-banner");
+      if (clBanner) {
+        if (latestOutlineItemsInKho.length > 0 && !latestOutlineReport) {
+          clBanner.classList.remove("hidden");
+          clBanner.innerHTML = `🧩 Kho gốc hiện đang có <strong>${latestOutlineItemsInKho.length} Dàn Ý đã viết xong</strong> (chưa chấm trùng 9router). Bấm tab <strong>📝 Dàn Ý Trong Kho (${latestOutlineItemsInKho.length})</strong> để xem ngay, hoặc bấm <strong>🧩 Check Trùng Dàn Ý</strong>!`;
+        } else if (latestOutlineItemsInKho.length > 0) {
+          clBanner.classList.remove("hidden");
+          clBanner.innerHTML = `🧩 Hiện có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> trong Kho chưa viết Kịch bản.`;
+        } else {
+          clBanner.classList.add("hidden");
+        }
+      }
 
       const parts = [];
       if (latestOutlineReport) {
         parts.push(`DY: ${latestOutlineReport.so_dan_y_dat} Đạt / ${latestOutlineReport.so_dan_y_trung} Trùng`);
+      } else if (latestOutlineItemsInKho.length > 0) {
+        parts.push(`${latestOutlineItemsInKho.length} DY sẵn sàng check trùng`);
       }
       if (latestClusterReport) {
         const midN = latestClusterReport.so_trung_nhe ?? latestClusterReport.so_bai_trung_nhe ?? 0;
@@ -569,9 +654,15 @@
         api("/api/title-engine/status"),
         api("/api/system/logs?limit=40"),
       ]);
+      lastAdasStateMX = ad || null;
       $("adas-progress").style.width = `${ad.progress || 0}%`;
       $("adas-status-msg").textContent = ad.message || "";
-      if (_wasAdasRunning && !ad.running) refreshIdeas();
+      if (ad.running) {
+        refreshIdeas();
+      } else if (_wasAdasRunning) {
+        refreshIdeas();
+        refreshCluster();
+      }
       _wasAdasRunning = !!ad.running;
 
       $("cls-progress").style.width = `${Math.min(100, Math.max(0, cl.progress || 0))}%`;

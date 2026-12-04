@@ -76,6 +76,10 @@
 
   // -------------------- Tab 1: Story Cards & Viết KB --------------------
   let ideasCache = [];
+  let latestWriteState = { status: "idle", current_step: "", message: "", progress: 0, current_ma_id: "" };
+  let lastWriteStateStatus = "idle";
+  let lastBatchFinishNotice = "";
+  let latestOutlineItemsInKho = [];
 
   async function refreshIdeas() {
     try {
@@ -95,6 +99,34 @@
     renderIdeasTable();
   }
 
+  function updateIdeasLiveBanner(cntRunning, cntOutlineDone, cntAwait) {
+    const banner = $("ideas-live-banner");
+    if (!banner) return;
+    if (latestWriteState.status === "running" || cntRunning > 0) {
+      const curId = latestWriteState.current_ma_id ? `<strong>${escapeHtml(latestWriteState.current_ma_id)}</strong> · ` : "";
+      const stepTxt = escapeHtml(latestWriteState.current_step || latestWriteState.message || "Đang xử lý...");
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "#3b82f6";
+      banner.style.background = "rgba(37, 99, 235, 0.14)";
+      banner.style.color = "#dbeafe";
+      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã trong tiến trình)</strong>: ${curId}${stepTxt} <span class="muted">· Tự động làm mới mỗi 2.5s</span>`;
+      return;
+    }
+    if (lastBatchFinishNotice || cntOutlineDone > 0) {
+      const noticePart = lastBatchFinishNotice ? `<strong>${escapeHtml(lastBatchFinishNotice)}</strong>` : "";
+      const dyPart = cntOutlineDone > 0
+        ? `🧩 Kho hiện có <strong>${cntOutlineDone} mã Đã Xong Dàn Ý</strong>${cntAwait > 0 ? ` (<strong>${cntAwait} mã</strong> đang chờ bạn kiểm tra &amp; duyệt)` : ""} — bấm <strong>Xem</strong> / <strong>Duyệt KB</strong> hoặc chuyển sang Tab 2 để Check Trùng Dàn Ý.`
+        : "";
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "#10b981";
+      banner.style.background = "rgba(16, 185, 129, 0.12)";
+      banner.style.color = "#d1fae5";
+      banner.innerHTML = [noticePart, dyPart].filter(Boolean).join(" &nbsp;|&nbsp; ");
+      return;
+    }
+    banner.classList.add("hidden");
+  }
+
   function renderIdeasTable() {
     const filter = ($("ideas-filter") && $("ideas-filter").value) || "queue_pending";
     document.querySelectorAll("#ideas-pool-bar [data-ideas-pool]").forEach((b) => {
@@ -102,22 +134,33 @@
     });
     const reqApproval = !($("chk-require-outline-approval") && $("chk-require-outline-approval").checked === false);
     const cntPending = ideasCache.filter((it) => !it.has_script && it.approved_for_script !== true).length;
+    const cntRunning = ideasCache.filter((it) => it.status === "RUNNING").length;
+    const cntOutlineDone = ideasCache.filter((it) => !it.has_script && !!it.has_outline).length;
     const cntDispatched = ideasCache.filter((it) => !!it.has_script || it.approved_for_script === true).length;
     const cntAwait = ideasCache.filter((it) => !(it.has_script && it.has_seo) && !!it.has_outline && it.approved_for_script !== true).length;
     if ($("ideas-cnt-pending")) $("ideas-cnt-pending").textContent = cntPending;
+    if ($("ideas-cnt-running")) $("ideas-cnt-running").textContent = cntRunning;
+    if ($("ideas-cnt-outline-done")) $("ideas-cnt-outline-done").textContent = cntOutlineDone;
     if ($("ideas-cnt-dispatched")) $("ideas-cnt-dispatched").textContent = cntDispatched;
     if ($("ideas-cnt-await")) $("ideas-cnt-await").textContent = cntAwait;
     if ($("ideas-cnt-all")) $("ideas-cnt-all").textContent = ideasCache.length;
+    updateIdeasLiveBanner(cntRunning, cntOutlineDone, cntAwait);
 
     const rows = ideasCache.filter((it) => {
       const done = !!(it.has_script && it.has_seo);
       const isDispatched = !!it.has_script || it.approved_for_script === true;
+      if (filter === "running_now") return it.status === "RUNNING";
+      if (filter === "outline_done") return !it.has_script && !!it.has_outline;
       if (filter === "queue_pending") return !isDispatched;
       if (filter === "dispatched") return isDispatched;
       if (filter === "done") return done;
       if (filter === "pending") return !done;
       if (filter === "awaiting_approval") return !done && !!it.has_outline && it.approved_for_script !== true;
       return true;
+    }).slice().sort((a, b) => {
+      const aRun = a.status === "RUNNING" ? 0 : 1;
+      const bRun = b.status === "RUNNING" ? 0 : 1;
+      return aRun - bRun;
     });
     const tbody = $("ideas-table-body");
     if (!rows.length) {
@@ -129,11 +172,13 @@
     }
     tbody.innerHTML = rows.map((it) => {
       const mid = it.ma_id || "";
+      const isRunningRow = it.status === "RUNNING";
       const title = (it.locked_title || it.draft_title_ja || it.dich_y_tieu_de_vi || "(Chưa có tiêu đề)").slice(0, 90);
       const chars = it.pure_char_count || 0;
+      const runningBadge = isRunningRow ? '<span class="pill pill-blue">⏳ Đang chạy</span>' : "";
       const cardBadge = it.story_card_id
         ? (it.card_pass ? `<span class="pill pill-green">Thẻ ${it.card_adherence_pct || 100}%</span>` : (it.card_adherence_pct !== undefined ? `<span class="pill pill-red">Thẻ ${it.card_adherence_pct}%</span>` : `<span class="pill pill-blue">Thẻ S</span>`))
-        : '<span class="pill pill-yellow">Tự do</span>';
+        : (it.title_engine_story_id ? '<span class="pill pill-blue">Kho TĐ</span>' : '<span class="pill pill-yellow">Tự do</span>');
       let outlineBadge = '<span class="pill">Chưa DY</span>';
       if (it.has_outline) {
         if (it.outline_pass === true) {
@@ -143,7 +188,7 @@
           const pctTxt = it.outline_max_pct !== undefined && it.outline_max_pct !== null ? ` ${it.outline_max_pct}%` : "";
           outlineBadge = `<span class="pill pill-red" title="${escapeHtml((it.outline_match_with ? "Trùng " + it.outline_match_with + ": " : "") + (it.outline_reason || ""))}">🔴 DY Trùng${pctTxt}</span>`;
         } else {
-          outlineBadge = '<span class="pill pill-blue">Đã có DY</span>';
+          outlineBadge = '<span class="pill pill-green">🧩 Đã xong DY</span>';
         }
       }
       const needsGate = !!(it.needs_manual_approval || reqApproval);
@@ -155,7 +200,7 @@
           : '<span class="pill pill-yellow">👀 Chờ Kiểm Tra</span>';
       }
       const seoBadge = it.has_seo ? '<span class="pill pill-green">SEO</span>' : '<span class="pill">Chưa SEO</span>';
-      const kbBadge = it.has_script ? `<span class="pill pill-green">${chars.toLocaleString()} chữ</span>` : `<span class="pill">${it.script_parts_done || 0}/3 Part</span>`;
+      const kbBadge = it.has_script ? `<span class="pill pill-green">${chars.toLocaleString()} chữ</span>` : `<span class="pill">${it.script_parts_done || it.completed_parts_count || 0}/3 Part</span>`;
       const projBadge = it.bound_cg_project_id
         ? `<a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill pill-blue" style="text-decoration:none;" title="Khóa 1-1 trên Nick ${escapeHtml(it.bound_acc_id || "")} — không chạy sang Project khác">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a>`
         : (it.bound_gemini_acc_id
@@ -167,15 +212,19 @@
             : `<button class="btn btn-sm btn-blue" data-approve="${mid}" type="button" title="Đánh dấu đã kiểm tra Dàn ý -> mở khóa viết Kịch bản">Duyệt KB</button>`)
         : "";
       const runBtnLabel = (!it.has_outline && !it.has_script && needsGate) ? "Tạo DY" : "Viết";
+      const rowBg = isRunningRow
+        ? ' style="background:rgba(56,189,248,0.09);"'
+        : (it.has_outline && !it.has_script ? ' style="background:rgba(16,185,129,0.05);"' : "");
+      const stepCls = isRunningRow ? 'style="color:#7dd3fc; font-weight:600;"' : (it.has_outline && !it.has_script ? 'style="color:#6ee7b7;"' : 'class="muted"');
       return `
-        <tr>
+        <tr${rowBg}>
           <td class="mono"><strong>${mid}</strong></td>
           <td>
             <div style="font-weight:600; color:#f1f5f9;">${escapeHtml(title)}</div>
-            <div class="muted">${escapeHtml(it.current_step || "Chờ chạy")}</div>
+            <div ${stepCls}>${escapeHtml(it.current_step || "Chờ chạy")}</div>
           </td>
           <td>
-            <div class="row" style="gap:4px;">${outlineBadge} ${approvalBadge} ${kbBadge} ${seoBadge} ${cardBadge} ${projBadge}</div>
+            <div class="row" style="gap:4px;">${runningBadge} ${outlineBadge} ${approvalBadge} ${kbBadge} ${seoBadge} ${cardBadge} ${projBadge}</div>
           </td>
           <td>
             <div class="row" style="gap:4px;">
@@ -240,6 +289,7 @@
         only_outline: onlyDy,
         require_approval: reqApproval,
       });
+      await refreshIdeas();
       pollWriteStatus();
     } catch (e) { alert(e.message); }
   }
@@ -285,12 +335,14 @@
       return alert("Chưa có mã nào được bạn kiểm tra & Duyệt Dàn Ý! Hãy bấm '📝 1. Chỉ Viết Dàn Ý', kiểm tra xong bấm 'Duyệt KB' trước.");
     }
     try {
+      lastBatchFinishNotice = "";
       await api("/api/adas/run-batch", "POST", {
         ma_ids: ids,
         ai_provider: $("ai-provider-select").value,
         preferred_acc_id: $("acc-select").value || null,
         require_approval: reqApproval,
       });
+      await refreshIdeas();
       pollWriteStatus();
     } catch (e) { alert(e.message); }
   });
@@ -299,12 +351,14 @@
     const ids = ideasCache.filter((it) => !it.has_outline && !(it.has_script && it.has_seo)).map((it) => it.ma_id);
     if (!ids.length) return alert("Không có mã nào chưa có Dàn Ý để chạy.");
     try {
+      lastBatchFinishNotice = "";
       await api("/api/adas/run-outlines", "POST", {
         ma_ids: ids,
         ai_provider: $("ai-provider-select").value,
         preferred_acc_id: $("acc-select").value || null,
         only_outline: true,
       });
+      await refreshIdeas();
       pollWriteStatus();
     } catch (e) { alert(e.message); }
   });
@@ -321,12 +375,14 @@
       return alert("Chưa có mã Dàn Ý Đạt nào ĐÃ ĐƯỢC BẠN KIỂM TRA DUYỆT! Hãy bấm 'Xem' hoặc 'Duyệt KB' sau khi xem Dàn ý.");
     }
     try {
+      lastBatchFinishNotice = "";
       await api("/api/adas/run-clean-outlines", "POST", {
         ma_ids: cleanIds,
         ai_provider: $("ai-provider-select").value,
         preferred_acc_id: $("acc-select").value || null,
         require_approval: reqApproval,
       });
+      await refreshIdeas();
       pollWriteStatus();
     } catch (e) { alert(e.message); }
   });
@@ -346,18 +402,33 @@
   $("btn-open-kho-dir").addEventListener("click", () => openFolder("", "projects"));
 
   let writePollTimer = null;
+  let hasInitialWritePollSynced = false;
   async function pollWriteStatus() {
     clearTimeout(writePollTimer);
+    writePollTimer = null;
     try {
       const st = await api("/api/adas/status");
+      latestWriteState = st || { status: "idle" };
       $("write-step-text").textContent = st.current_step || "Sẵn sàng";
       $("write-pct-text").textContent = `${Math.round(st.progress || 0)}%`;
       $("write-progress-bar").style.width = `${Math.min(100, Math.max(0, st.progress || 0))}%`;
       $("write-status-msg").textContent = st.message || "";
       if (st.status === "running") {
-        writePollTimer = setTimeout(() => { pollWriteStatus(); refreshIdeas(); }, 2500);
-      } else {
+        lastWriteStateStatus = "running";
+        hasInitialWritePollSynced = true;
         refreshIdeas();
+        writePollTimer = setTimeout(pollWriteStatus, 2500);
+      } else {
+        const justFinished = lastWriteStateStatus === "running";
+        if (justFinished) {
+          lastBatchFinishNotice = st.message || st.current_step || "✅ Đã hoàn tất đợt chạy!";
+          refreshClusterSummary();
+          refreshIdeas();
+        } else if (!hasInitialWritePollSynced) {
+          hasInitialWritePollSynced = true;
+          renderIdeasTable();
+        }
+        lastWriteStateStatus = st.status || "idle";
       }
     } catch (_) {}
   }
@@ -576,11 +647,27 @@
       latestClusterReport = s.latest_report || null;
       latestOutlineReport = s.latest_outline_report || null;
       latestOutlineVsScript = s.outline_vs_script || null;
+      latestOutlineItemsInKho = Array.isArray(s.outline_items) ? s.outline_items : [];
+      if ($("cls-cnt-outlines-kho")) $("cls-cnt-outlines-kho").textContent = String(latestOutlineItemsInKho.length);
+      const clBanner = $("cluster-outlines-banner");
+      if (clBanner) {
+        if (latestOutlineItemsInKho.length > 0 && !latestOutlineReport) {
+          clBanner.classList.remove("hidden");
+          clBanner.innerHTML = `🧩 Kho gốc hiện đang có <strong>${latestOutlineItemsInKho.length} Dàn Ý đã viết xong</strong> (chưa chấm trùng 9router). Bấm tab <strong>📝 Dàn Ý Có Trong Kho (${latestOutlineItemsInKho.length})</strong> để xem danh sách ngay, hoặc bấm <strong>🧩 Check Trùng &amp; Chia Folder Dàn Ý</strong>!`;
+        } else if (latestOutlineItemsInKho.length > 0) {
+          clBanner.classList.remove("hidden");
+          clBanner.innerHTML = `🧩 Hiện có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> đang nằm trong Kho chưa viết Kịch bản · Đã có kết quả Check Dàn Ý ở tab <strong>🧩 Kết Quả Check Dàn Ý</strong>.`;
+        } else {
+          clBanner.classList.add("hidden");
+        }
+      }
 
       const summaryParts = [];
       if (latestOutlineReport) {
         if (latestOutlineReport.outline_split_dir) outlineSplitDir = latestOutlineReport.outline_split_dir;
         summaryParts.push(`DY: ${latestOutlineReport.so_dan_y_dat} Đạt / ${latestOutlineReport.so_dan_y_trung} Trùng (${latestOutlineReport.ty_le_trung_dan_y_pct}%)`);
+      } else if (latestOutlineItemsInKho.length > 0) {
+        summaryParts.push(`${latestOutlineItemsInKho.length} DY sẵn sàng check trùng`);
       }
       if (latestClusterReport) {
         summaryParts.push(`KB: ${latestClusterReport.so_hat_giong_doc_lap} Hạt giống · ${latestClusterReport.so_trung_nhe} Nhẹ · ${latestClusterReport.so_cum_trung} Cụm trùng`);
@@ -596,6 +683,38 @@
     const rep = latestClusterReport;
     const thead = $("cluster-thead");
     const tbody = $("cluster-tbody");
+
+    if (activeClusterFilter === "outlines_in_kho") {
+      thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Trong Kho</th><th style="width:150px;">Trạng Thái Duyệt</th><th style="width:180px;">Thao tác</th></tr>';
+      if (!latestOutlineItemsInKho.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">Hiện chưa có Dàn Ý nào chưa viết Kịch bản trong Kho gốc.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = latestOutlineItemsInKho.map((it) => {
+        const apprPill = it.approved_for_script
+          ? '<span class="pill pill-green">🔒 Đã duyệt viết KB</span>'
+          : '<span class="pill pill-yellow">👀 Chờ kiểm tra &amp; duyệt</span>';
+        return `
+          <tr>
+            <td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td>
+            <td>${escapeHtml((it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td>
+            <td>${apprPill}</td>
+            <td>
+              <div class="row" style="gap:4px;">
+                <button class="btn btn-sm" data-view-ol="${escapeHtml(it.ma_id)}" type="button">Xem DY</button>
+                <button class="btn btn-sm" data-open-sub-folder="${escapeHtml(it.dir || "")}" data-mid="${escapeHtml(it.ma_id || "")}" type="button">📂 Mở Folder</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join("");
+      tbody.querySelectorAll("[data-view-ol]").forEach((b) => {
+        b.addEventListener("click", () => openDetailModal(b.dataset.viewOl || ""));
+      });
+      tbody.querySelectorAll("[data-open-sub-folder]").forEach((b) => {
+        b.addEventListener("click", () => openFolder(b.dataset.openSubFolder || "", "project", b.dataset.mid || ""));
+      });
+      return;
+    }
 
     if (activeClusterFilter === "outline_report") {
       thead.innerHTML = '<tr><th style="width:85px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:125px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
@@ -1684,4 +1803,7 @@
   refreshLogs();
   setInterval(refreshAccounts, 12000);
   setInterval(refreshLogs, 5000);
+  setInterval(() => {
+    if (!writePollTimer) pollWriteStatus();
+  }, 4000);
 })();

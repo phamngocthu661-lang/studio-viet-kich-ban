@@ -641,3 +641,159 @@ def test_nhat_drama_title_engine_pushed_ideas_bypass_story_card_gate(isolated_wr
     # 5. Ý tưởng nhập tay trơn MANUAL01 vẫn phải bị chặn StoryCardError
     with pytest.raises(StoryCardError):
         engine.run_single_idea_pipeline_sync("MANUAL01", auto_produce_video=False, only_outline=True)
+
+
+def test_outline_running_and_completed_visibility_across_both_channels(isolated_writer_env, monkeypatch: pytest.MonkeyPatch):
+    """
+    Xác minh sửa triệt để lỗi giao diện/kho bị "tàng hình" khi đang viết Dàn Ý & khi đã xong Dàn Ý:
+    - Nhật Drama: ngay khi start_run_ideas_async(only_outline=True) vừa trả về (kể cả khi Chrome đang mở chậm),
+      state.status == 'running' & bản ghi ý tưởng đã đánh dấu RUNNING; khi xong báo 'Hoàn tất Dàn Ý';
+      _reconstruct_idea_from_project_dir() khôi phục đúng OUTLINE_DONE và cluster summary trả outline_items.
+    - Ông Già Mexico: _sync_projects_disk_state() & cluster summary hiển thị đầy đủ Dàn Ý đang có.
+    """
+    import threading
+    import time
+    from channels.nhat_drama.backend import adas_script_engine as nhat_adas_mod
+    from channels.nhat_drama.backend import chatgpt_web_client as nhat_cgweb
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k = generate_license_key("Y01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k}).status_code == 200
+
+    # --- 1) NHẬT DRAMA ---
+    ctx_jp = app.state.contexts["nhat_drama"]
+    eng_jp = ctx_jp["adas_engine"]
+    cls_jp = ctx_jp["cluster_service"]
+    sb_jp = tmp_path / "nhat_drama"
+
+    eng_jp.cg_project_manager.config_file = sb_jp / "config.json"
+    eng_jp.cg_project_manager.registry_file = sb_jp / "lich_su_truyen" / "chatgpt_projects_registry.json"
+    eng_jp.cg_project_manager._state = eng_jp.cg_project_manager._load_registry_from_disk()
+    monkeypatch.setattr(eng_jp, "require_story_card", lambda: False)
+
+    (eng_jp.projects_dir / "N0010").mkdir(parents=True, exist_ok=True)
+    eng_jp.save_ideas_list(
+        [
+            {
+                "ma_id": "N0010",
+                "draft_title_ja": "定年後に見つけた古い家計簿の秘密",
+                "locked_title": "定年後に見つけた古い家計簿の秘密",
+                "title_engine_story_id": "ST-VIS-10",
+                "title_handoff_context": "LOCKED_TITLE: 定年後に見つけた古い家計簿の秘密",
+                "needs_manual_approval": True,
+                "approved_for_script": False,
+                "has_outline": False,
+                "status": "SAVED",
+                "current_step": "Chờ chạy",
+            }
+        ]
+    )
+
+    chrome_gate = threading.Event()
+
+    class FakeSessionJP:
+        def __init__(self, project_id="", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+            self.port = 9222
+            self.cfg = {"label": "Mock-1", "port": 9222}
+
+        def open_session_tab(self, force_new_chat=False, lock_thinking_medium=True):
+            return True
+
+        def create_project_only_on_chatgpt(self, project_name="ProjMock", should_stop_cb=None):
+            return {
+                "cg_project_id": "g-p-vis01",
+                "project_url": "https://chatgpt.com/g/g-p-vis01/project",
+                "project_name": project_name,
+            }
+
+        def set_project_url(self, url):
+            pass
+
+        def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+            return True
+
+        def send_prompt_and_wait(self, prompt, step_label="", timeout_sec=600, progress_cb=None, should_stop_cb=None):
+            return "STORY BIBLE\nLOGIC LEDGER\n" + ("感動的な家族の記録。" * 350)
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+    def _slow_open_chrome(*args, **kwargs):
+        chrome_gate.wait(timeout=5.0)
+        return {}
+
+    monkeypatch.setattr(nhat_cgweb, "ensure_all_saved_chatgpt_accounts_open", _slow_open_chrome)
+    monkeypatch.setattr(nhat_cgweb, "check_all_web_accounts_status", lambda force_refresh=False: {"accounts": {"acc_1": {"logged_in": True}}})
+    monkeypatch.setattr(nhat_cgweb, "sweep_completed_and_idle_tabs_across_all_accounts", lambda: 0)
+    monkeypatch.setattr(nhat_adas_mod, "ChatGPTWebSession", FakeSessionJP)
+    monkeypatch.setattr(nhat_adas_mod, "select_best_available_account", lambda *a, **kw: "acc_1")
+    monkeypatch.setattr(eng_jp, "_acquire_acc_tab_slot", lambda acc_id="acc_1": 1)
+    monkeypatch.setattr(eng_jp, "_release_acc_tab_slot", lambda *a, **kw: None)
+
+    try:
+        res_start = eng_jp.start_run_ideas_async(
+            ma_ids=["N0010"],
+            auto_produce_video=False,
+            only_outline=True,
+        )
+        assert res_start["ok"] is True
+        assert "Dàn Ý" in res_start["message"]
+
+        # Ngay lập tức trước khi Chrome mở xong: poll status PHẢI là running để UI không tự tắt polling
+        st_immediately = eng_jp.get_state()
+        assert st_immediately["status"] == "running"
+        assert "Dàn Ý" in st_immediately["current_step"]
+
+        ideas_mid = eng_jp.load_saved_ideas()
+        n10_mid = next(x for x in ideas_mid if x["ma_id"] == "N0010")
+        assert n10_mid["status"] == "RUNNING"
+        assert "Dàn Ý" in n10_mid["current_step"]
+    finally:
+        chrome_gate.set()
+
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        if not eng_jp.is_running and eng_jp.get_state().get("status") == "completed":
+            break
+        time.sleep(0.05)
+
+    st_done = eng_jp.get_state()
+    assert st_done["status"] == "completed"
+    assert "Dàn Ý" in st_done["current_step"]
+    assert "Dàn Ý" in st_done["message"]
+
+    # Kiểm tra API /api/adas/ideas & /api/cluster/summary hiển thị đầy đủ Dàn Ý đã xong
+    ideas_resp = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).json()
+    n10_done = next(x for x in ideas_resp["ideas"] if x["ma_id"] == "N0010")
+    assert n10_done["has_outline"] is True
+    assert n10_done["status"] == "OUTLINE_DONE"
+
+    sum_jp = client.get("/api/cluster/summary", headers={"X-Studio-Channel": "nhat_drama"}).json()
+    assert sum_jp["new_outlines_count"] == 1
+    assert any(it["ma_id"] == "N0010" for it in sum_jp["outline_items"])
+
+    # Giả lập idea_info.json bị xóa/quét lại từ đĩa -> _reconstruct_idea_from_project_dir() vẫn phải khôi phục OUTLINE_DONE
+    (eng_jp.projects_dir / "N0010" / "idea_info.json").unlink(missing_ok=True)
+    rec = eng_jp._reconstruct_idea_from_project_dir(eng_jp.projects_dir / "N0010")
+    assert rec is not None
+    assert rec["has_outline"] is True
+    assert rec["status"] == "OUTLINE_DONE"
+
+    # --- 2) ÔNG GIÀ MEXICO ---
+    ctx_mx = app.state.contexts["padre_mx"]
+    eng_mx = ctx_mx["adas_engine"]
+    mx_dir = eng_mx.projects_dir / "MX0099"
+    mx_dir.mkdir(parents=True, exist_ok=True)
+    (mx_dir / "step3_architecture.txt").write_text("CANON_TABLE\nPART_LOCK\n" + ("Resumen novela mexicana. " * 120), encoding="utf-8")
+    eng_mx._last_disk_sync_ts = 0.0
+    ideas_mx = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "padre_mx"}).json()
+    mx99 = next(x for x in ideas_mx["ideas"] if x["ma_id"] == "MX0099")
+    assert mx99["has_outline"] is True
+    assert mx99["status"] == "OUTLINE_READY"
+    assert "Dàn ý" in mx99["current_step"]
+
+    sum_mx = client.get("/api/cluster/summary", headers={"X-Studio-Channel": "padre_mx"}).json()
+    assert sum_mx["new_outlines_count"] == 1
+    assert any(it["ma_id"] == "MX0099" for it in sum_mx["outline_items"])

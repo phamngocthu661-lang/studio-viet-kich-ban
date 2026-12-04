@@ -89,3 +89,14 @@
   - Cập nhật `TitleResearchService.push_titles_to_outlines()` truyền đầy đủ `seed_card_id`, `seed_category`, `seed_elements_brief`, `style_id`, `mechanism_id` sang `idea_obj`.
 - **Kiểm thử hồi quy tự động ([`tests/test_unified_writer.py`](file:///D:/STUDIO_VIET_KICH_BAN/tests/test_unified_writer.py)):**
   - Bổ sung `test_nhat_drama_title_engine_pushed_ideas_bypass_story_card_gate` mô phỏng máy khách sạch (`require_story_card() == True`), xác minh cả ý tưởng mới đẩy (`N0001`) lẫn ý tưởng cũ trước cập nhật (`N0002`) đều chạy STEP 3 tạo `step3_architecture.txt` thành công trong khi ý tưởng nhập tay (`MANUAL01`) vẫn bị chặn `StoryCardError`.
+
+## Cập nhật V2.1.7-UNIFIED — 05/12/2026: Hiển Thị Trực Tiếp & Thông Báo Tiến Độ Viết Dàn Ý Trong Kho Kịch Bản (Tab 1 & Tab 2)
+- **Khắc phục lỗi chết polling & mất đồng bộ trạng thái Dàn Ý ở Backend ([`channels/nhat_drama/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/adas_script_engine.py), [`channels/padre_mx/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/adas_script_engine.py)):**
+  - Nhật Drama: `start_run_ideas_async()` phát `_emit(status="running", ...)` và gán trạng thái xếp hàng `RUNNING` ngay lập tức trước khi luồng nền mở Chrome, tránh `pollWriteStatus()` tự tắt ngay giây đầu tiên; tách thông báo hoàn tất riêng cho chế độ `only_outline=True` và cập nhật thanh `%` theo từng mã xong Dàn Ý.
+  - Sửa `_reconstruct_idea_from_project_dir()` & `_sync_projects_disk_state()` nhận diện `step3_architecture.txt` chuẩn xác để không ghi đè thành `SAVED_READY` hay bỏ sót dự án chỉ mới xong Dàn Ý.
+  - Ông Già Mexico: cập nhật `RUNNING` / `OUTLINE_READY` + `current_step` khi xếp hàng, viết Dàn Ý và khi khôi phục từ ổ đĩa.
+- **Hiển thị Dàn Ý trong Kho Kịch Bản Tab 1 & Tab 2 ([`frontend/ui/nhat_drama/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html), [`frontend/ui/nhat_drama/app.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/app.js), [`frontend/ui/padre_mx/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html), [`frontend/ui/padre_mx/app.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/app.js), `cluster_classifier.py`):**
+  - Tab 1 thêm bộ lọc nhanh `⏳ Đang Chạy` và `🧩 Đã Xong DY`, dải thông báo `#ideas-live-banner` ngay đầu bảng, badge nổi bật & ưu tiên đưa dòng đang chạy lên đầu cùng vòng kiểm tra nền tự bắt trạng thái.
+  - Bổ sung `outline_items` trong `get_inventory_summary()` và tab/banner `📝 Dàn Ý Có Trong Kho` ngay tại Tab 2 để xem tức thì các Dàn Ý đã xong trước khi chạy Check Trùng 9router.
+- **Kiểm thử ([`tests/test_unified_writer.py`](file:///D:/STUDIO_VIET_KICH_BAN/tests/test_unified_writer.py)) & Playwright UI:**
+  - Bổ sung `test_outline_running_and_completed_visibility_across_both_channels` (10/10 pytest PASSED) và smoke test Playwright headless trên cả Tab 1 & Tab 2 của 2 kênh (0 lỗi JS console).

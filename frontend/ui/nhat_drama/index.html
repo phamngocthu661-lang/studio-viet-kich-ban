@@ -301,6 +301,8 @@
             <div class="row">
               <select id="ideas-filter">
                 <option value="queue_pending" selected>Chưa đưa đi viết KB (Mặc định)</option>
+                <option value="running_now">⏳ Đang viết / Xếp hàng</option>
+                <option value="outline_done">🧩 Đã xong Dàn Ý</option>
                 <option value="dispatched">Đã đưa đi / Đã viết KB (Giữ check trùng)</option>
                 <option value="awaiting_approval">Chờ bạn duyệt DY</option>
                 <option value="pending">Tất cả chưa viết xong</option>
@@ -314,10 +316,13 @@
           </div>
           <div class="row" id="ideas-pool-bar" style="gap:6px; margin-bottom:8px;">
             <button class="btn btn-sm btn-blue" data-ideas-pool="queue_pending" type="button">📝 Chưa Đưa Đi KB (<span id="ideas-cnt-pending">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="running_now" type="button">⏳ Đang Chạy (<span id="ideas-cnt-running">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="outline_done" type="button">🧩 Đã Xong DY (<span id="ideas-cnt-outline-done">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="dispatched" type="button">🎬 Đã Đưa Đi / Đã Viết KB (<span id="ideas-cnt-dispatched">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="awaiting_approval" type="button">👀 Chờ Duyệt DY (<span id="ideas-cnt-await">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="all" type="button">📚 Tất Cả (<span id="ideas-cnt-all">0</span>)</button>
           </div>
+          <div id="ideas-live-banner" class="subcard hidden" style="padding:8px 12px; margin-bottom:6px; border-color:#2563eb; background:rgba(37,99,235,0.12); color:#dbeafe; font-size:12.5px;"></div>
           <div class="scroll-box" style="max-height:610px;">
             <table>
               <thead>
@@ -461,10 +466,12 @@
             <button class="btn btn-sm" data-cfilter="02_TRUNG_NHE" type="button">🟡 Trùng Nhẹ</button>
             <button class="btn btn-sm" data-cfilter="03_CUM_TRUNG" type="button">🔴 Cụm Trùng (&gt; Ngưỡng)</button>
             <button class="btn btn-sm" data-cfilter="outline_report" type="button">🧩 Kết Quả Check Dàn Ý</button>
+            <button class="btn btn-sm" data-cfilter="outlines_in_kho" type="button">📝 Dàn Ý Có Trong Kho (<span id="cls-cnt-outlines-kho">0</span>)</button>
             <button class="btn btn-sm" data-cfilter="outline_vs_script" type="button">📈 Đối Chiếu Dàn Ý vs Kịch Bản</button>
             <button class="btn btn-sm" data-cfilter="top_pairs" type="button">📊 Top Cặp Giống Nhất</button>
           </div>
         </div>
+        <div id="cluster-outlines-banner" class="subcard hidden" style="padding:8px 12px; margin-bottom:8px; border-color:#f59e0b; background:rgba(245,158,11,0.12); color:#fef3c7; font-size:12.5px;"></div>
         <div class="scroll-box" id="cluster-table-wrap">
           <table>
             <thead id="cluster-thead">

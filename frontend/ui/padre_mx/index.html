@@ -214,8 +214,10 @@
         <div class="row" style="justify-content:space-between;">
           <div class="row">
             <strong>Hàng đợi dự án (<span id="ideas-count">0</span>)</strong>
-            <select id="ideas-filter" style="width:170px;">
+            <select id="ideas-filter" style="width:195px;">
               <option value="all">Tất cả</option>
+              <option value="running_now">⏳ Đang chạy / Viết DY</option>
+              <option value="outline_ready">🧩 Đã xong Dàn ý</option>
               <option value="queue_pending">Chờ duyệt / Chờ viết</option>
               <option value="approved">Đã duyệt Dàn ý</option>
               <option value="done">Đã xong (5 nhóm file)</option>
@@ -230,6 +232,7 @@
         </div>
         <div class="progress-wrap"><div class="progress-bar" id="adas-progress"></div></div>
         <div id="adas-status-msg" style="color:var(--muted); margin-bottom:6px;">Sẵn sàng.</div>
+        <div id="ideas-live-banner" class="subcard hidden" style="padding:8px 12px; margin-bottom:6px; border-color:#f59e0b; background:rgba(245,158,11,0.12); color:#fef3c7; font-size:12.5px;"></div>
 
         <table>
           <thead>
@@ -371,10 +374,12 @@
             <button data-cfilter="02_TRUNG_NHE" type="button">🟡 Trùng 21–35% (<span id="cnt-tier-yellow">0</span>)</button>
             <button data-cfilter="03_CUM_TRUNG" type="button">🔴 Cụm Trùng &gt; 35% (<span id="cnt-tier-red">0</span>)</button>
             <button data-cfilter="outline_report" type="button">🧩 Check Dàn Ý (&le;30%)</button>
+            <button data-cfilter="outlines_in_kho" type="button">📝 Dàn Ý Trong Kho (<span id="cls-cnt-outlines-kho">0</span>)</button>
             <button data-cfilter="outline_vs_script" type="button">📈 Đối Chiếu DY vs KB</button>
             <button data-cfilter="top_pairs" type="button">📊 Top Cặp Giống Nhất</button>
           </div>
         </div>
+        <div id="cluster-outlines-banner" class="subcard hidden" style="padding:8px 12px; margin-bottom:8px; border-color:#f59e0b; background:rgba(245,158,11,0.12); color:#fef3c7; font-size:12.5px;"></div>
 
         <div class="tier-grid">
           <div class="tier-card green" data-cfilter-card="01_HAT_GIONG_DOC_LAP">

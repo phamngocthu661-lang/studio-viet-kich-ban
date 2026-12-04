@@ -1,6 +1,6 @@
 {
-  "version": "V2.1.6-UNIFIED",
-  "build_number": 216,
+  "version": "V2.1.7-UNIFIED",
+  "build_number": 217,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 02:40",
-  "changelog": "Sua loi StoryCardError chan luong viet Dan Y cho tieu de tu Kho Tieu De Tab 3"
+  "released_at": "2026-12-05 05:04",
+  "changelog": "Hien thi truc tiep & thong bao tien do dang viet/da xong Dan Y trong Kho Kich Ban Tab 1 & Tab 2"
 }

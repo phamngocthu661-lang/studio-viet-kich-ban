@@ -2047,6 +2047,8 @@ class ADASScriptEngine:
         partial_chars = prog["partial_chars"]
         has_partial = len(prog["done_parts"]) > 0 and not has_sc
         has_mp4, mp4_f, mp4_reason = self.has_valid_video_mp4_on_disk(mid, sc_chars=sc_chars if has_sc else partial_chars)
+        step3_f_rec = eff_dir / "step3_architecture.txt"
+        has_s3 = step3_f_rec.exists() and step3_f_rec.stat().st_size > 2500
 
         info_file = eff_dir / "idea_info.json"
         if not info_file.exists():
@@ -2058,6 +2060,7 @@ class ADASScriptEngine:
                     has_th, has_seo, th_path = self.has_thumbnail_and_seo_on_disk(mid)
                     has_srt_ok, _, has_srt_seo_ok = self.has_srt_on_disk(mid)
                     info_data["has_script"] = has_sc
+                    info_data["has_outline"] = bool(has_sc or has_s3)
                     info_data["has_thumbnail"] = has_th
                     info_data["has_seo"] = has_seo
                     info_data["has_srt"] = has_srt_ok
@@ -2084,13 +2087,23 @@ class ADASScriptEngine:
                         miss_str = ", ".join(prog["missing_parts"])
                         info_data["status"] = "PARTIAL_SCRIPT"
                         info_data["current_step"] = f"⚠️ Thiếu Part {miss_str} (Mới có {len(prog['done_parts'])}/3 Part: {partial_chars:,} chữ)"
+                    elif has_s3:
+                        info_data["status"] = "OUTLINE_DONE"
+                        cur_msg = str(info_data.get("current_step") or "").strip()
+                        if not cur_msg or cur_msg.startswith(("⏳", "📥", "Chờ", "CHƯA", "❌")):
+                            req_app = bool(info_data.get("needs_manual_approval") and info_data.get("approved_for_script") is not True)
+                            info_data["current_step"] = (
+                                "👀 Đã xong Dàn Ý Step 3 — CHỜ BẠN KIỂM TRA & DUYỆT mới cho viết Kịch bản"
+                                if req_app
+                                else "✅ Đã xong Dàn Ý Step 3 (chờ Check trùng Dàn Ý)"
+                            )
                     else:
                         info_data["status"] = "SAVED_READY"
                     return info_data
             except Exception:
                 pass
 
-        if not (has_sc or has_partial or has_mp4):
+        if not (has_sc or has_partial or has_mp4 or has_s3):
             return None
 
         step2_f = eff_dir / "step2_title_thumbnail.txt"
@@ -2122,6 +2135,7 @@ class ADASScriptEngine:
             reconstructed["locked_title"] = locked_title
             reconstructed["draft_title_ja"] = locked_title
         reconstructed["has_script"] = has_sc
+        reconstructed["has_outline"] = bool(has_sc or has_s3)
         has_srt_ok, _, has_srt_seo_ok = self.has_srt_on_disk(mid)
         reconstructed["has_srt"] = has_srt_ok
         reconstructed["has_srt_seo"] = has_srt_seo_ok
@@ -2136,10 +2150,13 @@ class ADASScriptEngine:
         elif has_sc:
             reconstructed["status"] = "SCRIPT_DONE"
             reconstructed["current_step"] = f"📝 Đã xong Kịch bản ({sc_chars:,} chữ) — Sẵn sàng Render MP4"
-        else:
+        elif has_partial:
             miss_str = ", ".join(prog["missing_parts"])
             reconstructed["status"] = "PARTIAL_SCRIPT"
             reconstructed["current_step"] = f"⚠️ Thiếu Part {miss_str} (Mới có {len(prog['done_parts'])}/3 Part: {partial_chars:,} chữ)"
+        else:
+            reconstructed["status"] = "OUTLINE_DONE"
+            reconstructed["current_step"] = "✅ Đã xong Dàn Ý Step 3 (chờ Check trùng / Viết KB)"
 
         try:
             if eff_dir.exists() and eff_dir.is_dir():
@@ -2468,17 +2485,27 @@ class ADASScriptEngine:
                         it["current_step"] = expected_step
                         changed = True
                         item_changed = True
-                elif not has_sc and not has_mp4 and done_cnt == 0 and not self.is_running:
-                    # Tự động dọn trạng thái RUNNING / ERROR bị treo từ phiên cũ khi máy đang ở trạng thái nghỉ (Idle)
+                elif not has_sc and not has_mp4 and done_cnt == 0 and not self._is_project_busy(mid):
+                    # Tự động dọn trạng thái RUNNING / ERROR bị treo từ phiên cũ hoặc đồng bộ Dàn Ý đã xong khi mã không bận
                     step3_f = p_dir / "step3_architecture.txt"
                     has_s3 = step3_f.exists() and step3_f.stat().st_size > 2500
                     has_s2 = step2_f.exists() and step2_f.stat().st_size > 2500
-                    if has_s3 and curr_st in ("", "SAVED", "SAVED_READY", "RUNNING", "ERROR"):
-                        it["status"] = "OUTLINE_DONE"
-                        if not str(it.get("current_step") or "").startswith(("✅", "🟢", "🔴")):
-                            it["current_step"] = "✅ Đã xong Dàn Ý Step 3 (chờ Check trùng / Viết KB)"
-                        changed = True
-                        item_changed = True
+                    if has_s3 and curr_st in ("", "SAVED", "SAVED_READY", "RUNNING", "ERROR", "OUTLINE_DONE"):
+                        req_app = bool(it.get("needs_manual_approval") and it.get("approved_for_script") is not True)
+                        expected_ol_step = (
+                            "👀 Đã xong Dàn Ý Step 3 — CHỜ BẠN KIỂM TRA & DUYỆT mới cho viết Kịch bản"
+                            if req_app
+                            else "✅ Đã xong Dàn Ý Step 3 (chờ Check trùng Dàn Ý)"
+                        )
+                        cur_msg_now = str(it.get("current_step") or "").strip()
+                        if curr_st != "OUTLINE_DONE":
+                            it["status"] = "OUTLINE_DONE"
+                            changed = True
+                            item_changed = True
+                        if not cur_msg_now or not cur_msg_now.startswith(("✅", "🟢", "🔴", "👀")):
+                            it["current_step"] = expected_ol_step
+                            changed = True
+                            item_changed = True
                     elif curr_st in ("RUNNING", "ERROR"):
                         it["status"] = "SAVED_READY"
                         if has_s2:
@@ -5585,16 +5612,21 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 session = ChatGPTWebSession(project_id=ma_id, acc_id=preferred_acc_id, exclude_accs=exclude_accs)
                 provider_label = "ChatGPT Web (Medium)"
 
+            step_open_lbl = (
+                f"📝 Đang mở phiên {provider_label} viết Dàn Ý..."
+                if only_outline
+                else f"Đang mở phiên {provider_label}..."
+            )
             self._update_idea_record(
                 ma_id,
                 status="RUNNING",
                 ai_provider=provider_norm,
-                current_step=f"Đang mở phiên {provider_label}...",
+                current_step=step_open_lbl,
             )
             self._emit(
                 status="running",
                 current_ma_id=ma_id,
-                current_step=f"Khởi tạo {provider_label}",
+                current_step=f"Khởi tạo {provider_label}" + (" (Viết Dàn Ý)" if only_outline else ""),
                 progress=5.0,
                 message=f"[{ma_id}] Đang kết nối {provider_label} trên {session.cfg['label']} (Cổng {session.port})...",
             )
@@ -6816,24 +6848,70 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 return {"ok": True, "mode": "added", "added": [], "existed": existed, "upgraded": [], "message": msg}
             return {"ok": False, "message": "Không có Mã ý tưởng hợp lệ để chạy!"}
 
+        if added:
+            try:
+                added_set = set(added)
+                queue_step_msg = (
+                    "⏳ Đã nạp hàng đợi Chạy Tiếp (Viết Dàn Ý)..."
+                    if (hot_add and only_outline)
+                    else (
+                        "⏳ Đã nạp vào hàng đợi Chạy Tiếp — chờ tới lượt..."
+                        if hot_add
+                        else ("⏳ Đang xếp hàng viết Dàn Ý Step 3..." if only_outline else "⏳ Đang xếp hàng chờ mở Chrome AI...")
+                    )
+                )
+                with self.ideas_io_lock:
+                    ideas_cur = self.load_saved_ideas()
+                    changed_q = False
+                    for it in ideas_cur:
+                        mid_q = str(it.get("ma_id") or "")
+                        if mid_q not in added_set:
+                            continue
+                        if not force_rewrite_script:
+                            if only_outline:
+                                s3_chk = self.projects_dir / mid_q / "step3_architecture.txt"
+                                if s3_chk.exists() and s3_chk.stat().st_size > 2500:
+                                    continue
+                            elif self.has_valid_script_on_disk(mid_q)[0]:
+                                continue
+                        it["status"] = "RUNNING"
+                        it["current_step"] = queue_step_msg
+                        changed_q = True
+                    if changed_q:
+                        self.save_ideas_list(ideas_cur)
+            except Exception:
+                pass
+
         if hot_add:
             parts_msg = []
             if added:
-                mode_txt = "Viết + Render" if auto_produce_video else "Chỉ viết KB + SEO + Thumb"
-                parts_msg.append(f"nạp thêm {len(added)} mã ({mode_txt}): {', '.join(added)}")
+                mode_txt = "Chỉ viết Dàn Ý" if only_outline else ("Viết + Render" if auto_produce_video else "Chỉ viết KB + SEO + Thumb")
+                parts_msg.append(f"nạp thêm {len(added)} mã ({mode_txt}): {', '.join(added[:10])}{'...' if len(added) > 10 else ''}")
             if upgraded:
                 parts_msg.append(f"chuyển {len(upgraded)} mã sang Render luôn khi viết xong: {', '.join(upgraded)}")
             if existed and not upgraded:
                 parts_msg.append(f"bỏ qua {len(existed)} mã đã có trong dây chuyền")
             msg = "▶️ [CHẠY TIẾP] Dây chuyền đang chạy -> " + "; ".join(parts_msg) + "."
-            for mid in added:
-                try:
-                    self._update_idea_record(mid, current_step="⏳ Đã nạp vào hàng đợi Chạy Tiếp — chờ tới lượt...")
-                except Exception:
-                    pass
             log_info("SCRIPT", msg)
             self._emit(status="running", message=msg)
             return {"ok": True, "mode": "added", "added": added, "existed": existed, "upgraded": upgraded, "message": msg}
+
+        preview_ids = ", ".join(added[:8]) + ("..." if len(added) > 8 else "")
+        self._emit(
+            status="running",
+            current_ma_id=added[0],
+            current_step=(
+                f"📝 Đang chuẩn bị viết Dàn Ý Step 3 ({len(added)} mã)..."
+                if only_outline
+                else f"⏳ Đang chuẩn bị viết Kịch Bản ({len(added)} mã)..."
+            ),
+            progress=2.0,
+            message=(
+                f"📝 Đang khởi động viết Dàn Ý Step 3 cho {len(added)} mã ({preview_ids}) — đang kiểm tra/mở trình duyệt AI..."
+                if only_outline
+                else f"🚀 Đang khởi động viết {len(added)} mã ({preview_ids}) — đang kiểm tra/mở trình duyệt AI..."
+            ),
+        )
 
         provider_norm = (ai_provider or "chatgpt_web").strip().lower()
         use_gemini_for_script_global = provider_norm in ("gemini_4_pro", "gemini_3_8_high", "hybrid_gemini_chatgpt")
@@ -7239,6 +7317,22 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     if _opts(mid).get("only_outline"):
                         s3_p = self.projects_dir / mid / "step3_architecture.txt"
                         if s3_p.exists() and s3_p.stat().st_size > 2500:
+                            try:
+                                cur_i = self._get_idea_by_id(mid) or {}
+                                req_m = bool(cur_i.get("needs_manual_approval") and cur_i.get("approved_for_script") is not True)
+                                self._update_idea_record(
+                                    mid,
+                                    has_outline=True,
+                                    status="OUTLINE_DONE",
+                                    current_step=(
+                                        "👀 Đã xong Dàn Ý Step 3 — CHỜ BẠN KIỂM TRA & DUYỆT mới cho viết Kịch bản"
+                                        if req_m
+                                        else "✅ Đã xong Dàn Ý Step 3 (chờ Check trùng Dàn Ý)"
+                                    ),
+                                )
+                            except Exception:
+                                pass
+                            _release_active(mid)
                             continue
                         need_script_ids.append(mid)
                         continue
@@ -7309,8 +7403,18 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 if executor_box["ex"] is None:
                     executor_box["ex"] = ThreadPoolExecutor(max_workers=acct_ctx["max_workers"])
                 n_auto_need = sum(1 for m in need_script_ids if _item_auto(m))
+                only_outline_batch = bool(need_script_ids) and all(bool(_opts(m).get("only_outline")) for m in need_script_ids)
                 prefix = "▶️ [CHẠY TIẾP] " if is_hot else ""
-                if n_auto_need == 0:
+                if only_outline_batch:
+                    self._emit(
+                        status="running",
+                        current_step=f"📝 Đang viết Dàn Ý Step 3 ({len(need_script_ids)} mã • {provider_tag})",
+                        message=(
+                            f"{prefix}📝 [CHỈ VIẾT DÀN Ý STEP 3 — {provider_tag}] Kích hoạt {len(need_script_ids)} dự án "
+                            f"(tối đa {acct_ctx['max_workers']} luồng trên {len(active_accs)} Acc: {active_accs})!"
+                        ),
+                    )
+                elif n_auto_need == 0:
                     self._emit(
                         status="running",
                         current_step=f"📝 Chỉ viết Kịch bản + SEO + Thumb ({len(need_script_ids)} mã • {provider_tag})",
@@ -7383,10 +7487,21 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     counters["done"] += 1
                     try:
                         fut.result()
-                        suffix_ren = " -> Đã đẩy ngay sang Hàng Đợi Render MP4!" if _item_auto(mid_done) else ""
-                        self._emit(
-                            message=f"✅ Đã hoàn thành kịch bản [{counters['done']}/{counters['submitted']}]: {mid_done}{suffix_ren}"
-                        )
+                        is_ol_done = bool(_opts(mid_done).get("only_outline"))
+                        pct_done = round(min(98.0, 5.0 + 93.0 * counters["done"] / max(1, counters["submitted"])), 1)
+                        if is_ol_done:
+                            self._emit(
+                                current_ma_id=mid_done,
+                                progress=pct_done,
+                                message=f"✅ Đã hoàn thành Dàn Ý Step 3 [{counters['done']}/{counters['submitted']}]: {mid_done}",
+                            )
+                        else:
+                            suffix_ren = " -> Đã đẩy ngay sang Hàng Đợi Render MP4!" if _item_auto(mid_done) else ""
+                            self._emit(
+                                current_ma_id=mid_done,
+                                progress=pct_done,
+                                message=f"✅ Đã hoàn thành kịch bản [{counters['done']}/{counters['submitted']}]: {mid_done}{suffix_ren}",
+                            )
                     except Exception as exc:
                         log_error(
                             "SCRIPT",
@@ -7476,6 +7591,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
 
                 if finished_cleanly:
                     any_auto = any(_item_auto(m) for m in processed_ids)
+                    all_only_outline = bool(processed_ids) and all(bool(_opts(m).get("only_outline")) for m in processed_ids)
                     if any_auto:
                         self._emit(
                             status="completed",
@@ -7483,7 +7599,26 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             progress=100.0,
                             message="🎉 Đã hoàn tất viết Kịch bản và đẩy toàn bộ vào Hàng Đợi Voice & Render MP4!",
                         )
+                    elif all_only_outline:
+                        self._last_disk_sync_ts = 0.0
+                        self._sync_projects_disk_state()
+                        done_ol_cnt = sum(
+                            1
+                            for m in processed_ids
+                            if (self.projects_dir / m / "step3_architecture.txt").exists()
+                            and (self.projects_dir / m / "step3_architecture.txt").stat().st_size > 2500
+                        )
+                        self._emit(
+                            status="completed",
+                            current_step=f"✅ Hoàn tất Dàn Ý Step 3 ({done_ol_cnt}/{len(processed_ids)} mã)",
+                            progress=100.0,
+                            message=(
+                                f"🎉 [CHẾ ĐỘ CHỈ VIẾT DÀN Ý] Đã hoàn tất {done_ol_cnt}/{len(processed_ids)} Dàn Ý Step 3! "
+                                "Xem trạng thái trong '📚 Kho Kịch Bản & Dàn Ý' (Tab 1) hoặc qua Tab 2 bấm '🧩 Check Trùng & Chia Folder Dàn Ý'!"
+                            ),
+                        )
                     else:
+                        self._last_disk_sync_ts = 0.0
                         self._sync_projects_disk_state()
                         self._emit(
                             status="completed",
@@ -7512,7 +7647,11 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
 
         t = threading.Thread(target=_worker, daemon=True)
         t.start()
-        msg = f"Đã bắt đầu chạy dây chuyền Step 2 -> Step 6 cho {len(added)} dự án!"
+        msg = (
+            f"Đã bắt đầu viết Dàn Ý Step 3 cho {len(added)} dự án!"
+            if only_outline
+            else f"Đã bắt đầu chạy dây chuyền Step 2 -> Step 6 cho {len(added)} dự án!"
+        )
         return {"ok": True, "mode": "started", "added": added, "existed": existed, "upgraded": [], "message": msg}
 
     def stop(self):

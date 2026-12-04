@@ -234,10 +234,22 @@ class ADASScriptEngine:
                 rec["project_dir"] = str(d.resolve())
                 if has_script and has_seo and has_green:
                     rec["status"] = "DONE"
+                    if not rec.get("current_step") or "Đang" in str(rec.get("current_step") or ""):
+                        rec["current_step"] = "✅ Hoàn tất đủ 5 nhóm file (KB + SEO + Nền Xanh)"
                 elif has_script and has_seo:
-                    rec["status"] = rec.get("status") or "SCRIPT_READY"
+                    if not (self.state.get("running") and rec.get("status") == "RUNNING"):
+                        rec["status"] = "SCRIPT_READY"
+                        if not rec.get("current_step") or "Đang" in str(rec.get("current_step") or ""):
+                            rec["current_step"] = "📝 Đã xong Kịch bản & SEO"
                 elif has_outline:
-                    rec["status"] = rec.get("status") or "OUTLINE_READY"
+                    if not (self.state.get("running") and rec.get("status") == "RUNNING"):
+                        rec["status"] = "OUTLINE_READY"
+                        if not rec.get("current_step") or "Đang" in str(rec.get("current_step") or "") or "Chờ" == str(rec.get("current_step") or "").strip():
+                            rec["current_step"] = (
+                                "✅ Đã duyệt Dàn ý — Chờ viết Kịch bản"
+                                if rec.get("approved_for_script")
+                                else "👀 Đã xong Dàn ý — Chờ kiểm tra/Duyệt"
+                            )
                 by_id[mid] = rec
 
         out = list(by_id.values())
@@ -547,6 +559,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
             # --- BƯỚC 1: TẠO DÀN Ý 7 PART (STEP 2 + V5.2) ---
             outline_path = proj_dir / "step3_architecture.txt"
             if force_rewrite_script or not outline_path.exists() or outline_path.stat().st_size < 1500:
+                self._update_idea_record(ma_id, status="RUNNING", current_step="📝 Đang viết Dàn ý 7 Part PADRE MX V5.2...")
                 self._set_state(current_ma_id=ma_id, current_step=f"Dàn ý 7 Part ({ma_id})", message=f"[{ma_id}] Đang tạo Dàn ý 7 Part PADRE MX V5.2...")
                 skill_02 = _load_skill_doc(self.root_dir, "02_gian_y_padre_mx", ("CANON_AND_LEDGER_TEMPLATES.md", "MEXICO_REALITY_GUARD.md"))
                 v52_stage_a = v52.build_stage_a_v52_prompt_block(self.root_dir, cand_v52)
@@ -562,11 +575,22 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
                 outline_txt = self._ask_writer_ai(ma_id=ma_id, prompt=p_outline, step_label=f"OUTLINE_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=True)
                 outline_path.write_text(outline_txt, encoding="utf-8")
                 v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
-                self._update_idea_record(ma_id, has_outline=True, status="OUTLINE_READY", current_step="Đã xong Dàn ý — Chờ kiểm tra/Duyệt")
+                self._update_idea_record(ma_id, has_outline=True, status="OUTLINE_READY", current_step="👀 Đã xong Dàn ý — Chờ kiểm tra/Duyệt")
             else:
                 outline_txt = outline_path.read_text(encoding="utf-8-sig", errors="ignore")
                 if not (proj_dir / "outline_sha256.txt").exists():
                     v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
+                if only_outline:
+                    self._update_idea_record(
+                        ma_id,
+                        has_outline=True,
+                        status="OUTLINE_READY",
+                        current_step=(
+                            "✅ Đã duyệt Dàn ý — Chờ viết Kịch bản"
+                            if idea.get("approved_for_script")
+                            else "👀 Đã xong Dàn ý — Chờ kiểm tra/Duyệt"
+                        ),
+                    )
 
             if only_outline:
                 return {"ma_id": ma_id, "ok": True, "mode": "OUTLINE_ONLY", "outline_chars": len(outline_txt)}
@@ -740,10 +764,23 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                     "mode": "OUTLINE_ONLY" if only_outline else "FULL_SCRIPT",
                     "progress": 2,
                     "current_ma_id": clean_ids[0],
-                    "current_step": "Khởi động",
-                    "message": f"Đang chuẩn bị chạy {len(clean_ids)} dự án...",
+                    "current_step": "Khởi động viết Dàn ý" if only_outline else "Khởi động",
+                    "message": (
+                        f"📝 Đang chuẩn bị viết Dàn ý 7 Part cho {len(clean_ids)} dự án..."
+                        if only_outline
+                        else f"Đang chuẩn bị chạy {len(clean_ids)} dự án..."
+                    ),
                     "results": [],
                 }
+        for mid in clean_ids:
+            try:
+                self._update_idea_record(
+                    mid,
+                    status="RUNNING",
+                    current_step="⏳ Đang xếp hàng viết Dàn ý 7 Part..." if only_outline else "⏳ Đang xếp hàng viết Kịch bản...",
+                )
+            except Exception:
+                pass
 
         def _worker() -> None:
             results: List[Dict[str, Any]] = []
@@ -769,6 +806,10 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                             results.append(fut.result())
                         except Exception as exc:
                             log_error("SCRIPT", f"[{mid}] Lỗi xử lý: {exc}", exc=exc)
+                            try:
+                                self._update_idea_record(mid, status="ERROR", current_step=f"❌ Lỗi: {str(exc)[:80]}")
+                            except Exception:
+                                pass
                             results.append({"ma_id": mid, "ok": False, "error": str(exc)})
                         self._set_state(progress=round(100 * idx / len(clean_ids), 1), results=list(results))
                 ok_cnt = sum(1 for r in results if r.get("ok"))
@@ -782,6 +823,12 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
             except Exception as exc:
                 log_error("SCRIPT", f"Batch ADAS lỗi: {exc}", exc=exc)
                 self._set_state(running=False, current_step="Lỗi", message=f"❌ Lỗi: {exc}", results=results)
+            finally:
+                try:
+                    self._last_disk_sync_ts = 0.0
+                    self._sync_projects_disk_state()
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, daemon=True, name="ADASScriptEngineMX").start()
         return {"ok": True, "count": len(clean_ids), "ma_ids": clean_ids}

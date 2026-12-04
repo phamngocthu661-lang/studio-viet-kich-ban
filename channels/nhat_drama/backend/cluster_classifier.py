@@ -761,6 +761,16 @@ class ClusterClassifierService:
                 }
                 for x in items
             ],
+            "outline_items": [
+                {
+                    "ma_id": x["ma_id"],
+                    "title_ja": x.get("title_ja", ""),
+                    "approved_for_script": bool(x.get("approved_for_script")),
+                    "dir": x.get("dir", ""),
+                    "source_path": x.get("source_path", ""),
+                }
+                for x in new_outlines
+            ],
             "latest_report": self.get_latest_report(),
             "latest_outline_report": self.get_latest_outline_report(),
             "outline_vs_script": self.build_outline_vs_script_comparison(),
