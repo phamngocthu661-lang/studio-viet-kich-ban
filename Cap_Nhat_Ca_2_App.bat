@@ -1,0 +1,137 @@
+@echo off
+chcp 65001 >nul
+setlocal EnableExtensions DisableDelayedExpansion
+
+if /i "%~1"=="--trampoline" goto :MAIN_START
+set "ORIG_DIR=%~dp0"
+if "%ORIG_DIR:~-1%"=="\" set "ORIG_DIR=%ORIG_DIR:~0,-1%"
+set "TMP_RUN=%TEMP%\studio_ota_runner_%~n0.bat"
+copy /y "%~f0" "%TMP_RUN%" >nul
+if /i "%~1"=="--auto" (
+    "%TMP_RUN%" --trampoline "%ORIG_DIR%" --auto
+) else (
+    "%TMP_RUN%" --trampoline "%ORIG_DIR%"
+)
+exit /b %errorlevel%
+
+:MAIN_START
+set "ORIG_DIR=%~2"
+set "AUTO_MODE=0"
+if /i "%~3"=="--auto" set "AUTO_MODE=1"
+
+set "APP1_DIR="
+set "APP2_DIR="
+
+if exist "%ORIG_DIR%\Chay_Viet_Kich_Ban_Tong_Hop.bat" (
+    set "APP1_DIR=%ORIG_DIR%"
+    if exist "%ORIG_DIR%\..\STUDIO_RENDER_TONG_HOP\Chay_Render_Tong_Hop.bat" (
+        for %%I in ("%ORIG_DIR%\..\STUDIO_RENDER_TONG_HOP") do set "APP2_DIR=%%~fI"
+    ) else if exist "D:\STUDIO_RENDER_TONG_HOP\Chay_Render_Tong_Hop.bat" (
+        set "APP2_DIR=D:\STUDIO_RENDER_TONG_HOP"
+    )
+) else if exist "%ORIG_DIR%\Chay_Render_Tong_Hop.bat" (
+    set "APP2_DIR=%ORIG_DIR%"
+    if exist "%ORIG_DIR%\..\STUDIO_VIET_KICH_BAN\Chay_Viet_Kich_Ban_Tong_Hop.bat" (
+        for %%I in ("%ORIG_DIR%\..\STUDIO_VIET_KICH_BAN") do set "APP1_DIR=%%~fI"
+    ) else if exist "D:\STUDIO_VIET_KICH_BAN\Chay_Viet_Kich_Ban_Tong_Hop.bat" (
+        set "APP1_DIR=D:\STUDIO_VIET_KICH_BAN"
+    )
+)
+
+set "PY_EXE=python"
+if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
+    set "PY_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+) else if exist "C:\Program Files\Python311\python.exe" (
+    set "PY_EXE=C:\Program Files\Python311\python.exe"
+) else if exist "%ORIG_DIR%\python_path.txt" (
+    set /p CUSTOM_PY=<"%ORIG_DIR%\python_path.txt"
+    if exist "%CUSTOM_PY%" set "PY_EXE=%CUSTOM_PY%"
+)
+
+set "STAGE_DIR=%TEMP%\studio_ota_pkg_%RANDOM%"
+mkdir "%STAGE_DIR%" >nul 2>&1
+
+echo.
+echo ====================================================================
+echo   CAP NHAT DONG BO CA 2 UNG DUNG TU GITHUB (ED25519 SIGNED OTA)
+echo ====================================================================
+if defined APP1_DIR echo   [1] App Viet Kich Ban : %APP1_DIR%
+if defined APP2_DIR echo   [2] App Render GPU    : %APP2_DIR%
+echo.
+
+set "SRC1="
+set "SRC2="
+
+if defined APP1_DIR (
+    echo [1/4] Dang tai & xac thuc chu ky Ed25519 cho Studio Viet Kich Ban...
+    curl.exe -fSL --noproxy * --connect-timeout 20 --max-time 300 -o "%STAGE_DIR%\app1.zip" "https://codeload.github.com/phamngocthu661-lang/studio-viet-kich-ban/zip/refs/heads/main"
+    if errorlevel 1 goto :ERR_DOWNLOAD
+    "%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app1.zip" --dest "%STAGE_DIR%\ext1" > "%STAGE_DIR%\src1.txt"
+    if errorlevel 1 goto :ERR_VERIFY
+    set /p SRC1=<"%STAGE_DIR%\src1.txt"
+    "%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" verify --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
+    if errorlevel 1 goto :ERR_VERIFY
+)
+
+if defined APP2_DIR (
+    echo [1/4] Dang tai & xac thuc chu ky Ed25519 cho Studio Render GPU...
+    curl.exe -fSL --noproxy * --connect-timeout 20 --max-time 300 -o "%STAGE_DIR%\app2.zip" "https://codeload.github.com/phamngocthu661-lang/studio-render-tong-hop/zip/refs/heads/main"
+    if errorlevel 1 goto :ERR_DOWNLOAD
+    "%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app2.zip" --dest "%STAGE_DIR%\ext2" > "%STAGE_DIR%\src2.txt"
+    if errorlevel 1 goto :ERR_VERIFY
+    set /p SRC2=<"%STAGE_DIR%\src2.txt"
+    "%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" verify --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
+    if errorlevel 1 goto :ERR_VERIFY
+)
+
+echo.
+echo [2/4] Chu ky hop le 100%%! Dang tat sach cac ung dung dang chay...
+powershell -NoProfile -Command "foreach ($p in @(8900,8899)) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -in @('python.exe','pythonw.exe') -and ($_.CommandLine -like '*STUDIO_VIET_KICH_BAN*main.py*' -or $_.CommandLine -like '*STUDIO_RENDER_TONG_HOP*main.py*')) -or ($_.Name -in @('chrome.exe','msedge.exe') -and ($_.CommandLine -like '*--app=http://127.0.0.1:8900*' -or $_.CommandLine -like '*--app=http://127.0.0.1:8899*' -or $_.CommandLine -like '*Studio_Viet_Kich_Ban_Tong_Hop_UI*' -or $_.CommandLine -like '*Studio_Render_Tong_Hop_UI*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+for %%I in (run.exe ffmpeg.exe ffprobe.exe yt-dlp.exe) do taskkill /F /IM %%I /T >nul 2>&1
+timeout /t 2 /nobreak >nul
+
+echo [3/4] Dang cai dat ma nguon moi (giu nguyen 100%% du lieu & cau hinh)...
+if defined APP1_DIR (
+    "%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" install --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
+    if errorlevel 1 goto :ERR_INSTALL
+)
+if defined APP2_DIR (
+    "%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" install --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
+    if errorlevel 1 goto :ERR_INSTALL
+)
+
+rmdir /s /q "%STAGE_DIR%" >nul 2>&1
+
+echo [4/4] Dang mo lai cac ung dung sau khi cap nhat...
+if defined APP1_DIR (
+    start "Studio Viet Kich Ban" /D "%APP1_DIR%" cmd /c "Chay_Viet_Kich_Ban_Tong_Hop.bat"
+)
+if defined APP2_DIR (
+    start "Studio Render GPU" /D "%APP2_DIR%" cmd /c "Chay_Render_Tong_Hop.bat"
+)
+
+echo.
+echo [OK] DA CAP NHAT DONG BO & MO LAI THANH CONG!
+if "%AUTO_MODE%"=="0" timeout /t 4 /nobreak >nul
+exit /b 0
+
+:ERR_DOWNLOAD
+echo.
+echo [LOI] Khong tai duoc goi cap nhat tu GitHub. Ung dung cu duoc giu nguyen.
+rmdir /s /q "%STAGE_DIR%" >nul 2>&1
+if "%AUTO_MODE%"=="0" pause
+exit /b 1
+
+:ERR_VERIFY
+echo.
+echo [LOI] Goi cap nhat KHONG DAT xac thuc chu ky so Ed25519. Da huy cai dat!
+rmdir /s /q "%STAGE_DIR%" >nul 2>&1
+if "%AUTO_MODE%"=="0" pause
+exit /b 2
+
+:ERR_INSTALL
+echo.
+echo [LOI] Qua trinh cai dat gap loi (du lieu da duoc tu dong khoi phuc).
+rmdir /s /q "%STAGE_DIR%" >nul 2>&1
+if "%AUTO_MODE%"=="0" pause
+exit /b 3

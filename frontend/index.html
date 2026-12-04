@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STUDIO VIẾT KỊCH BẢN TỔNG HỢP — NHẬT DRAMA & MEXICO (Port 8900)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #080d18; color: #e2e8f0;
+    }
+    .shell { display: flex; flex-direction: column; height: 100vh; }
+    .host-topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8px 16px; background: #060b14; border-bottom: 1px solid #1e293b;
+      min-height: 54px; flex-shrink: 0;
+    }
+    .brand-wrap { display: flex; align-items: center; gap: 10px; }
+    .brand-title { font-weight: 800; font-size: 14.5px; color: #38bdf8; letter-spacing: 0.2px; }
+    .port-pill {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 700;
+      background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .channel-switcher {
+      display: flex; align-items: center; gap: 6px; padding: 4px;
+      background: #0f172a; border: 1px solid #334155; border-radius: 10px;
+    }
+    .ch-btn {
+      border: 1px solid transparent; background: transparent; color: #94a3b8;
+      padding: 6px 14px; border-radius: 7px; cursor: pointer; font-weight: 700;
+      font-size: 13px; display: flex; align-items: center; gap: 6px; transition: 0.15s;
+    }
+    .ch-btn:hover { color: #f1f5f9; background: rgba(255,255,255,0.05); }
+    .ch-btn.active[data-ch="nhat_drama"] {
+      background: linear-gradient(135deg, #065f46, #047857);
+      border-color: #10b981; color: #ecfdf5; box-shadow: 0 0 12px rgba(16, 185, 129, 0.28);
+    }
+    .ch-btn.active[data-ch="padre_mx"] {
+      background: linear-gradient(135deg, #92400e, #b45309);
+      border-color: #f59e0b; color: #fffbeb; box-shadow: 0 0 12px rgba(245, 158, 11, 0.28);
+    }
+    .ch-lock-dot { font-size: 11px; }
+    .right-tools { display: flex; align-items: center; gap: 8px; }
+    .lic-btn {
+      display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+      border-radius: 8px; cursor: pointer; font-size: 12.5px; font-weight: 700;
+      background: #131c31; border: 1px solid #334155; color: #e2e8f0; transition: 0.15s;
+    }
+    .lic-btn.valid { border-color: #10b981; color: #6ee7b7; background: rgba(16, 185, 129, 0.12); }
+    .lic-btn.locked { border-color: #ef4444; color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+    .frames-wrap { position: relative; flex: 1; width: 100%; overflow: hidden; }
+    .ch-frame {
+      position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: none;
+      background: #0b0f17;
+    }
+    .ch-frame.active { display: block; }
+    .channel-lock-gate {
+      display: none; position: absolute; inset: 0; z-index: 500;
+      background: radial-gradient(circle at top, rgba(15, 23, 42, 0.96), rgba(4, 8, 18, 0.99));
+      backdrop-filter: blur(18px);
+      align-items: center; justify-content: center; padding: 20px;
+    }
+    .channel-lock-gate.show { display: flex; }
+    .lock-gate-card {
+      background: #11192d; border: 1px solid #ef4444; border-radius: 14px;
+      width: 100%; max-width: 580px; padding: 22px 24px;
+      box-shadow: 0 28px 70px rgba(0,0,0,0.8), 0 0 32px rgba(239, 68, 68, 0.16);
+    }
+    .lock-gate-head {
+      display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+      font-size: 16px; font-weight: 800; color: #fca5a5;
+    }
+    .lic-banner {
+      display: none; padding: 8px 16px; background: rgba(127, 29, 29, 0.85);
+      border-bottom: 1px solid #ef4444; color: #fecaca; font-size: 12.5px; font-weight: 600;
+      align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+    }
+    .lic-banner.show { display: flex; }
+    .modal-bg {
+      display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.82); z-index: 9999;
+      align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal-card {
+      background: #131c31; border: 1px solid #334155; border-radius: 12px;
+      width: 100%; max-width: 560px; padding: 18px 20px; box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+    }
+    .hwid-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #090f1d; border: 1px solid #1e293b; padding: 9px 12px; border-radius: 8px;
+      font-family: Consolas, monospace; font-size: 13px; color: #38bdf8; font-weight: 700;
+    }
+    .btn-host {
+      border: 1px solid #334155; background: #1e293b; color: #e2e8f0; padding: 7px 12px;
+      border-radius: 7px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+    }
+    .btn-host-primary { background: #10b981; border-color: #059669; color: #022c22; }
+    .btn-host-amber { background: #f59e0b; border-color: #d97706; color: #1c1917; }
+    .inp-key {
+      width: 100%; padding: 9px 12px; border-radius: 8px; border: 1px solid #334155;
+      background: #080d18; color: #fde047; font-family: Consolas, monospace; font-size: 13.5px; font-weight: 700;
+    }
+    .status-pills { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+    .st-pill {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid #334155;
+    }
+    .st-pill.on { background: rgba(16,185,129,0.16); border-color: #10b981; color: #6ee7b7; }
+    .st-pill.off { background: rgba(239,68,68,0.12); border-color: #ef4444; color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="host-topbar">
+      <div class="brand-wrap">
+        <span class="brand-title">✍️ STUDIO VIẾT KỊCH BẢN TỔNG HỢP</span>
+        <span class="port-pill">PORT 8900 • 2 KEY TÁCH BIỆT</span>
+      </div>
+
+      <div class="channel-switcher" id="channel-switcher">
+        <button class="ch-btn active" id="btn-switch-ch-nhat_drama" data-ch="nhat_drama" type="button">
+          <span>🇯🇵 Key Nhật Drama</span>
+          <span class="ch-lock-dot" id="ch-lock-nhat_drama">🔒</span>
+        </button>
+        <button class="ch-btn" id="btn-switch-ch-padre_mx" data-ch="padre_mx" type="button">
+          <span>🇲🇽 Key Ông Già Mexico (V5.2)</span>
+          <span class="ch-lock-dot" id="ch-lock-padre_mx">🔒</span>
+        </button>
+      </div>
+
+      <div class="right-tools">
+        <button class="lic-btn" id="btn-host-update" type="button" title="Kiểm tra &amp; cập nhật từ GitHub">
+          <span>🔄</span>
+          <span id="host-update-text">Kiểm tra bản mới</span>
+        </button>
+        <button class="lic-btn locked" id="btn-open-license-modal" type="button">
+          <span>🔑</span>
+          <span id="license-badge-text">Bản quyền: Đang kiểm tra...</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="lic-banner" id="license-warn-banner">
+      <span id="license-warn-text">⚠️ Kênh đang chọn chưa được mở khóa bản quyền. Kích hoạt 1 Key dùng chung cho cả App Viết KB &amp; App Render!</span>
+      <button class="btn-host btn-host-amber" id="btn-banner-open-lic" type="button">🔑 Nhập Key Ngay</button>
+    </div>
+
+    <div class="frames-wrap">
+      <iframe class="ch-frame active" id="frame-nhat_drama" src="about:blank" data-src="/ui/nhat_drama/index.html?embedded=1&channel=nhat_drama"></iframe>
+      <iframe class="ch-frame" id="frame-padre_mx" src="about:blank" data-src="/ui/padre_mx/index.html?embedded=1&channel=padre_mx"></iframe>
+
+      <!-- MÀN HÌNH KHÓA CỨNG BẢN QUYỀN (Mặc định bật cho tới khi xác thực Key kênh đang chọn) -->
+      <div class="channel-lock-gate show" id="channel-lock-gate">
+        <div class="lock-gate-card">
+          <div class="lock-gate-head">
+            <span>🔒</span>
+            <span id="gate-title">ỨNG DỤNG ĐANG KHÓA BẢN QUYỀN — CHƯA KÍCH HOẠT KEY</span>
+          </div>
+          <div id="gate-subtitle" style="font-size:13px; color:#cbd5e1; line-height:1.5; margin-bottom:12px;">
+            Vui lòng kích hoạt Key bản quyền để mở khóa giao diện làm việc. Chỉ cần nhập 1 Key duy nhất (<code>STUDIO-...</code>) sẽ tự động kích hoạt cả <strong>App Viết Kịch Bản</strong> &amp; <strong>App Render Video GPU</strong>.
+          </div>
+          <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">
+            Mã Máy (HWID) gửi Admin cấp Key:
+          </div>
+          <div class="hwid-box">
+            <span id="gate-hwid-display">STD-....-....</span>
+            <button class="btn-host" id="btn-gate-copy-hwid" type="button">📋 Copy Mã Máy</button>
+          </div>
+          <div style="font-size:11px; color:#64748b; margin-top:4px;" id="gate-legacy-hwid"></div>
+
+          <div class="status-pills">
+            <span class="st-pill off" id="gate-pill-nhat">🇯🇵 Nhật Drama: 🔒 Chưa mở</span>
+            <span class="st-pill off" id="gate-pill-mx">🇲🇽 Ông Già Mexico: 🔒 Chưa mở</span>
+          </div>
+
+          <div style="font-size:12.5px; color:#cbd5e1; margin:10px 0 6px;">
+            Dán Key bản quyền (<code>STUDIO-...</code> mở cả 2 kênh, hoặc <code>DRAMA-...</code> / <code>MEXICO-...</code>):
+          </div>
+          <input class="inp-key" id="gate-key-input" type="text" placeholder="STUDIO-YYYYMMDD-M01-XXXXXXXX-XXXX-XXXXXXXXXXXX" autocomplete="off" />
+          <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+            <button class="btn-host btn-host-primary" id="btn-gate-activate" type="button">🔓 Kích Hoạt Bản Quyền &amp; Mở Khóa</button>
+          </div>
+          <div id="gate-msg" style="margin-top:10px; font-size:12.5px; color:#fca5a5;">🔒 Đang chờ kích hoạt Key bản quyền...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL BẢN QUYỀN DÙNG CHUNG CẢ 2 APP -->
+  <div class="modal-bg" id="license-modal">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong style="font-size:15px; color:#38bdf8;">🔑 KÍCH HOẠT KEY BẢN QUYỀN DÙNG CHUNG (VIẾT KB &amp; RENDER)</strong>
+        <button class="btn-host" id="btn-close-license-modal" type="button">✖</button>
+      </div>
+      <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">
+        Mã Máy (HWID) gửi cho Admin cấp Key (1 Key kích hoạt đồng thời cả App Viết Kịch Bản &amp; App Render):
+      </div>
+      <div class="hwid-box">
+        <span id="lic-hwid-display">STD-....-....</span>
+        <button class="btn-host" id="btn-copy-hwid" type="button">📋 Copy Mã Máy</button>
+      </div>
+      <div style="font-size:11px; color:#64748b; margin-top:4px;" id="lic-legacy-hwid"></div>
+
+      <div class="status-pills">
+        <span class="st-pill off" id="pill-unlock-nhat">🇯🇵 Nhật Drama: 🔒 Chưa mở</span>
+        <span class="st-pill off" id="pill-unlock-mx">🇲🇽 Ông Già Mexico: 🔒 Chưa mở</span>
+      </div>
+
+      <div style="font-size:12.5px; color:#cbd5e1; margin:8px 0 6px;">Nhập Key bản quyền (<code>STUDIO-...</code> mở cả 2, <code>DRAMA-...</code> hoặc <code>MEXICO-...</code>):</div>
+      <input class="inp-key" id="license-key-input" type="text" placeholder="STUDIO-YYYYMMDD-M01-XXXXXXXX-XXXX-XXXXXXXXXXXX" />
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+        <button class="btn-host btn-host-primary" id="btn-activate-license" type="button">✅ Kích Hoạt Bản Quyền</button>
+      </div>
+      <div id="license-modal-msg" style="margin-top:10px; font-size:12.5px; color:#94a3b8;"></div>
+    </div>
+  </div>
+
+  <script src="/static/shell.js"></script>
+</body>
+</html>

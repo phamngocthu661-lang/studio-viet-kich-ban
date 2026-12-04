@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>App Viết Kịch Bản & Lọc Trùng — Drama Nhật</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #162032;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --accent-2: #3b82f6;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      background: #0b1220;
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { font-weight: 700; font-size: 15px; color: #34d399; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .acc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 12.5px;
+      font-weight: 600;
+      transition: 0.15s;
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.15); border-color: #64748b; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #059669; border-color: #10b981; color: #fff; }
+    .btn-blue { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    .btn-warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+    .btn-danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+    .btn-sm { padding: 4px 8px; font-size: 11.5px; }
+    .acc-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #64748b; margin-right: 4px;
+    }
+    .acc-dot.on { background: #22c55e; box-shadow: 0 0 6px #22c55e; }
+    .acc-dot.limit { background: #f59e0b; }
+
+    .tabs {
+      display: flex; gap: 8px; padding: 10px 18px 0; border-bottom: 1px solid var(--border); background: #111a2e;
+    }
+    .tab-btn {
+      padding: 9px 16px; border: 1px solid transparent; border-bottom: none;
+      border-radius: 8px 8px 0 0; background: transparent; color: var(--muted);
+      font-weight: 700; cursor: pointer; font-size: 13.5px;
+    }
+    .tab-btn.active {
+      background: var(--bg); color: #34d399; border-color: var(--border);
+    }
+
+    .container { max-width: 1480px; margin: 0 auto; padding: 14px 18px 28px; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .grid-2 { display: grid; grid-template-columns: 440px 1fr; gap: 14px; }
+    @media (max-width: 1080px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-title { font-weight: 700; font-size: 14px; color: #f8fafc; display: flex; justify-content: space-between; align-items: center; }
+    .subcard { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+
+    input[type="text"], input[type="number"], select, textarea {
+      background: #0b1220; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 6px 9px; font-size: 13px; font-family: inherit;
+    }
+    textarea { width: 100%; resize: vertical; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .mono { font-family: Consolas, monospace; font-size: 12px; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    @media (max-width: 900px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    .stat-box { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .stat-num { font-size: 20px; font-weight: 700; color: #34d399; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 8px 9px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; background: #141f35; position: sticky; top: 0; }
+    .scroll-box { max-height: 490px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .pill-green { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .pill-yellow { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .pill-red { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .pill-blue { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35); }
+
+    .progress-wrap { background: #0b1220; border: 1px solid var(--border); border-radius: 999px; height: 10px; overflow: hidden; }
+    .progress-bar { height: 100%; background: linear-gradient(90deg, #10b981, #3b82f6); width: 0%; transition: width 0.3s; }
+
+    .log-box {
+      margin-top: 14px; background: #070b14; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-family: Consolas, monospace; font-size: 11.5px; max-height: 180px; overflow-y: auto;
+    }
+    .modal-bg {
+      display: none; position: fixed; inset: 0; background: rgba(2, 6, 23, 0.78); z-index: 50;
+      align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      width: 100%; max-width: 960px; max-height: 88vh; display: flex; flex-direction: column; gap: 10px; padding: 14px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>✍️ APP VIẾT KỊCH BẢN & LỌC TRÙNG</span>
+      <span class="badge">Độc lập · Port 8900 · Tiêu đề + KB + SEO</span>
+    </div>
+    <div class="acc-bar" id="chrome-acc-bar">
+      <button class="btn btn-sm" data-gpt="acc_1" title="ChatGPT dùng chung cả 2 App (Cổng 9222)" type="button"><span class="acc-dot" id="dot-gpt-1"></span>GPT #1</button>
+      <button class="btn btn-sm" data-gpt="acc_2" title="ChatGPT dùng chung cả 2 App (Cổng 9223)" type="button"><span class="acc-dot" id="dot-gpt-2"></span>GPT #2</button>
+      <button class="btn btn-sm" data-gpt="acc_3" title="ChatGPT dùng chung cả 2 App (Cổng 9224)" type="button"><span class="acc-dot" id="dot-gpt-3"></span>GPT #3</button>
+      <button class="btn btn-sm" data-gpt="acc_4" title="ChatGPT dùng chung cả 2 App (Cổng 9228)" type="button"><span class="acc-dot" id="dot-gpt-4"></span>GPT #4</button>
+      <button class="btn btn-sm" data-gpt="acc_5" title="ChatGPT dùng chung cả 2 App (Cổng 9229)" type="button"><span class="acc-dot" id="dot-gpt-5"></span>GPT #5</button>
+      <button class="btn btn-sm" data-gem="acc_1" type="button"><span class="acc-dot" id="dot-gem-1"></span>Gem #1</button>
+      <button class="btn btn-sm" data-gem="acc_2" type="button"><span class="acc-dot" id="dot-gem-2"></span>Gem #2</button>
+      <button class="btn btn-sm" data-gem="acc_3" type="button"><span class="acc-dot" id="dot-gem-3"></span>Gem #3</button>
+      <button class="btn btn-sm" data-gem="acc_4" type="button"><span class="acc-dot" id="dot-gem-4"></span>Gem #4</button>
+      <button class="btn btn-sm" data-gem="acc_5" type="button"><span class="acc-dot" id="dot-gem-5"></span>Gem #5</button>
+      <button class="btn btn-sm" id="btn-show-chrome" type="button">Hiện Chrome</button>
+      <button class="btn btn-sm" id="btn-hide-chrome" type="button">Ẩn Chrome</button>
+      <button class="btn btn-sm" id="btn-sweep-tabs" type="button">Dọn Tab</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="tab-write" type="button">1. Trạm Viết Kịch Bản & SEO</button>
+    <button class="tab-btn" data-tab="tab-cluster" type="button">2. Check Trùng Toàn Bộ & Phân Loại Thư Mục</button>
+    <button class="tab-btn" data-tab="tab-title-engine" type="button">3. Tìm Kiếm &amp; Tạo 50 Tiêu Đề</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: VIẾT KỊCH BẢN & SEO -->
+    <section class="tab-pane active" id="tab-write">
+      <div class="grid-2">
+        <!-- Cột trái: Tạo tiêu đề thẻ V2 & Nhập thủ công -->
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div class="card">
+            <div class="card-title">
+              <span>🧬 Tạo Tiêu Đề Chống Trùng V2</span>
+              <span class="mono muted" id="story-history-badge">Lịch sử: —</span>
+            </div>
+            <div class="row">
+              <label for="story-count">Số lượng</label>
+              <input id="story-count" type="number" min="1" max="200" value="10" style="width:76px;" />
+              <label class="row" style="gap:4px;">
+                <input id="story-write-after" type="checkbox" />
+                <span>Viết KB+SEO nếu Cổng 1 đạt</span>
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn btn-primary" id="btn-story-generate" type="button">Tạo Tiêu Đề V2</button>
+              <button class="btn" id="btn-story-measure-synopses" type="button">Đo Tóm Tắt (&le;35%)</button>
+              <button class="btn" id="btn-story-export" type="button">Xuất Lịch Sử CSV</button>
+              <button class="btn btn-danger hidden" id="btn-story-stop" type="button">Dừng</button>
+            </div>
+            <div class="muted" id="story-status-msg">Kho V2 đa thể loại: mỗi lần tạo tự động kiểm tra Cổng 1 (&le;35%) trước khi viết.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>📝 Dán Tiêu Đề / Ý Tưởng Thủ Công (Tùy chọn)</span>
+            </div>
+            <textarea id="raw-ideas-input" rows="7" placeholder="Dán 1 hoặc nhiều khối tiêu đề (VD: P01 — ... hoặc S00021 — ...) rồi bấm Lưu Vào Kho"></textarea>
+            <div class="row">
+              <input id="custom-id-input" type="text" placeholder="Tiền tố ID (tuỳ chọn)" style="width:150px;" />
+              <button class="btn btn-blue" id="btn-save-ideas" type="button">Lưu Vào Kho</button>
+              <button class="btn" id="btn-import-to-write" type="button">📥 Nhập Folder Kịch Bản Cũ</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title"><span>⚙️ Cấu Hình Chạy Viết (KB + SEO)</span></div>
+            <div class="row">
+              <label>AI Engine</label>
+              <select id="ai-provider-select">
+                <option value="chatgpt_web" selected>ChatGPT Web (Mặc định)</option>
+                <option value="gemini_4_pro">Gemini Web</option>
+              </select>
+              <label>Nick</label>
+              <select id="acc-select">
+                <option value="">Tự xoay vòng các nick</option>
+                <option value="acc_1">Nick #1</option>
+                <option value="acc_2">Nick #2</option>
+                <option value="acc_3">Nick #3</option>
+                <option value="acc_4">Nick #4</option>
+                <option value="acc_5">Nick #5</option>
+              </select>
+            </div>
+            <div class="row">
+              <button class="btn btn-blue" id="btn-run-outlines" type="button" title="Viết thẳng Dàn ý từ Tiêu đề đã dán (tạo/chọn Project-Only riêng cho từng tab)">📝 1. Chỉ Viết Dàn Ý</button>
+              <button class="btn btn-warn" id="btn-go-check-outlines" type="button" title="So chéo Dàn Ý mới với nhau và với kho cũ bằng 9router trước khi viết kịch bản">🧩 2. Check Trùng Dàn Ý</button>
+              <button class="btn btn-primary" id="btn-run-clean-outlines" type="button" title="Chỉ viết Kịch bản A/B/C + SEO trên đúng Project gốc cho các mã Dàn Ý Đạt đã được bạn kiểm tra duyệt">▶️ 3. Viết KB + SEO (Đã Kiểm Tra)</button>
+              <button class="btn" id="btn-run-all-write" type="button" title="Chỉ chạy Dàn ý cho mã mới, hoặc viết KB nếu bạn đã duyệt Dàn ý">Chạy Tiếp Đã Duyệt</button>
+              <button class="btn btn-danger" id="btn-stop-write" type="button">⏹️ Dừng</button>
+            </div>
+            <div class="subcard">
+              <div class="row" style="justify-content:space-between;">
+                <span id="write-step-text">Sẵn sàng</span>
+                <span class="mono" id="write-pct-text">0%</span>
+              </div>
+              <div class="progress-wrap" style="margin:6px 0;"><div class="progress-bar" id="write-progress-bar"></div></div>
+              <div class="muted" id="write-status-msg">Chưa chạy tiến trình nào.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>📁 ChatGPT Project-Only (3 Tab = 3 Project · Max 10 Bài/Project)</span>
+              <span class="pill pill-blue" id="cg-proj-summary-pill">0 Project</span>
+            </div>
+            <div class="row">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                <input id="cg-proj-enabled" type="checkbox" checked />
+                <span><strong>Bật Quy Trình Mới (ChatGPT Project-Only &amp; Gemini Web 5 Nick)</strong> (Tiêu đề gốc → Dàn ý → 9router → KB A/B/C + SEO; bỏ qua Step 2 &amp; Step 5)</span>
+              </label>
+            </div>
+            <div class="row" style="margin-top:4px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                <input id="chk-require-outline-approval" type="checkbox" checked />
+                <span><strong>🔒 Khóa Cổng Kiểm Tra:</strong> Chỉ tạo Dàn ý trước — sau khi bạn xem &amp; tích Duyệt mới mở viết Kịch bản</span>
+              </label>
+            </div>
+            <div class="row">
+              <label>Max bài sạch/Project</label>
+              <input id="cg-proj-max-items" type="number" min="1" max="50" value="10" style="width:65px;" />
+              <label>Số Tab/Nick</label>
+              <input id="cg-proj-tabs-acc" type="number" min="1" max="6" value="3" style="width:60px;" />
+              <button class="btn btn-sm btn-blue" id="btn-save-proj-cfg" type="button">💾 Lưu Cấu Hình</button>
+              <span class="muted" id="cg-proj-cfg-status"></span>
+            </div>
+            <div style="margin-top:6px;">
+              <div class="muted" style="margin-bottom:4px;">Câu lệnh chống dùng lại dữ liệu cũ trong Project (tự chèn đầu mỗi Dàn ý &amp; Part A/B/C):</div>
+              <textarea id="cg-proj-directive" rows="3" placeholder="Nhập chỉ thị chống trùng trong Project..."></textarea>
+            </div>
+            <div class="subcard" style="margin-top:8px;">
+              <div class="row" style="margin-bottom:6px;">
+                <select id="manual-proj-acc" style="width:92px;">
+                  <option value="acc_1">Nick #1</option>
+                  <option value="acc_2">Nick #2</option>
+                  <option value="acc_3">Nick #3</option>
+                  <option value="acc_4">Nick #4</option>
+                  <option value="acc_5">Nick #5</option>
+                </select>
+                <input id="manual-proj-url" type="text" placeholder="Dán link Project-only thủ công nếu cần: https://chatgpt.com/g/g-p-.../project" style="flex:1; min-width:190px;" />
+                <button class="btn btn-sm" id="btn-add-manual-proj" type="button">+ Gắn Project</button>
+              </div>
+              <div id="cg-projects-list" class="muted" style="max-height:140px; overflow-y:auto;">Chưa có ChatGPT Project nào được tạo. Khi chạy Dàn ý hệ thống sẽ tự tạo tối đa 3 Project-only / nick.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cột phải: Danh sách dự án trong projects_kho -->
+        <div class="card">
+          <div class="card-title">
+            <span>📚 Kho Kịch Bản &amp; Dàn Ý (<span id="ideas-count">0</span>)</span>
+            <div class="row">
+              <select id="ideas-filter">
+                <option value="queue_pending" selected>Chưa đưa đi viết KB (Mặc định)</option>
+                <option value="dispatched">Đã đưa đi / Đã viết KB (Giữ check trùng)</option>
+                <option value="awaiting_approval">Chờ bạn duyệt DY</option>
+                <option value="pending">Tất cả chưa viết xong</option>
+                <option value="done">Đã xong KB + SEO</option>
+                <option value="all">Tất cả kho</option>
+              </select>
+              <button class="btn btn-sm btn-primary" id="btn-approve-all-clean" type="button" title="Đánh dấu đã kiểm tra cho tất cả mã có Dàn ý ĐẠT đang chờ duyệt">✅ Duyệt Tất Cả DY Đạt</button>
+              <button class="btn btn-sm" id="btn-open-kho-dir" type="button">📂 Mở Kho Gốc</button>
+              <button class="btn btn-sm btn-danger" id="btn-clear-all-ideas" type="button">Xóa Danh Sách</button>
+            </div>
+          </div>
+          <div class="row" id="ideas-pool-bar" style="gap:6px; margin-bottom:8px;">
+            <button class="btn btn-sm btn-blue" data-ideas-pool="queue_pending" type="button">📝 Chưa Đưa Đi KB (<span id="ideas-cnt-pending">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="dispatched" type="button">🎬 Đã Đưa Đi / Đã Viết KB (<span id="ideas-cnt-dispatched">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="awaiting_approval" type="button">👀 Chờ Duyệt DY (<span id="ideas-cnt-await">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="all" type="button">📚 Tất Cả (<span id="ideas-cnt-all">0</span>)</button>
+          </div>
+          <div class="scroll-box" style="max-height:610px;">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:95px;">Mã ID</th>
+                  <th>Tiêu đề & Tiến độ</th>
+                  <th style="width:130px;">Kịch bản / Thẻ</th>
+                  <th style="width:170px;">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="ideas-table-body">
+                <tr><td colspan="4" class="muted">Đang tải...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CHECK TRÙNG TOÀN BỘ & PHÂN LOẠI -->
+    <section class="tab-pane" id="tab-cluster">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-title">
+          <span>🗂️ Kho Gốc & Thư Mục Xuất Phân Loại</span>
+          <div class="row">
+            <button class="btn btn-blue btn-sm" id="btn-cluster-import" type="button">📥 Nhập Thêm Kịch Bản Cũ / Máy Khác</button>
+            <button class="btn btn-sm" id="btn-cluster-refresh" type="button">🔄 Quét Lại Kho</button>
+          </div>
+        </div>
+
+        <div class="row" style="justify-content:space-between;">
+          <div class="subcard" style="flex:1; min-width:300px;">
+            <div class="muted">Kho Kịch Bản Gốc (quét check trùng từ đây, giữ nguyên file gốc):</div>
+            <div class="row" style="margin-top:4px;">
+              <span class="mono" id="lbl-projects-dir" style="flex:1; word-break:break-all; cursor:pointer; text-decoration:underline dotted;" title="Bấm để mở thư mục Kho Kịch Bản Gốc">—</span>
+              <button class="btn btn-sm" id="btn-browse-projects-dir" type="button">Đổi Folder</button>
+              <button class="btn btn-sm" id="btn-open-projects-dir" type="button">📂 Mở</button>
+            </div>
+          </div>
+          <div class="subcard" style="flex:1; min-width:300px;">
+            <div class="muted">Thư Mục Phân Loại Đầu Ra (Copy từng Nhóm / Cụm sạch ra đây):</div>
+            <div class="row" style="margin-top:4px;">
+              <span class="mono" id="lbl-classify-dir" style="flex:1; word-break:break-all; cursor:pointer; text-decoration:underline dotted;" title="Bấm để mở thư mục Phân Loại Đầu Ra">—</span>
+              <button class="btn btn-sm" id="btn-browse-classify-dir" type="button">Đổi Folder</button>
+              <button class="btn btn-sm" id="btn-open-classify-dir" type="button">📂 Mở</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="muted">Tổng kịch bản / Dàn Ý mới</div>
+            <div class="stat-num"><span id="st-total-scripts">0</span> <span class="muted">/ <span id="st-new-outlines">0</span> DY</span></div>
+          </div>
+          <div class="stat-box">
+            <div class="muted">Đã có Vân Tay (0 tốn lượt đọc)</div>
+            <div class="stat-num" id="st-with-fp">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="muted">Cặp Cache (9router / Tổng) · Cần chấm</div>
+            <div class="stat-num"><span id="st-cached-9r">0</span>/<span id="st-cached-pairs">0</span> <span class="muted">· <span id="st-missing-pairs">0</span> mới</span></div>
+          </div>
+          <div class="stat-box">
+            <div class="muted">Kết quả phân loại gần nhất</div>
+            <div class="stat-num" style="font-size:14px; padding-top:4px;" id="st-last-summary">Chưa phân loại</div>
+          </div>
+        </div>
+
+        <div class="subcard" style="margin-bottom:10px; border-color:#1e3a5f;">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <strong>⚡ AI Check Trùng — API 9router (Model Antigravity)</strong>
+            <span class="pill" id="nr-status-badge">Chưa cấu hình model</span>
+          </div>
+          <div class="row">
+            <label>Base URL:</label>
+            <input id="nr-base-url" type="text" value="http://localhost:20128/v1" style="width:215px;" />
+            <label>API Key:</label>
+            <input id="nr-api-key" type="password" placeholder="Key 9router (nếu có)" style="width:165px;" />
+            <label>Model:</label>
+            <select id="nr-model-select" style="min-width:210px;">
+              <option value="">-- Bấm Tải Model --</option>
+            </select>
+            <input id="nr-model-input" type="text" placeholder="Hoặc gõ ID (VD: ag/gemini-2.5-pro)" style="width:215px;" />
+            <label>Luồng AI:</label>
+            <input id="nr-workers" type="number" min="1" max="16" step="1" value="4" style="width:58px;" />
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <button class="btn btn-sm btn-blue" id="btn-nr-fetch-models" type="button">🔄 Tải Model 9router</button>
+            <button class="btn btn-sm" id="btn-nr-test" type="button">🧪 Test Kết Nối</button>
+            <button class="btn btn-sm btn-primary" id="btn-nr-save" type="button">💾 Lưu Cấu Hình</button>
+            <span class="muted">9router chỉ dùng cho Check Trùng (Dàn Ý, Kịch Bản, Cổng 1 Tóm tắt) — 100% AI, không lọc TF-IDF Python.</span>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="row">
+            <label>Hạt giống sạch tối đa (%):</label>
+            <input id="inp-low-threshold" type="number" min="5" max="30" step="1" value="20" style="width:65px;" />
+            <label>Dàn Ý / Cụm Trùng trên (%):</label>
+            <input id="inp-cluster-threshold" type="number" min="15" max="50" step="1" value="30" style="width:65px;" />
+            <label>Tối đa KB đối chiếu:</label>
+            <input id="inp-max-scripts" type="number" min="5" max="50" step="1" value="50" style="width:65px;" />
+            <label>Chấm lại từ (%):</label>
+            <input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" style="width:65px;" />
+            <label>Chế độ AI:</label>
+            <select id="sel-cluster-mode">
+              <option value="full" selected>100% AI 9router (Không lọc Python TF-IDF)</option>
+            </select>
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <label class="row" style="gap:6px; cursor:pointer;">
+              <input id="chk-force-rescore-all" type="checkbox" />
+              <span>♻️ Chấm lại toàn bộ từ đầu bằng 9router (bỏ qua cache điểm ChatGPT cũ) · Riêng Dàn Ý luôn khóa &le; 30% &amp; tự chia Folder riêng</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button class="btn btn-warn" id="btn-cluster-check-outlines" type="button">🧩 Check Trùng &amp; Chia Folder Dàn Ý (&le; 30% · Tối đa 50 KB)</button>
+            <button class="btn btn-sm" id="btn-open-outline-split-dir" type="button">📂 Mở Thư Mục Chia Dàn Ý</button>
+            <button class="btn btn-sm" id="btn-open-outline-sent-dir" type="button">🎬 Mở Đã Đưa Đi Viết KB</button>
+            <button class="btn btn-primary" id="btn-cluster-run" type="button">🔍 Check Trùng Kịch Bản &amp; Phân Loại Kho</button>
+            <button class="btn btn-blue" id="btn-cluster-reclassify" type="button">⚡ Chia Lại Thư Mục Theo Ngưỡng Mới (0 tốn lượt AI)</button>
+            <button class="btn btn-danger hidden" id="btn-cluster-stop" type="button">⏹️ Dừng Check</button>
+          </div>
+          <div style="margin-top:8px;">
+            <div class="row" style="justify-content:space-between;">
+              <span id="cluster-task-msg" class="muted">Sẵn sàng.</span>
+              <span class="mono" id="cluster-pct">0%</span>
+            </div>
+            <div class="progress-wrap" style="margin-top:4px;"><div class="progress-bar" id="cluster-progress-bar"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bảng kết quả Nhóm & Cụm -->
+      <div class="card">
+        <div class="card-title">
+          <span>📦 Danh Sách Nhóm & Cụm Đã Phân Loại</span>
+          <div class="row" id="cluster-filter-bar">
+            <button class="btn btn-sm btn-blue" data-cfilter="all" type="button">Tất cả Nhóm KB</button>
+            <button class="btn btn-sm" data-cfilter="01_HAT_GIONG_DOC_LAP" type="button">🟢 Hạt Giống (&le;20%)</button>
+            <button class="btn btn-sm" data-cfilter="02_TRUNG_NHE" type="button">🟡 Trùng Nhẹ</button>
+            <button class="btn btn-sm" data-cfilter="03_CUM_TRUNG" type="button">🔴 Cụm Trùng (&gt; Ngưỡng)</button>
+            <button class="btn btn-sm" data-cfilter="outline_report" type="button">🧩 Kết Quả Check Dàn Ý</button>
+            <button class="btn btn-sm" data-cfilter="outline_vs_script" type="button">📈 Đối Chiếu Dàn Ý vs Kịch Bản</button>
+            <button class="btn btn-sm" data-cfilter="top_pairs" type="button">📊 Top Cặp Giống Nhất</button>
+          </div>
+        </div>
+        <div class="scroll-box" id="cluster-table-wrap">
+          <table>
+            <thead id="cluster-thead">
+              <tr>
+                <th>Nhóm / Folder Đầu Ra</th>
+                <th style="width:90px;">Loại</th>
+                <th style="width:80px;">Số bài</th>
+                <th style="width:95px;">Trùng Max</th>
+                <th>Thành viên & Gợi ý chọn</th>
+                <th style="width:110px;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="cluster-tbody">
+              <tr><td colspan="6" class="muted">Chưa có báo cáo phân loại. Bấm "Check Trùng & Phân Loại Toàn Bộ Kho" để chạy.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TÌM KIẾM & TẠO TIÊU ĐỀ (CHATGPT PROJECT RIÊNG >= 90Đ + KHO + CHECK TRÙNG 4 TẦNG) -->
+    <section class="tab-pane" id="tab-title-engine">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-title">
+          <span>🔍 NHẬT_DRAMA Title Research &amp; Originality Engine v1.0 (ChatGPT Project Riêng &gt;= 90đ · 9router Check Trùng 4 Tầng)</span>
+          <span class="pill pill-blue" id="te-archive-stats">Kho: 0 bài</span>
+        </div>
+        <div class="subcard" style="margin-bottom:12px;">
+          <div class="row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+            <strong>🤖 Project ChatGPT Web Tìm Tiêu Đề (Project-only · Tách rời 100% khỏi viết KB):</strong>
+            <label>Nick</label>
+            <select id="te-cg-acc" style="width:110px;">
+              <option value="acc_1" selected>Acc #1</option>
+              <option value="acc_2">Acc #2</option>
+              <option value="acc_3">Acc #3</option>
+              <option value="acc_4">Acc #4</option>
+              <option value="acc_5">Acc #5</option>
+            </select>
+            <label>Tên Project</label>
+            <input id="te-project-name" type="text" value="NHAT_TIM_TIEU_DE" style="width:175px;" placeholder="NHAT_TIM_TIEU_DE" />
+            <input id="te-project-url" type="text" style="flex:1; min-width:250px;" placeholder="URL Project-only riêng (để trống App tự tạo trên ChatGPT Web)" />
+            <button class="btn btn-sm btn-blue" id="btn-te-create-project" type="button">✨ Tạo Project Tìm Tiêu Đề Mới Ngay</button>
+          </div>
+          <div class="row" style="margin-top:6px;">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-use-chatgpt-web" type="checkbox" checked />
+              <span>Dùng Project ChatGPT Web riêng để Tìm kiếm &amp; Tạo/Repair tiêu đề (&gt;= 90đ); 9router chỉ làm Check Trùng 4 tầng</span>
+            </label>
+          </div>
+        </div>
+        <div class="grid-2" style="gap:12px;">
+          <div>
+            <div class="row" style="justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px;">
+              <span class="muted">Từ khóa hạt giống Nhật (56 cụm đa ngách · tự xoay vòng khi Research):</span>
+              <span class="row" style="gap:4px;">
+                <button class="btn btn-sm" id="btn-te-shuffle-seeds" type="button" title="Trộn ngẫu nhiên xen kẽ đều các ngách đang bật vào ô Từ khóa">🎲 Trộn Hạt Giống Đa Ngách</button>
+                <button class="btn btn-sm" id="btn-te-preview-cards" type="button" title="Xem thử 10 Thẻ Yếu Tố Cốt Truyện GF(41) kế tiếp (Nghề × Quan hệ × Biến cố × Vật chứng)">🧬 Xem 10 Thẻ GF(41)</button>
+              </span>
+            </div>
+            <textarea id="te-keywords" rows="5" placeholder="義母 感動する話&#10;熟年離婚 朗読&#10;町工場 職人 感動する話"></textarea>
+            <div id="te-seed-meta" class="muted" style="font-size:11px; margin-top:4px;">Đang tải kho hạt giống đa ngách &amp; Thẻ GF(41)...</div>
+            <div id="te-seed-categories" class="row" style="gap:6px; flex-wrap:wrap; margin-top:4px;"></div>
+            <div class="muted" style="margin:6px 0 4px;">Kênh đối thủ mẫu cần quét outlier (tùy chọn, mỗi dòng 1 URL/@handle):</div>
+            <textarea id="te-channels" rows="2" placeholder="https://www.youtube.com/@TenKenhNhat/videos"></textarea>
+          </div>
+          <div>
+            <div class="muted" style="margin-bottom:4px;">Dán dữ liệu vidIQ / Nexlev CSV hoặc text (tùy chọn — nếu bỏ trống App tự quét Autocomplete + yt-dlp + ChatGPT Search):</div>
+            <textarea id="te-vidiq-raw" rows="4" placeholder="keyword,volume,competition,overall,growth,jp_volume,as_of&#10;義母 感動する話,18500,low,72,+24%,18500,2026-12-03"></textarea>
+            <div class="row" style="margin-top:8px;">
+              <label>Số lượng tạo/lần</label>
+              <input id="te-count" type="number" min="1" max="150" value="100" style="width:65px;" />
+              <label>Trùng lặp &lt; (%)</label>
+              <input id="te-dup-max" type="number" min="10" max="80" value="50" style="width:60px;" />
+              <label>Lọc điểm (&gt;=)</label>
+              <input id="te-score-min" type="number" min="50" max="98" value="90" style="width:60px;" />
+              <label>Repair</label>
+              <input id="te-repair-max" type="number" min="0" max="4" value="2" style="width:50px;" />
+            </div>
+            <div class="row" style="margin-top:6px;">
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-select-all-qualified" type="checkbox" checked />
+                <span>✅ Chọn hết tất cả tiêu đề Đạt (&gt;= 90đ)</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-auto-fill" type="checkbox" />
+                <span>🔁 Tạo bù thêm nếu thiếu</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-auto-research" type="checkbox" checked />
+                <span>Tự Research trước</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-use-ytdlp" type="checkbox" checked />
+                <span>Quét YouTube</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-auto-repair" type="checkbox" checked />
+                <span>Tự Repair &lt;90đ</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-rotate-keywords" type="checkbox" checked />
+                <span>🔄 Xoay vòng 14 từ khóa/lượt</span>
+              </label>
+              <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+                <input id="te-use-story-cards" type="checkbox" checked />
+                <span>🧬 Gieo 100 Thẻ GF(41) độc bản</span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <button class="btn btn-primary" id="btn-te-generate" type="button">🚀 Tạo 100 Tiêu Đề &amp; Lọc Chọn Hết (&gt;= 90đ, Trùng &lt; 50%)</button>
+          <button class="btn btn-blue" id="btn-te-research" type="button">🔎 Chỉ Nghiên Cứu Thị Trường Nhật (ChatGPT Search)</button>
+          <button class="btn" id="btn-te-save-cfg" type="button">💾 Lưu Cấu Hình</button>
+          <button class="btn btn-danger hidden" id="btn-te-stop" type="button">⏹️ Dừng</button>
+        </div>
+        <div class="subcard" style="margin-top:10px;">
+          <div class="row" style="justify-content:space-between;">
+            <span id="te-step-text">Sẵn sàng</span>
+            <span class="mono" id="te-pct-text">0%</span>
+          </div>
+          <div class="progress-wrap" style="margin:6px 0;"><div class="progress-bar" id="te-progress-bar"></div></div>
+          <div class="muted" id="te-status-msg">Chưa chạy đợt tìm kiếm/tạo 50 tiêu đề nào.</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:14px;">
+        <div class="card">
+          <div class="card-title">
+            <span>📊 Kết Quả Nghiên Cứu &amp; Bộ File Xuất Đợt (12 Files v1.0)</span>
+            <button class="btn btn-sm" id="btn-te-open-batch-dir" type="button">📂 Mở Thư Mục Batches</button>
+          </div>
+          <div id="te-research-summary" class="subcard muted" style="max-height:150px; overflow-y:auto;">Chưa có dữ liệu Research gần đây.</div>
+          <div class="row" style="margin-top:8px;">
+            <select id="te-batch-select" style="flex:1; min-width:140px;"><option value="">-- Chưa có Batch nào --</option></select>
+            <select id="te-batch-file-select" style="width:205px;">
+              <option value="01_RESEARCH_REPORT.txt">01_RESEARCH_REPORT.txt</option>
+              <option value="02_TITLES.txt">02_TITLES.txt</option>
+              <option value="03_TITLE_ARCHIVE.csv">03_TITLE_ARCHIVE.csv</option>
+              <option value="04_SCORECARD.csv">04_SCORECARD.csv</option>
+              <option value="05_DUPLICATE_REPORT.csv">05_DUPLICATE_REPORT.csv</option>
+              <option value="06_DIVERSITY_REPORT.csv">06_DIVERSITY_REPORT.csv</option>
+              <option value="07_REPAIR_TICKETS.csv">07_REPAIR_TICKETS.csv</option>
+              <option value="08_VIDIQ_KEYWORD_AUDIT.csv">08_VIDIQ_KEYWORD_AUDIT.csv</option>
+              <option value="09_TITLE_KEYWORD_EVIDENCE.csv">09_TITLE_KEYWORD_EVIDENCE.csv</option>
+              <option value="10_SOURCE_LEDGER.csv">10_SOURCE_LEDGER.csv</option>
+              <option value="11_BATCH_MANIFEST.json">11_BATCH_MANIFEST.json</option>
+              <option value="12_STEP2_HANDOFF_PACK.csv">12_STEP2_HANDOFF_PACK.csv</option>
+            </select>
+            <button class="btn btn-sm btn-blue" id="btn-te-view-file" type="button">👁️ Xem File</button>
+            <button class="btn btn-sm" id="btn-te-open-selected-batch" type="button">📂 Mở Batch Đang Chọn</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>🛡️ Check Trùng Nhanh &amp; Đồng Bộ Kho Chống Trùng</span>
+            <button class="btn btn-sm" id="btn-te-sync-kho" type="button">🔄 Đồng Bộ Kho KB (projects_kho)</button>
+          </div>
+          <textarea id="te-ext-input" rows="4" placeholder="Dán các tiêu đề Nhật hoặc CSV cũ vào đây để: (1) Check Trùng 4 tầng ngay, hoặc (2) Nhập vĩnh viễn vào Kho Lưu chống lặp..."></textarea>
+          <div class="row" style="margin-top:6px;">
+            <button class="btn btn-sm btn-warn" id="btn-te-check-dup" type="button">🔎 Check Trùng 4 Tầng Ngay</button>
+            <button class="btn btn-sm btn-blue" id="btn-te-import-archive" type="button">📥 Nhập Vào Kho Lưu Chống Trùng</button>
+          </div>
+          <div id="te-ext-result" class="subcard muted" style="margin-top:8px; max-height:110px; overflow-y:auto;">Sẵn sàng kiểm tra tiêu đề dán ngoài hoặc nhập kho cũ.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>📚 Kho Lưu Tiêu Đề Đã Tạo &amp; Kết Quả Check Trùng (Đẩy Sang Dàn Ý)</span>
+          <div class="row">
+            <select id="te-filter-status">
+              <option value="READY_POOL" selected>🆕 Chưa đưa đi tạo DY / KB (Mặc định)</option>
+              <option value="SENT_POOL">🔒 Đã đưa đi tạo DY / KB (Giữ check trùng)</option>
+              <option value="BLOCKED_POOL">🛡️ Kho lưu chặn trùng (REJECTED / RETIRED)</option>
+              <option value="ALL">📚 Tất cả trạng thái</option>
+              <option value="PROVISIONAL">PROVISIONAL (Sạch · Chờ duyệt)</option>
+              <option value="ACCEPTED">ACCEPTED (Sạch · vidIQ Verified)</option>
+              <option value="REVIEW">REVIEW (Cần xem)</option>
+              <option value="SENT_TO_OUTLINE">SENT_TO_OUTLINE (Đã đẩy DY)</option>
+              <option value="LOCKED">LOCKED (Đã khóa / Có DY)</option>
+              <option value="SCRIPTING">SCRIPTING (Đang / Đã viết KB)</option>
+              <option value="PUBLISHED">PUBLISHED (Hoàn thành Video)</option>
+              <option value="REJECTED">REJECTED (Loại · Giữ chặn trùng)</option>
+            </select>
+            <select id="te-filter-batch-sel"><option value="">Tất cả đợt (Batch)</option></select>
+            <input id="te-filter-search" type="text" placeholder="Tìm ID, tiêu đề..." style="width:160px;" />
+          </div>
+        </div>
+        <div class="row" id="te-pool-bar" style="gap:6px; margin-bottom:8px;">
+          <button class="btn btn-sm btn-blue" data-te-pool="READY_POOL" type="button">🆕 Chưa Đưa Đi (<span id="te-cnt-ready">0</span>)</button>
+          <button class="btn btn-sm" data-te-pool="SENT_POOL" type="button">🔒 Đã Đưa Đi Tạo DY / KB (<span id="te-cnt-sent">0</span>)</button>
+          <button class="btn btn-sm" data-te-pool="BLOCKED_POOL" type="button">🛡️ Kho Chặn Trùng (<span id="te-cnt-blocked">0</span>)</button>
+          <button class="btn btn-sm" data-te-pool="ALL" type="button">📚 Tất Cả (<span id="te-cnt-all">0</span>)</button>
+        </div>
+        <div class="row" style="margin-bottom:8px;">
+          <button class="btn btn-sm" id="btn-te-select-clean" type="button">☑️ Chọn Tất Cả Mã Sạch Đang Hiển Thị</button>
+          <button class="btn btn-sm btn-blue" id="btn-te-push-outlines" type="button">📝 Đẩy Mã Đã Chọn Sang Tab 1 (Chỉ Tạo Dàn Ý)</button>
+          <button class="btn btn-sm btn-primary" id="btn-te-push-and-run" type="button">⚡ Đẩy &amp; Chạy Luôn Dàn Ý (STEP 3 — Dừng Chờ Bạn Kiểm Tra)</button>
+        </div>
+        <div class="scroll-box" style="max-height:520px;">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:36px;"><input id="te-chk-all" type="checkbox" /></th>
+                <th style="width:155px;">Global ID / Alias</th>
+                <th>Tiêu đề Nhật &amp; Dịch nghĩa / Mini-Outline</th>
+                <th style="width:170px;">Pillar / Cơ chế / Điểm</th>
+                <th style="width:165px;">Check Trùng 4 Tầng</th>
+                <th style="width:155px;">Trạng thái &amp; Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="te-archive-tbody">
+              <tr><td colspan="6" class="muted">Đang tải kho tiêu đề...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOGS -->
+    <div class="log-box">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+        <span class="muted">Nhật ký hệ thống</span>
+        <button class="btn btn-sm" id="btn-clear-logs" type="button">Xóa Log</button>
+      </div>
+      <div id="sys-logs-content"></div>
+    </div>
+  </main>
+
+  <!-- MODAL XEM CHI TIẾT KỊCH BẢN / SEO -->
+  <div class="modal-bg" id="detail-modal">
+    <div class="modal-card">
+      <div class="row" style="justify-content:space-between;">
+        <strong id="modal-title">Chi tiết dự án</strong>
+        <div class="row">
+          <button class="btn btn-sm btn-primary hidden" id="btn-modal-approve" type="button">✅ Đã Kiểm Tra — Duyệt Viết KB</button>
+          <button class="btn btn-sm hidden" id="btn-modal-open-dir" type="button">📂 Mở Folder</button>
+          <button class="btn btn-sm btn-blue" id="btn-modal-copy" type="button">Copy nội dung</button>
+          <button class="btn btn-sm" id="btn-modal-close" type="button">Đóng</button>
+        </div>
+      </div>
+      <div class="row" id="modal-tabs">
+        <button class="btn btn-sm btn-blue" data-mtab="script_clean" type="button">Kịch Bản Sạch</button>
+        <button class="btn btn-sm" data-mtab="seo_pack" type="button">Gói SEO</button>
+        <button class="btn btn-sm" data-mtab="step3_output" type="button">Dàn Ý Step 3</button>
+        <button class="btn btn-sm" data-mtab="handoff_22" type="button">Handoff 22 Trường</button>
+        <button class="btn btn-sm" data-mtab="step5_output" type="button">Báo Cáo Chấm Mù Step 5</button>
+        <button class="btn btn-sm" data-mtab="fingerprint" type="button">Dấu Vân Tay</button>
+      </div>
+      <textarea id="modal-textarea" rows="20" readonly style="flex:1;"></textarea>
+    </div>
+  </div>
+
+  <script src="/static/channel_bridge.js" data-channel="nhat_drama"></script>
+  <script src="app.js"></script>
+</body>
+</html>

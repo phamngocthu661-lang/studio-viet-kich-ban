@@ -1,0 +1,13 @@
+{
+  "version": "V2.1.2-UNIFIED",
+  "build_number": 212,
+  "app": "STUDIO_VIET_KICH_BAN",
+  "channels": [
+    "nhat_drama",
+    "padre_mx"
+  ],
+  "repo": "phamngocthu661-lang/studio-viet-kich-ban",
+  "branch": "main",
+  "released_at": "2026-12-04 18:51",
+  "changelog": "Gộp 2 kênh Viết Kịch Bản Nhật Drama & Ông Già Mexico + Khóa bản quyền dùng chung + Cập nhật OTA ký Ed25519."
+}

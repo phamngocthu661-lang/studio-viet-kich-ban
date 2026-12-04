@@ -1,0 +1,2951 @@
+{
+  "schema_version": "5.2.0",
+  "purpose": "diversity selection seed ONLY; does not produce validated plots/scripts",
+  "axis_count": 80,
+  "target_branch_ratios": {
+    "A": 0.25,
+    "B": 0.2,
+    "C": 0.2,
+    "D": 0.15,
+    "E": 0.1,
+    "F": 0.1
+  },
+  "roles": {
+    "stage_a": "randomizes structural DNA before outline and checks ledger",
+    "stage_b": "variation in prose/scene surface only, frozen canon preserved"
+  },
+  "hard_constraints": [
+    "Every candidate needs independent causal validation and core plot comparison",
+    "No fabricated documents/signatures, hacking or coercive illegality",
+    "Inheritance only after death; do not treat testamento as current property transfer",
+    "No automatic ownership reversion or immediate extrajudicial eviction",
+    "Notario is not a judge; state-level legal rules require verification",
+    "No surprise fatal illness, lottery win, billionaire rescue",
+    "Respect existing contracts and family obligations",
+    "Father remains central agent; proof has lawful provenance",
+    "First-person narration cannot know offscreen facts without a lawful pathway",
+    "V4 outline seven parts; narrator/scene caps and other V4 invariants remain unless editor authorizes a validated new version"
+  ],
+  "axes": [
+    {
+      "id": "primary_branch",
+      "label_vi": "Nhánh chính",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "locked_by_quota",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "primary_branch__01",
+          "label_vi": "A: Herencia"
+        },
+        {
+          "code": "primary_branch__02",
+          "label_vi": "B: Propiedad"
+        },
+        {
+          "code": "primary_branch__03",
+          "label_vi": "C: Dinero"
+        },
+        {
+          "code": "primary_branch__04",
+          "label_vi": "D: Humillación"
+        },
+        {
+          "code": "primary_branch__05",
+          "label_vi": "E: Abandono"
+        },
+        {
+          "code": "primary_branch__06",
+          "label_vi": "F: Secretos"
+        }
+      ]
+    },
+    {
+      "id": "relationship_configuration",
+      "label_vi": "Cấu trúc người phản bội",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "relationship_configuration__01",
+          "label_vi": "con trưởng với con dâu"
+        },
+        {
+          "code": "relationship_configuration__02",
+          "label_vi": "con gái cùng em trai"
+        },
+        {
+          "code": "relationship_configuration__03",
+          "label_vi": "một con phụ thuộc và một con trung lập"
+        },
+        {
+          "code": "relationship_configuration__04",
+          "label_vi": "con nuôi trưởng thành"
+        },
+        {
+          "code": "relationship_configuration__05",
+          "label_vi": "con rể kiểm soát quan hệ"
+        },
+        {
+          "code": "relationship_configuration__06",
+          "label_vi": "hai anh em bất đồng"
+        },
+        {
+          "code": "relationship_configuration__07",
+          "label_vi": "cháu trưởng thành chịu ảnh hưởng cha mẹ"
+        },
+        {
+          "code": "relationship_configuration__08",
+          "label_vi": "con một và người phối ngẫu"
+        }
+      ]
+    },
+    {
+      "id": "antagonist_motive",
+      "label_vi": "Động cơ thật",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "antagonist_motive__01",
+          "label_vi": "che giấu nợ"
+        },
+        {
+          "code": "antagonist_motive__02",
+          "label_vi": "sợ mất vị thế"
+        },
+        {
+          "code": "antagonist_motive__03",
+          "label_vi": "gánh nặng con nhỏ"
+        },
+        {
+          "code": "antagonist_motive__04",
+          "label_vi": "muốn công khai thành tích riêng"
+        },
+        {
+          "code": "antagonist_motive__05",
+          "label_vi": "đấu quyền điều hành"
+        },
+        {
+          "code": "antagonist_motive__06",
+          "label_vi": "tin mình đang bảo vệ cha"
+        },
+        {
+          "code": "antagonist_motive__07",
+          "label_vi": "sợ lộ thất bại"
+        },
+        {
+          "code": "antagonist_motive__08",
+          "label_vi": "tham vọng bán doanh nghiệp"
+        },
+        {
+          "code": "antagonist_motive__09",
+          "label_vi": "cố chiều lòng nhà thông gia"
+        },
+        {
+          "code": "antagonist_motive__10",
+          "label_vi": "tổn thương vì từng bị thiên vị"
+        }
+      ]
+    },
+    {
+      "id": "father_imperfection",
+      "label_vi": "Khuyết điểm của cha",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_imperfection__01",
+          "label_vi": "nuông chiều"
+        },
+        {
+          "code": "father_imperfection__02",
+          "label_vi": "nể mặt cộng đồng"
+        },
+        {
+          "code": "father_imperfection__03",
+          "label_vi": "giấu áp lực tài chính"
+        },
+        {
+          "code": "father_imperfection__04",
+          "label_vi": "khó nhận sai"
+        },
+        {
+          "code": "father_imperfection__05",
+          "label_vi": "quen quyết định thay con"
+        },
+        {
+          "code": "father_imperfection__06",
+          "label_vi": "sợ cô đơn"
+        },
+        {
+          "code": "father_imperfection__07",
+          "label_vi": "tin rằng hy sinh là bổn phận"
+        },
+        {
+          "code": "father_imperfection__08",
+          "label_vi": "ngại tìm tư vấn chuyên môn"
+        }
+      ]
+    },
+    {
+      "id": "father_reason_endure",
+      "label_vi": "Vì sao cha chịu đựng",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_reason_endure__01",
+          "label_vi": "giữ hòa khí cho cháu"
+        },
+        {
+          "code": "father_reason_endure__02",
+          "label_vi": "thấy con khó khăn có thật"
+        },
+        {
+          "code": "father_reason_endure__03",
+          "label_vi": "từng hứa với vợ"
+        },
+        {
+          "code": "father_reason_endure__04",
+          "label_vi": "tự thấy có lỗi quá khứ"
+        },
+        {
+          "code": "father_reason_endure__05",
+          "label_vi": "chưa đủ chứng cứ"
+        },
+        {
+          "code": "father_reason_endure__06",
+          "label_vi": "đang hoàn thành nghĩa vụ hợp đồng"
+        },
+        {
+          "code": "father_reason_endure__07",
+          "label_vi": "sợ kinh doanh gia đình ngừng hoạt động"
+        },
+        {
+          "code": "father_reason_endure__08",
+          "label_vi": "muốn cho con thời gian sửa sai"
+        }
+      ]
+    },
+    {
+      "id": "betrayal_mechanism",
+      "label_vi": "Hành vi phản bội cụ thể",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "branch_conditioned",
+      "options": [
+        {
+          "code": "betrayal_mechanism__01",
+          "label_vi": "đòi quyền quyết định thay cha"
+        },
+        {
+          "code": "betrayal_mechanism__02",
+          "label_vi": "che giấu tiền cha đã trả"
+        },
+        {
+          "code": "betrayal_mechanism__03",
+          "label_vi": "đánh đồng lời hứa với quyền sở hữu"
+        },
+        {
+          "code": "betrayal_mechanism__04",
+          "label_vi": "thay đổi quy định sử dụng tài sản"
+        },
+        {
+          "code": "betrayal_mechanism__05",
+          "label_vi": "lấy công lao của cha"
+        },
+        {
+          "code": "betrayal_mechanism__06",
+          "label_vi": "gán nghĩa vụ kinh tế cho cha"
+        },
+        {
+          "code": "betrayal_mechanism__07",
+          "label_vi": "cô lập cha khỏi quyết định gia đình"
+        },
+        {
+          "code": "betrayal_mechanism__08",
+          "label_vi": "ép cha làm việc không công"
+        },
+        {
+          "code": "betrayal_mechanism__09",
+          "label_vi": "bẻ cong lời nói trong cuộc họp"
+        },
+        {
+          "code": "betrayal_mechanism__10",
+          "label_vi": "dùng sự chăm sóc để mặc cả"
+        },
+        {
+          "code": "betrayal_mechanism__11",
+          "label_vi": "đánh tráo mục đích khoản hỗ trợ"
+        },
+        {
+          "code": "betrayal_mechanism__12",
+          "label_vi": "ngăn cha tiếp cận thông tin của chính mình"
+        },
+        {
+          "code": "betrayal_mechanism__13",
+          "label_vi": "làm tổn hại danh tiếng để ép thỏa hiệp"
+        },
+        {
+          "code": "betrayal_mechanism__14",
+          "label_vi": "lợi dụng vai trò đại diện có giới hạn"
+        },
+        {
+          "code": "betrayal_mechanism__15",
+          "label_vi": "tự chào bán quyền tương lai"
+        },
+        {
+          "code": "betrayal_mechanism__16",
+          "label_vi": "giấu chi phí và giao rủi ro cho cha"
+        }
+      ]
+    },
+    {
+      "id": "asset_type",
+      "label_vi": "Loại tài sản/nguồn lực",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "branch_conditioned",
+      "options": [
+        {
+          "code": "asset_type__01",
+          "label_vi": "nhà đứng tên cha"
+        },
+        {
+          "code": "asset_type__02",
+          "label_vi": "mặt bằng cho sử dụng"
+        },
+        {
+          "code": "asset_type__03",
+          "label_vi": "tiệm kinh doanh có đăng ký"
+        },
+        {
+          "code": "asset_type__04",
+          "label_vi": "máy móc cá nhân"
+        },
+        {
+          "code": "asset_type__05",
+          "label_vi": "xe vận tải cá nhân"
+        },
+        {
+          "code": "asset_type__06",
+          "label_vi": "đất có hồ sơ riêng"
+        },
+        {
+          "code": "asset_type__07",
+          "label_vi": "tiền tiết kiệm cá nhân"
+        },
+        {
+          "code": "asset_type__08",
+          "label_vi": "kho hàng cho thuê"
+        },
+        {
+          "code": "asset_type__09",
+          "label_vi": "quyền tác giả/quyền nghề nghiệp"
+        },
+        {
+          "code": "asset_type__10",
+          "label_vi": "dụng cụ làm nghề"
+        },
+        {
+          "code": "asset_type__11",
+          "label_vi": "tiền trợ giúp tự nguyện"
+        },
+        {
+          "code": "asset_type__12",
+          "label_vi": "hợp đồng dịch vụ"
+        },
+        {
+          "code": "asset_type__13",
+          "label_vi": "vật kỷ niệm có giá trị cảm xúc"
+        },
+        {
+          "code": "asset_type__14",
+          "label_vi": "công sức chăm sóc phi tiền bạc"
+        }
+      ]
+    },
+    {
+      "id": "legal_power_basis",
+      "label_vi": "Căn cứ quyền hạn của cha",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "branch_conditioned",
+      "options": [
+        {
+          "code": "legal_power_basis__01",
+          "label_vi": "quyền sở hữu hiện có"
+        },
+        {
+          "code": "legal_power_basis__02",
+          "label_vi": "quyền từ chối giao dịch mới"
+        },
+        {
+          "code": "legal_power_basis__03",
+          "label_vi": "quyền chấm dứt trợ cấp tự nguyện"
+        },
+        {
+          "code": "legal_power_basis__04",
+          "label_vi": "quyền quyết định tiếp tục hợp tác"
+        },
+        {
+          "code": "legal_power_basis__05",
+          "label_vi": "quyền yêu cầu hồ sơ do mình đứng tên"
+        },
+        {
+          "code": "legal_power_basis__06",
+          "label_vi": "quyền định đoạt theo thủ tục hợp lệ"
+        },
+        {
+          "code": "legal_power_basis__07",
+          "label_vi": "quyền bảo vệ hình ảnh/công lao chính mình"
+        },
+        {
+          "code": "legal_power_basis__08",
+          "label_vi": "quyền không nhận trách nhiệm thay người khác"
+        },
+        {
+          "code": "legal_power_basis__09",
+          "label_vi": "quyền quản lý phần vốn thực có"
+        },
+        {
+          "code": "legal_power_basis__10",
+          "label_vi": "quyền chọn nơi ở phù hợp"
+        },
+        {
+          "code": "legal_power_basis__11",
+          "label_vi": "quyền tham vấn luật sư trước khi ký"
+        },
+        {
+          "code": "legal_power_basis__12",
+          "label_vi": "quyền tiếp tục hoạt động nghề độc lập"
+        }
+      ]
+    },
+    {
+      "id": "evidence_origin",
+      "label_vi": "Nguồn chứng cứ hợp pháp",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "evidence_origin__01",
+          "label_vi": "giấy tờ được giao trực tiếp"
+        },
+        {
+          "code": "evidence_origin__02",
+          "label_vi": "sổ ghi chép do cha lập"
+        },
+        {
+          "code": "evidence_origin__03",
+          "label_vi": "hợp đồng do cha ký"
+        },
+        {
+          "code": "evidence_origin__04",
+          "label_vi": "thư gửi đến cha"
+        },
+        {
+          "code": "evidence_origin__05",
+          "label_vi": "lời thú nhận trước mặt cha"
+        },
+        {
+          "code": "evidence_origin__06",
+          "label_vi": "biên lai từ giao dịch do cha trả"
+        },
+        {
+          "code": "evidence_origin__07",
+          "label_vi": "thông tin công khai đúng quyền truy cập"
+        },
+        {
+          "code": "evidence_origin__08",
+          "label_vi": "nhân chứng tham dự thực tế"
+        },
+        {
+          "code": "evidence_origin__09",
+          "label_vi": "bản đối chiếu khoản trợ giúp"
+        },
+        {
+          "code": "evidence_origin__10",
+          "label_vi": "mẫu sản phẩm do cha làm"
+        }
+      ]
+    },
+    {
+      "id": "father_decision",
+      "label_vi": "Quyết định quyết định của cha",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_decision__01",
+          "label_vi": "từ chối cam kết tương lai"
+        },
+        {
+          "code": "father_decision__02",
+          "label_vi": "yêu cầu giải trình có thời hạn"
+        },
+        {
+          "code": "father_decision__03",
+          "label_vi": "rút hỗ trợ mới tự nguyện"
+        },
+        {
+          "code": "father_decision__04",
+          "label_vi": "đề nghị hòa giải có quy tắc"
+        },
+        {
+          "code": "father_decision__05",
+          "label_vi": "tách công việc độc lập"
+        },
+        {
+          "code": "father_decision__06",
+          "label_vi": "tự chọn người quản lý có năng lực"
+        },
+        {
+          "code": "father_decision__07",
+          "label_vi": "dừng làm việc không công"
+        },
+        {
+          "code": "father_decision__08",
+          "label_vi": "kiểm tra hồ sơ với chuyên gia"
+        },
+        {
+          "code": "father_decision__09",
+          "label_vi": "đặt điều kiện tiếp tục hợp tác"
+        },
+        {
+          "code": "father_decision__10",
+          "label_vi": "công bố sự thật đúng người liên quan"
+        },
+        {
+          "code": "father_decision__11",
+          "label_vi": "bán tài sản của riêng mình theo thủ tục"
+        },
+        {
+          "code": "father_decision__12",
+          "label_vi": "giữ tài sản và thiết lập ranh giới"
+        },
+        {
+          "code": "father_decision__13",
+          "label_vi": "thừa nhận lỗi quá khứ và thay đổi hành vi"
+        },
+        {
+          "code": "father_decision__14",
+          "label_vi": "chấp nhận hậu quả để giữ quyền tự chủ"
+        }
+      ]
+    },
+    {
+      "id": "antagonist_countermove",
+      "label_vi": "Phản công của con",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "antagonist_countermove__01",
+          "label_vi": "kêu gọi họ hàng đứng về mình"
+        },
+        {
+          "code": "antagonist_countermove__02",
+          "label_vi": "đưa ra lời hứa sửa sai không ràng buộc"
+        },
+        {
+          "code": "antagonist_countermove__03",
+          "label_vi": "gây áp lực cảm xúc qua cháu"
+        },
+        {
+          "code": "antagonist_countermove__04",
+          "label_vi": "tung thông tin thiếu bối cảnh"
+        },
+        {
+          "code": "antagonist_countermove__05",
+          "label_vi": "dọa ngừng cộng tác"
+        },
+        {
+          "code": "antagonist_countermove__06",
+          "label_vi": "giả vờ hòa giải để hoãn quyết định"
+        },
+        {
+          "code": "antagonist_countermove__07",
+          "label_vi": "đề nghị người thứ ba can thiệp"
+        },
+        {
+          "code": "antagonist_countermove__08",
+          "label_vi": "tìm cách chứng minh cha thiếu năng lực bằng lời nói"
+        },
+        {
+          "code": "antagonist_countermove__09",
+          "label_vi": "đổi chiến thuật sang xin lỗi riêng tư"
+        },
+        {
+          "code": "antagonist_countermove__10",
+          "label_vi": "chuyển nghĩa vụ về phía anh em"
+        },
+        {
+          "code": "antagonist_countermove__11",
+          "label_vi": "mang tình nghĩa cũ ra mặc cả"
+        },
+        {
+          "code": "antagonist_countermove__12",
+          "label_vi": "tự thừa nhận một phần để che phần khác"
+        }
+      ]
+    },
+    {
+      "id": "payoff_type",
+      "label_vi": "Hậu quả cuối có thể kiểm chứng",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "payoff_type__01",
+          "label_vi": "con phải tự trả nợ"
+        },
+        {
+          "code": "payoff_type__02",
+          "label_vi": "cha lấy lại quyền quản trị thật có"
+        },
+        {
+          "code": "payoff_type__03",
+          "label_vi": "một lời nói dối phải được đính chính"
+        },
+        {
+          "code": "payoff_type__04",
+          "label_vi": "hợp tác cũ kết thúc theo điều kiện"
+        },
+        {
+          "code": "payoff_type__05",
+          "label_vi": "cha mở hướng nghề độc lập"
+        },
+        {
+          "code": "payoff_type__06",
+          "label_vi": "quyền sử dụng tài sản được xác định lại"
+        },
+        {
+          "code": "payoff_type__07",
+          "label_vi": "mối quan hệ có ranh giới"
+        },
+        {
+          "code": "payoff_type__08",
+          "label_vi": "cha tiếp tục ở lại và được tôn trọng"
+        },
+        {
+          "code": "payoff_type__09",
+          "label_vi": "cơ hội nghề thuộc về người xứng đáng"
+        },
+        {
+          "code": "payoff_type__10",
+          "label_vi": "gia đình chia trách nhiệm chăm sóc"
+        },
+        {
+          "code": "payoff_type__11",
+          "label_vi": "người con tự xây kế hoạch tài chính"
+        },
+        {
+          "code": "payoff_type__12",
+          "label_vi": "có hòa giải sau hành động sửa sai"
+        },
+        {
+          "code": "payoff_type__13",
+          "label_vi": "cha chọn nơi sống mới theo ý mình"
+        },
+        {
+          "code": "payoff_type__14",
+          "label_vi": "một lời hứa cũ được giải quyết công bằng"
+        }
+      ]
+    },
+    {
+      "id": "ending_cost",
+      "label_vi": "Cái giá mà cha trả",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "ending_cost__01",
+          "label_vi": "mất bữa đoàn tụ"
+        },
+        {
+          "code": "ending_cost__02",
+          "label_vi": "mất một khách hàng"
+        },
+        {
+          "code": "ending_cost__03",
+          "label_vi": "không còn dự đám lễ"
+        },
+        {
+          "code": "ending_cost__04",
+          "label_vi": "mất cảm giác mình không thể thay thế"
+        },
+        {
+          "code": "ending_cost__05",
+          "label_vi": "thừa nhận đã nuông chiều"
+        },
+        {
+          "code": "ending_cost__06",
+          "label_vi": "phải xây lại mạng lưới sống"
+        },
+        {
+          "code": "ending_cost__07",
+          "label_vi": "bán một thứ có kỷ niệm"
+        },
+        {
+          "code": "ending_cost__08",
+          "label_vi": "chấp nhận con giận trong thời gian dài"
+        },
+        {
+          "code": "ending_cost__09",
+          "label_vi": "mất thu nhập ngắn hạn"
+        },
+        {
+          "code": "ending_cost__10",
+          "label_vi": "lần đầu sống tách khỏi con"
+        }
+      ]
+    },
+    {
+      "id": "emotional_promise",
+      "label_vi": "Lời hứa cảm xúc",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "emotional_promise__01",
+          "label_vi": "giành lại sự tôn trọng"
+        },
+        {
+          "code": "emotional_promise__02",
+          "label_vi": "hòa giải có điều kiện"
+        },
+        {
+          "code": "emotional_promise__03",
+          "label_vi": "đặt giới hạn lòng hiếu thảo"
+        },
+        {
+          "code": "emotional_promise__04",
+          "label_vi": "thừa nhận sai lầm nuôi dạy"
+        },
+        {
+          "code": "emotional_promise__05",
+          "label_vi": "chấm dứt khoản nợ tình cảm"
+        },
+        {
+          "code": "emotional_promise__06",
+          "label_vi": "giữ được bạn nghề"
+        },
+        {
+          "code": "emotional_promise__07",
+          "label_vi": "tìm lại cộng đồng mới"
+        },
+        {
+          "code": "emotional_promise__08",
+          "label_vi": "lấy lại tiếng nói trong nhà"
+        }
+      ]
+    },
+    {
+      "id": "psychological_flaw",
+      "label_vi": "Mâu thuẫn nội tâm",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "psychological_flaw__01",
+          "label_vi": "muốn được yêu nhưng ghét bị kiểm soát"
+        },
+        {
+          "code": "psychological_flaw__02",
+          "label_vi": "muốn công bằng nhưng từng thiên vị"
+        },
+        {
+          "code": "psychological_flaw__03",
+          "label_vi": "quý công việc hơn thời gian gia đình"
+        },
+        {
+          "code": "psychological_flaw__04",
+          "label_vi": "sợ xung đột nhưng không chịu bất công"
+        },
+        {
+          "code": "psychological_flaw__05",
+          "label_vi": "muốn tha thứ nhưng chưa thể tin"
+        },
+        {
+          "code": "psychological_flaw__06",
+          "label_vi": "thấy mình hữu ích chỉ khi còn cho tiền"
+        },
+        {
+          "code": "psychological_flaw__07",
+          "label_vi": "sợ mất nhà nhưng sợ sống một mình"
+        }
+      ]
+    },
+    {
+      "id": "agency_trigger",
+      "label_vi": "Biến cố kích hoạt quyết định",
+      "group": "CORE_CAUSAL_DNA",
+      "priority": "core",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "agency_trigger__01",
+          "label_vi": "con tự ký cam kết không có quyền"
+        },
+        {
+          "code": "agency_trigger__02",
+          "label_vi": "người cha nhìn thấy ảnh hưởng lên cháu"
+        },
+        {
+          "code": "agency_trigger__03",
+          "label_vi": "hạn chót của hợp đồng do cha thực sự sở hữu"
+        },
+        {
+          "code": "agency_trigger__04",
+          "label_vi": "phát hiện chi phí lặp trong sổ riêng"
+        },
+        {
+          "code": "agency_trigger__05",
+          "label_vi": "lời hứa bị bẻ cong công khai"
+        },
+        {
+          "code": "agency_trigger__06",
+          "label_vi": "công việc hỏng vì cha không còn làm miễn phí"
+        },
+        {
+          "code": "agency_trigger__07",
+          "label_vi": "người trung lập từ chối tham gia ép buộc"
+        },
+        {
+          "code": "agency_trigger__08",
+          "label_vi": "cha phải chọn giữa phẩm giá và một khoản hỗ trợ"
+        }
+      ]
+    },
+    {
+      "id": "narrative_mode",
+      "label_vi": "Chiến lược kể",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "narrative_mode__01",
+          "label_vi": "bắt đầu từ quyết định"
+        },
+        {
+          "code": "narrative_mode__02",
+          "label_vi": "từ sự bất thường nhỏ"
+        },
+        {
+          "code": "narrative_mode__03",
+          "label_vi": "từ hậu quả rồi lần về nguyên nhân"
+        },
+        {
+          "code": "narrative_mode__04",
+          "label_vi": "từ hai cách hiểu trái nhau"
+        },
+        {
+          "code": "narrative_mode__05",
+          "label_vi": "tăng tiến qua lựa chọn"
+        },
+        {
+          "code": "narrative_mode__06",
+          "label_vi": "tái dựng ký ức không đầy đủ"
+        },
+        {
+          "code": "narrative_mode__07",
+          "label_vi": "tranh luận đạo đức nhiều phía"
+        },
+        {
+          "code": "narrative_mode__08",
+          "label_vi": "từng bước mất uy tín của phản diện"
+        }
+      ]
+    },
+    {
+      "id": "hook_pattern",
+      "label_vi": "Kiểu mở đầu",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "hook_pattern__01",
+          "label_vi": "lời nói gây hậu quả"
+        },
+        {
+          "code": "hook_pattern__02",
+          "label_vi": "hành động tưởng bình thường hóa bất công"
+        },
+        {
+          "code": "hook_pattern__03",
+          "label_vi": "chi tiết vật dụng sai chỗ"
+        },
+        {
+          "code": "hook_pattern__04",
+          "label_vi": "cha từ chối điều mọi người tưởng chắc chắn"
+        },
+        {
+          "code": "hook_pattern__05",
+          "label_vi": "mâu thuẫn hai người chứng kiến"
+        },
+        {
+          "code": "hook_pattern__06",
+          "label_vi": "câu hỏi nghề nghiệp không ai trả lời"
+        },
+        {
+          "code": "hook_pattern__07",
+          "label_vi": "cuộc họp bị thay đổi phút chót"
+        },
+        {
+          "code": "hook_pattern__08",
+          "label_vi": "đối thoại bị bỏ dở"
+        }
+      ]
+    },
+    {
+      "id": "revelation_order",
+      "label_vi": "Thứ tự lật nhận thức",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "revelation_order__01",
+          "label_vi": "sự thật nghề trước tiền"
+        },
+        {
+          "code": "revelation_order__02",
+          "label_vi": "động cơ trước chứng cứ"
+        },
+        {
+          "code": "revelation_order__03",
+          "label_vi": "hậu quả trước nguyên nhân"
+        },
+        {
+          "code": "revelation_order__04",
+          "label_vi": "người tốt bị hiểu lầm trước"
+        },
+        {
+          "code": "revelation_order__05",
+          "label_vi": "cha nhận sai trước phản diện"
+        },
+        {
+          "code": "revelation_order__06",
+          "label_vi": "quyền hạn trước lời nói dối"
+        },
+        {
+          "code": "revelation_order__07",
+          "label_vi": "một phần thú nhận rồi chứng cứ khác"
+        },
+        {
+          "code": "revelation_order__08",
+          "label_vi": "thay đổi liên minh trước đỉnh điểm"
+        }
+      ]
+    },
+    {
+      "id": "information_asymmetry",
+      "label_vi": "Ai biết điều gì",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "information_asymmetry__01",
+          "label_vi": "cha biết và con không biết"
+        },
+        {
+          "code": "information_asymmetry__02",
+          "label_vi": "khán giả biết còn cha chưa"
+        },
+        {
+          "code": "information_asymmetry__03",
+          "label_vi": "con một biết nhưng giữ im lặng"
+        },
+        {
+          "code": "information_asymmetry__04",
+          "label_vi": "người ngoài biết một phần"
+        },
+        {
+          "code": "information_asymmetry__05",
+          "label_vi": "cha biết sai do hiểu lầm"
+        },
+        {
+          "code": "information_asymmetry__06",
+          "label_vi": "mọi người cùng biết nhưng diễn giải khác"
+        }
+      ]
+    },
+    {
+      "id": "narrator_reliability",
+      "label_vi": "Giới hạn hiểu biết người kể",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "narrator_reliability__01",
+          "label_vi": "cha kể trực tiếp và kiểm chứng sau"
+        },
+        {
+          "code": "narrator_reliability__02",
+          "label_vi": "cha tưởng mình hiểu con nhưng sai"
+        },
+        {
+          "code": "narrator_reliability__03",
+          "label_vi": "cha thừa nhận lỗ hổng ký ức"
+        },
+        {
+          "code": "narrator_reliability__04",
+          "label_vi": "cha kể từ nhật ký riêng"
+        },
+        {
+          "code": "narrator_reliability__05",
+          "label_vi": "cha biết phần việc mình làm nhưng không biết ý định con"
+        }
+      ]
+    },
+    {
+      "id": "conflict_curve",
+      "label_vi": "Đường căng thẳng",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "conflict_curve__01",
+          "label_vi": "leo thang bậc"
+        },
+        {
+          "code": "conflict_curve__02",
+          "label_vi": "yên ắng giả rồi đảo chiều"
+        },
+        {
+          "code": "conflict_curve__03",
+          "label_vi": "mất mát trước rồi phục hồi chậm"
+        },
+        {
+          "code": "conflict_curve__04",
+          "label_vi": "áp lực liên tục không bùng nổ công khai"
+        },
+        {
+          "code": "conflict_curve__05",
+          "label_vi": "hai mâu thuẫn tưởng khác hội tụ"
+        },
+        {
+          "code": "conflict_curve__06",
+          "label_vi": "chấp nhận thất bại nhỏ để thắng đạo đức"
+        }
+      ]
+    },
+    {
+      "id": "moral_dilemma",
+      "label_vi": "Lựa chọn đạo đức",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "moral_dilemma__01",
+          "label_vi": "giữ nhà hay giữ hòa khí"
+        },
+        {
+          "code": "moral_dilemma__02",
+          "label_vi": "bảo vệ nhân viên hay giữ con làm việc"
+        },
+        {
+          "code": "moral_dilemma__03",
+          "label_vi": "giúp cháu mà không nuôi thói lợi dụng"
+        },
+        {
+          "code": "moral_dilemma__04",
+          "label_vi": "nói sự thật hay làm con mất mặt"
+        },
+        {
+          "code": "moral_dilemma__05",
+          "label_vi": "tha thứ hay chỉ hòa giải hành vi"
+        },
+        {
+          "code": "moral_dilemma__06",
+          "label_vi": "chấp nhận mất tiền để giữ chủ quyền"
+        }
+      ]
+    },
+    {
+      "id": "deadline_source",
+      "label_vi": "Nguồn hạn chót",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "deadline_source__01",
+          "label_vi": "hợp đồng sắp gia hạn"
+        },
+        {
+          "code": "deadline_source__02",
+          "label_vi": "họp gia đình được ấn định"
+        },
+        {
+          "code": "deadline_source__03",
+          "label_vi": "kỳ trả tiền đã biết"
+        },
+        {
+          "code": "deadline_source__04",
+          "label_vi": "mốc chuyển giao công việc"
+        },
+        {
+          "code": "deadline_source__05",
+          "label_vi": "sự kiện cộng đồng"
+        },
+        {
+          "code": "deadline_source__06",
+          "label_vi": "quyết định cá nhân đã báo trước"
+        },
+        {
+          "code": "deadline_source__07",
+          "label_vi": "không có deadline gượng ép"
+        }
+      ]
+    },
+    {
+      "id": "false_victory",
+      "label_vi": "Thắng lợi giả",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "false_victory__01",
+          "label_vi": "con xin lỗi quá sớm"
+        },
+        {
+          "code": "false_victory__02",
+          "label_vi": "cha có chứng cứ nhưng chưa đủ quyền"
+        },
+        {
+          "code": "false_victory__03",
+          "label_vi": "nhân chứng đổi lời vì lo gia đình"
+        },
+        {
+          "code": "false_victory__04",
+          "label_vi": "hợp tác tạm ổn rồi hỏng"
+        },
+        {
+          "code": "false_victory__05",
+          "label_vi": "tranh chấp phụ được giải quyết nhưng gốc còn"
+        }
+      ]
+    },
+    {
+      "id": "midpoint_shift",
+      "label_vi": "Đổi mục tiêu giữa truyện",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "midpoint_shift__01",
+          "label_vi": "từ giữ tiền sang giữ phẩm giá"
+        },
+        {
+          "code": "midpoint_shift__02",
+          "label_vi": "từ trừng phạt sang bảo vệ người thứ ba"
+        },
+        {
+          "code": "midpoint_shift__03",
+          "label_vi": "từ nhà đất sang quan hệ"
+        },
+        {
+          "code": "midpoint_shift__04",
+          "label_vi": "từ chứng minh con sai sang cha nhận sai"
+        },
+        {
+          "code": "midpoint_shift__05",
+          "label_vi": "từ níu kéo sang chủ động rời đi"
+        }
+      ]
+    },
+    {
+      "id": "climax_location",
+      "label_vi": "Không gian cao trào",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "climax_location__01",
+          "label_vi": "bàn ăn"
+        },
+        {
+          "code": "climax_location__02",
+          "label_vi": "nơi làm việc"
+        },
+        {
+          "code": "climax_location__03",
+          "label_vi": "cuộc họp có người liên quan"
+        },
+        {
+          "code": "climax_location__04",
+          "label_vi": "trước cửa tiệm"
+        },
+        {
+          "code": "climax_location__05",
+          "label_vi": "buổi lễ cộng đồng"
+        },
+        {
+          "code": "climax_location__06",
+          "label_vi": "cuộc nói chuyện riêng có hậu quả thật"
+        },
+        {
+          "code": "climax_location__07",
+          "label_vi": "địa điểm ký hợp đồng hợp lệ"
+        }
+      ]
+    },
+    {
+      "id": "closure_structure",
+      "label_vi": "Kiểu kết",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "closure_structure__01",
+          "label_vi": "hòa giải từng bước"
+        },
+        {
+          "code": "closure_structure__02",
+          "label_vi": "đứt quan hệ nhưng an yên"
+        },
+        {
+          "code": "closure_structure__03",
+          "label_vi": "cùng sống có ranh giới"
+        },
+        {
+          "code": "closure_structure__04",
+          "label_vi": "làm nghề lại từ đầu"
+        },
+        {
+          "code": "closure_structure__05",
+          "label_vi": "cha và con cùng thừa nhận lỗi"
+        },
+        {
+          "code": "closure_structure__06",
+          "label_vi": "con tự khắc phục mà không cần được tha thứ ngay"
+        }
+      ]
+    },
+    {
+      "id": "irony_mechanism",
+      "label_vi": "Nghịch lý công bằng",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "irony_mechanism__01",
+          "label_vi": "người đòi quyền nhất lại không chịu trách nhiệm"
+        },
+        {
+          "code": "irony_mechanism__02",
+          "label_vi": "người bị cho là yếu là người giữ hệ thống vận hành"
+        },
+        {
+          "code": "irony_mechanism__03",
+          "label_vi": "lời hứa hão của con buộc con trả giá"
+        },
+        {
+          "code": "irony_mechanism__04",
+          "label_vi": "điều con xem không giá trị là danh dự của cha"
+        },
+        {
+          "code": "irony_mechanism__05",
+          "label_vi": "một quyết định không tham gia làm lộ ai phụ thuộc"
+        }
+      ]
+    },
+    {
+      "id": "narrative_time_lens",
+      "label_vi": "Cách phân phối thời gian",
+      "group": "NARRATIVE_ARCHITECTURE",
+      "priority": "architecture",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "narrative_time_lens__01",
+          "label_vi": "hiện tại liên tục"
+        },
+        {
+          "code": "narrative_time_lens__02",
+          "label_vi": "chỉ một hồi ức thật cụ thể"
+        },
+        {
+          "code": "narrative_time_lens__03",
+          "label_vi": "hồi ức đan xen hai lần"
+        },
+        {
+          "code": "narrative_time_lens__04",
+          "label_vi": "bắt đầu giữa xung đột rồi quay lại"
+        },
+        {
+          "code": "narrative_time_lens__05",
+          "label_vi": "nhảy thời gian chỉ ở phần hậu quả"
+        }
+      ]
+    },
+    {
+      "id": "setting_state",
+      "label_vi": "Bang Mexico",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "setting_state__01",
+          "label_vi": "Jalisco"
+        },
+        {
+          "code": "setting_state__02",
+          "label_vi": "Puebla"
+        },
+        {
+          "code": "setting_state__03",
+          "label_vi": "Querétaro"
+        },
+        {
+          "code": "setting_state__04",
+          "label_vi": "Guanajuato"
+        },
+        {
+          "code": "setting_state__05",
+          "label_vi": "Oaxaca"
+        },
+        {
+          "code": "setting_state__06",
+          "label_vi": "Veracruz"
+        },
+        {
+          "code": "setting_state__07",
+          "label_vi": "Yucatán"
+        },
+        {
+          "code": "setting_state__08",
+          "label_vi": "Nuevo León"
+        },
+        {
+          "code": "setting_state__09",
+          "label_vi": "Ciudad de México"
+        },
+        {
+          "code": "setting_state__10",
+          "label_vi": "Hidalgo"
+        }
+      ]
+    },
+    {
+      "id": "settlement_type",
+      "label_vi": "Loại khu dân cư",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "settlement_type__01",
+          "label_vi": "ngoại ô công nhân"
+        },
+        {
+          "code": "settlement_type__02",
+          "label_vi": "thị trấn nghề truyền thống"
+        },
+        {
+          "code": "settlement_type__03",
+          "label_vi": "khu chợ đô thị"
+        },
+        {
+          "code": "settlement_type__04",
+          "label_vi": "làng nông nghiệp"
+        },
+        {
+          "code": "settlement_type__05",
+          "label_vi": "đô thị cấp trung"
+        },
+        {
+          "code": "settlement_type__06",
+          "label_vi": "phố thương mại cũ"
+        },
+        {
+          "code": "settlement_type__07",
+          "label_vi": "khu nhà thuê nhiều thế hệ"
+        }
+      ]
+    },
+    {
+      "id": "professional_world",
+      "label_vi": "Thế giới nghề",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "professional_world__01",
+          "label_vi": "thợ máy"
+        },
+        {
+          "code": "professional_world__02",
+          "label_vi": "bếp ăn gia đình"
+        },
+        {
+          "code": "professional_world__03",
+          "label_vi": "xưởng in"
+        },
+        {
+          "code": "professional_world__04",
+          "label_vi": "xe buýt"
+        },
+        {
+          "code": "professional_world__05",
+          "label_vi": "kho vận"
+        },
+        {
+          "code": "professional_world__06",
+          "label_vi": "tiệm tạp hóa"
+        },
+        {
+          "code": "professional_world__07",
+          "label_vi": "dệt may"
+        },
+        {
+          "code": "professional_world__08",
+          "label_vi": "nhạc công"
+        },
+        {
+          "code": "professional_world__09",
+          "label_vi": "nông trại"
+        },
+        {
+          "code": "professional_world__10",
+          "label_vi": "quản lý trường"
+        },
+        {
+          "code": "professional_world__11",
+          "label_vi": "chợ đầu mối"
+        },
+        {
+          "code": "professional_world__12",
+          "label_vi": "thợ điện"
+        }
+      ]
+    },
+    {
+      "id": "family_structure",
+      "label_vi": "Kiểu sống gia đình",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "family_structure__01",
+          "label_vi": "cha sống riêng"
+        },
+        {
+          "code": "family_structure__02",
+          "label_vi": "cha ở cùng con trưởng"
+        },
+        {
+          "code": "family_structure__03",
+          "label_vi": "ba thế hệ chung nhà"
+        },
+        {
+          "code": "family_structure__04",
+          "label_vi": "con mỗi người ở tỉnh khác"
+        },
+        {
+          "code": "family_structure__05",
+          "label_vi": "cha với cháu trưởng thành"
+        },
+        {
+          "code": "family_structure__06",
+          "label_vi": "gia đình sống cạnh cửa hàng"
+        }
+      ]
+    },
+    {
+      "id": "generational_tension",
+      "label_vi": "Khác biệt thế hệ",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "generational_tension__01",
+          "label_vi": "cách sống tiết kiệm"
+        },
+        {
+          "code": "generational_tension__02",
+          "label_vi": "tư duy chuyển giao nghề"
+        },
+        {
+          "code": "generational_tension__03",
+          "label_vi": "sử dụng công nghệ"
+        },
+        {
+          "code": "generational_tension__04",
+          "label_vi": "vai trò lễ nghi"
+        },
+        {
+          "code": "generational_tension__05",
+          "label_vi": "cách chăm sóc người lớn tuổi"
+        },
+        {
+          "code": "generational_tension__06",
+          "label_vi": "quan niệm tài sản chung"
+        }
+      ]
+    },
+    {
+      "id": "asset_origin",
+      "label_vi": "Nguồn hình thành tài sản",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "asset_origin__01",
+          "label_vi": "mua từ thu nhập lao động"
+        },
+        {
+          "code": "asset_origin__02",
+          "label_vi": "góp vốn nhiều năm"
+        },
+        {
+          "code": "asset_origin__03",
+          "label_vi": "thừa hưởng từ thế hệ trước hợp lệ"
+        },
+        {
+          "code": "asset_origin__04",
+          "label_vi": "tự xây dựng xưởng"
+        },
+        {
+          "code": "asset_origin__05",
+          "label_vi": "tiết kiệm bán hàng"
+        },
+        {
+          "code": "asset_origin__06",
+          "label_vi": "mua trả góp đã hoàn tất"
+        },
+        {
+          "code": "asset_origin__07",
+          "label_vi": "tài sản thuê dài hạn có hợp đồng"
+        }
+      ]
+    },
+    {
+      "id": "working_schedule",
+      "label_vi": "Nhịp nghề nghiệp",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "working_schedule__01",
+          "label_vi": "ca sáng"
+        },
+        {
+          "code": "working_schedule__02",
+          "label_vi": "buổi chợ sớm"
+        },
+        {
+          "code": "working_schedule__03",
+          "label_vi": "hàng cuối tuần"
+        },
+        {
+          "code": "working_schedule__04",
+          "label_vi": "theo đơn đặt hàng"
+        },
+        {
+          "code": "working_schedule__05",
+          "label_vi": "lịch dạy học"
+        },
+        {
+          "code": "working_schedule__06",
+          "label_vi": "giao hàng định kỳ"
+        }
+      ]
+    },
+    {
+      "id": "weather_pressure",
+      "label_vi": "Thời tiết tác động hợp lý",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "weather_pressure__01",
+          "label_vi": "mưa khiến hàng đến chậm"
+        },
+        {
+          "code": "weather_pressure__02",
+          "label_vi": "mùa nóng tăng nhu cầu"
+        },
+        {
+          "code": "weather_pressure__03",
+          "label_vi": "ngày gió ảnh hưởng công việc"
+        },
+        {
+          "code": "weather_pressure__04",
+          "label_vi": "thời tiết không giữ vai trò kịch tính"
+        },
+        {
+          "code": "weather_pressure__05",
+          "label_vi": "mưa khiến gặp gỡ hoãn"
+        },
+        {
+          "code": "weather_pressure__06",
+          "label_vi": "mùa khô thay nhịp nông nghiệp"
+        }
+      ]
+    },
+    {
+      "id": "commute_constraint",
+      "label_vi": "Ràng buộc di chuyển",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "commute_constraint__01",
+          "label_vi": "đi bộ trong khu phố"
+        },
+        {
+          "code": "commute_constraint__02",
+          "label_vi": "xe buýt theo tuyến"
+        },
+        {
+          "code": "commute_constraint__03",
+          "label_vi": "đường liên huyện mất nhiều giờ"
+        },
+        {
+          "code": "commute_constraint__04",
+          "label_vi": "xe máy quanh chợ"
+        },
+        {
+          "code": "commute_constraint__05",
+          "label_vi": "không cần chuyển địa điểm"
+        }
+      ]
+    },
+    {
+      "id": "local_institution",
+      "label_vi": "Thiết chế xã hội đúng thẩm quyền",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "local_institution__01",
+          "label_vi": "tổ hợp tác"
+        },
+        {
+          "code": "local_institution__02",
+          "label_vi": "hội phụ huynh"
+        },
+        {
+          "code": "local_institution__03",
+          "label_vi": "hiệp hội nghề địa phương"
+        },
+        {
+          "code": "local_institution__04",
+          "label_vi": "notario chỉ làm thủ tục khi phù hợp"
+        },
+        {
+          "code": "local_institution__05",
+          "label_vi": "ban quản lý chợ"
+        },
+        {
+          "code": "local_institution__06",
+          "label_vi": "đơn vị chủ quản nơi làm việc"
+        }
+      ]
+    },
+    {
+      "id": "social_reputation",
+      "label_vi": "Điểm đặt cược danh tiếng",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "social_reputation__01",
+          "label_vi": "uy tín nghề lâu năm"
+        },
+        {
+          "code": "social_reputation__02",
+          "label_vi": "cái nhìn hàng xóm"
+        },
+        {
+          "code": "social_reputation__03",
+          "label_vi": "vị trí trong gia đình"
+        },
+        {
+          "code": "social_reputation__04",
+          "label_vi": "niềm tin khách quen"
+        },
+        {
+          "code": "social_reputation__05",
+          "label_vi": "sự đánh giá học trò"
+        },
+        {
+          "code": "social_reputation__06",
+          "label_vi": "danh dự trong lễ hội địa phương"
+        }
+      ]
+    },
+    {
+      "id": "household_economy",
+      "label_vi": "Điều kiện kinh tế",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "household_economy__01",
+          "label_vi": "đủ sống tiết kiệm"
+        },
+        {
+          "code": "household_economy__02",
+          "label_vi": "phụ thuộc tiền công"
+        },
+        {
+          "code": "household_economy__03",
+          "label_vi": "có tài sản nhưng dòng tiền ít"
+        },
+        {
+          "code": "household_economy__04",
+          "label_vi": "chi phí hỗ trợ con kéo dài"
+        },
+        {
+          "code": "household_economy__05",
+          "label_vi": "hộ kinh doanh mùa vụ"
+        },
+        {
+          "code": "household_economy__06",
+          "label_vi": "lương hưu khiêm tốn"
+        }
+      ]
+    },
+    {
+      "id": "financial_burden",
+      "label_vi": "Áp lực chi phí",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "financial_burden__01",
+          "label_vi": "tiền điện chung"
+        },
+        {
+          "code": "financial_burden__02",
+          "label_vi": "chi phí sửa chữa"
+        },
+        {
+          "code": "financial_burden__03",
+          "label_vi": "nợ nghề của con"
+        },
+        {
+          "code": "financial_burden__04",
+          "label_vi": "xe dùng để đi làm"
+        },
+        {
+          "code": "financial_burden__05",
+          "label_vi": "học phí cháu"
+        },
+        {
+          "code": "financial_burden__06",
+          "label_vi": "nhà cho thuê vướng sửa chữa"
+        }
+      ]
+    },
+    {
+      "id": "tenure_type",
+      "label_vi": "Trạng thái sử dụng nhà/đất",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "tenure_type__01",
+          "label_vi": "chính chủ đang ở"
+        },
+        {
+          "code": "tenure_type__02",
+          "label_vi": "cho con ở nhờ có điều kiện"
+        },
+        {
+          "code": "tenure_type__03",
+          "label_vi": "thuê có hợp đồng"
+        },
+        {
+          "code": "tenure_type__04",
+          "label_vi": "đồng sở hữu phải tôn trọng mọi bên"
+        },
+        {
+          "code": "tenure_type__05",
+          "label_vi": "quyền sử dụng của doanh nghiệp khác sở hữu cá nhân"
+        }
+      ]
+    },
+    {
+      "id": "family_ritual",
+      "label_vi": "Sinh hoạt gia đình",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "family_ritual__01",
+          "label_vi": "bữa cơm sau giờ làm"
+        },
+        {
+          "code": "family_ritual__02",
+          "label_vi": "buổi gặp mặt định kỳ"
+        },
+        {
+          "code": "family_ritual__03",
+          "label_vi": "ngày giỗ gia đình"
+        },
+        {
+          "code": "family_ritual__04",
+          "label_vi": "dịp bàn giao cửa hàng"
+        },
+        {
+          "code": "family_ritual__05",
+          "label_vi": "họp về lịch chăm sóc"
+        },
+        {
+          "code": "family_ritual__06",
+          "label_vi": "tiệc nhỏ không có người ngoài"
+        }
+      ]
+    },
+    {
+      "id": "crisis_season",
+      "label_vi": "Bối cảnh thời gian xã hội",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "crisis_season__01",
+          "label_vi": "đầu năm học"
+        },
+        {
+          "code": "crisis_season__02",
+          "label_vi": "kỳ cao điểm bán hàng"
+        },
+        {
+          "code": "crisis_season__03",
+          "label_vi": "trước dịp lễ"
+        },
+        {
+          "code": "crisis_season__04",
+          "label_vi": "mùa bảo trì"
+        },
+        {
+          "code": "crisis_season__05",
+          "label_vi": "thời điểm gia hạn hợp tác"
+        },
+        {
+          "code": "crisis_season__06",
+          "label_vi": "không gắn dịp đặc biệt"
+        }
+      ]
+    },
+    {
+      "id": "father_functional_limit",
+      "label_vi": "Giới hạn đời thường của cha",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_functional_limit__01",
+          "label_vi": "khó di chuyển xa"
+        },
+        {
+          "code": "father_functional_limit__02",
+          "label_vi": "không rành ứng dụng ngân hàng"
+        },
+        {
+          "code": "father_functional_limit__03",
+          "label_vi": "giữ lịch làm việc ngắn"
+        },
+        {
+          "code": "father_functional_limit__04",
+          "label_vi": "khó nghe trong đám đông"
+        },
+        {
+          "code": "father_functional_limit__05",
+          "label_vi": "mệt sau ca dài"
+        },
+        {
+          "code": "father_functional_limit__06",
+          "label_vi": "hoàn toàn khỏe và hoạt động độc lập"
+        }
+      ]
+    },
+    {
+      "id": "technology_access",
+      "label_vi": "Cách tiếp cận công nghệ",
+      "group": "WORLD_AND_CONTEXT",
+      "priority": "context",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "technology_access__01",
+          "label_vi": "dùng điện thoại cơ bản"
+        },
+        {
+          "code": "technology_access__02",
+          "label_vi": "thành thạo nhắn tin"
+        },
+        {
+          "code": "technology_access__03",
+          "label_vi": "người khác hỗ trợ được ủy quyền"
+        },
+        {
+          "code": "technology_access__04",
+          "label_vi": "ghi chép giấy"
+        },
+        {
+          "code": "technology_access__05",
+          "label_vi": "biết dùng email"
+        },
+        {
+          "code": "technology_access__06",
+          "label_vi": "chỉ dựa vào bản sao tài liệu hợp pháp"
+        }
+      ]
+    },
+    {
+      "id": "scene_entry_type",
+      "label_vi": "Cách vào cảnh",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "scene_entry_type__01",
+          "label_vi": "bắt đầu bằng công việc"
+        },
+        {
+          "code": "scene_entry_type__02",
+          "label_vi": "bắt đầu bằng câu hỏi"
+        },
+        {
+          "code": "scene_entry_type__03",
+          "label_vi": "bắt đầu bằng hậu quả"
+        },
+        {
+          "code": "scene_entry_type__04",
+          "label_vi": "bắt đầu bằng âm thanh"
+        },
+        {
+          "code": "scene_entry_type__05",
+          "label_vi": "bắt đầu bằng lựa chọn im lặng"
+        },
+        {
+          "code": "scene_entry_type__06",
+          "label_vi": "bắt đầu khi một người rời đi"
+        }
+      ]
+    },
+    {
+      "id": "public_private_pivot",
+      "label_vi": "Chuyển đổi riêng tư/công khai",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "public_private_pivot__01",
+          "label_vi": "riêng tư rồi công khai có lý do"
+        },
+        {
+          "code": "public_private_pivot__02",
+          "label_vi": "công khai rồi nói chuyện riêng"
+        },
+        {
+          "code": "public_private_pivot__03",
+          "label_vi": "toàn bộ trong phạm vi gia đình"
+        },
+        {
+          "code": "public_private_pivot__04",
+          "label_vi": "vấn đề nghề lan sang quan hệ"
+        },
+        {
+          "code": "public_private_pivot__05",
+          "label_vi": "công khai nhưng không bêu riếu"
+        }
+      ]
+    },
+    {
+      "id": "witness_type",
+      "label_vi": "Nhân chứng",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "witness_type__01",
+          "label_vi": "người học việc"
+        },
+        {
+          "code": "witness_type__02",
+          "label_vi": "hàng xóm thực sự có mặt"
+        },
+        {
+          "code": "witness_type__03",
+          "label_vi": "khách quen"
+        },
+        {
+          "code": "witness_type__04",
+          "label_vi": "người thân trung lập"
+        },
+        {
+          "code": "witness_type__05",
+          "label_vi": "nhân viên chịu ảnh hưởng"
+        },
+        {
+          "code": "witness_type__06",
+          "label_vi": "không cần nhân chứng ngoài"
+        }
+      ]
+    },
+    {
+      "id": "proof_format",
+      "label_vi": "Dạng chứng cứ",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "proof_format__01",
+          "label_vi": "bản chính hợp đồng"
+        },
+        {
+          "code": "proof_format__02",
+          "label_vi": "hóa đơn"
+        },
+        {
+          "code": "proof_format__03",
+          "label_vi": "sổ tay"
+        },
+        {
+          "code": "proof_format__04",
+          "label_vi": "tin nhắn được nhận trực tiếp"
+        },
+        {
+          "code": "proof_format__05",
+          "label_vi": "lời nói trước mặt"
+        },
+        {
+          "code": "proof_format__06",
+          "label_vi": "vật dụng nghề có lịch sử"
+        },
+        {
+          "code": "proof_format__07",
+          "label_vi": "lịch công việc"
+        }
+      ]
+    },
+    {
+      "id": "evidence_delay",
+      "label_vi": "Độ trễ chứng cứ",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "evidence_delay__01",
+          "label_vi": "có ngay nhưng hiểu sai"
+        },
+        {
+          "code": "evidence_delay__02",
+          "label_vi": "cần đối chiếu qua thời gian"
+        },
+        {
+          "code": "evidence_delay__03",
+          "label_vi": "được xác minh trước đối đầu"
+        },
+        {
+          "code": "evidence_delay__04",
+          "label_vi": "phản diện tự tiết lộ một phần"
+        },
+        {
+          "code": "evidence_delay__05",
+          "label_vi": "đủ biết sự thật nhưng chưa đủ hành động"
+        }
+      ]
+    },
+    {
+      "id": "legal_help_role",
+      "label_vi": "Vai trò người chuyên môn",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "legal_help_role__01",
+          "label_vi": "giải thích quyền sở hữu"
+        },
+        {
+          "code": "legal_help_role__02",
+          "label_vi": "xác minh thủ tục"
+        },
+        {
+          "code": "legal_help_role__03",
+          "label_vi": "khuyên không ký"
+        },
+        {
+          "code": "legal_help_role__04",
+          "label_vi": "chỉ lập hồ sơ hợp lệ"
+        },
+        {
+          "code": "legal_help_role__05",
+          "label_vi": "không có chuyên gia vì xung đột phi pháp lý"
+        }
+      ]
+    },
+    {
+      "id": "intimate_sacrifice",
+      "label_vi": "Hy sinh đời thường",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "intimate_sacrifice__01",
+          "label_vi": "bỏ ca nghỉ"
+        },
+        {
+          "code": "intimate_sacrifice__02",
+          "label_vi": "đổi sinh hoạt"
+        },
+        {
+          "code": "intimate_sacrifice__03",
+          "label_vi": "mang khoản tiết kiệm nhỏ giúp con"
+        },
+        {
+          "code": "intimate_sacrifice__04",
+          "label_vi": "nhận phần việc nặng"
+        },
+        {
+          "code": "intimate_sacrifice__05",
+          "label_vi": "bỏ buổi gặp bạn"
+        },
+        {
+          "code": "intimate_sacrifice__06",
+          "label_vi": "trì hoãn chuyến đi riêng"
+        }
+      ]
+    },
+    {
+      "id": "helper_limit",
+      "label_vi": "Giới hạn đồng minh",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "helper_limit__01",
+          "label_vi": "biết một phần"
+        },
+        {
+          "code": "helper_limit__02",
+          "label_vi": "không có quyền quyết thay cha"
+        },
+        {
+          "code": "helper_limit__03",
+          "label_vi": "phụ thuộc nghề nên sợ mất việc"
+        },
+        {
+          "code": "helper_limit__04",
+          "label_vi": "khó nói chuyện gia đình"
+        },
+        {
+          "code": "helper_limit__05",
+          "label_vi": "đưa lời khuyên không giải quyết thay"
+        }
+      ]
+    },
+    {
+      "id": "negotiation_stage",
+      "label_vi": "Hình thức thương lượng",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "negotiation_stage__01",
+          "label_vi": "đưa đề nghị viết"
+        },
+        {
+          "code": "negotiation_stage__02",
+          "label_vi": "nói chuyện trực tiếp"
+        },
+        {
+          "code": "negotiation_stage__03",
+          "label_vi": "thử thỏa thuận có hạn"
+        },
+        {
+          "code": "negotiation_stage__04",
+          "label_vi": "yêu cầu có người liên quan"
+        },
+        {
+          "code": "negotiation_stage__05",
+          "label_vi": "quyết định không thương lượng thêm"
+        }
+      ]
+    },
+    {
+      "id": "passive_aggression_type",
+      "label_vi": "Bất công tinh vi",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "passive_aggression_type__01",
+          "label_vi": "xóa tên khỏi thông báo"
+        },
+        {
+          "code": "passive_aggression_type__02",
+          "label_vi": "dời chỗ ngồi"
+        },
+        {
+          "code": "passive_aggression_type__03",
+          "label_vi": "giao việc nhỏ để hạ vị thế"
+        },
+        {
+          "code": "passive_aggression_type__04",
+          "label_vi": "lờ ý kiến trong cuộc họp"
+        },
+        {
+          "code": "passive_aggression_type__05",
+          "label_vi": "khen giả trước mặt người khác"
+        },
+        {
+          "code": "passive_aggression_type__06",
+          "label_vi": "biến hy sinh thành nghĩa vụ"
+        }
+      ]
+    },
+    {
+      "id": "antagonist_failure_style",
+      "label_vi": "Cách phản diện tự gây thất bại",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "antagonist_failure_style__01",
+          "label_vi": "tham hơn phần được hứa"
+        },
+        {
+          "code": "antagonist_failure_style__02",
+          "label_vi": "nói sai trước người biết sự thật"
+        },
+        {
+          "code": "antagonist_failure_style__03",
+          "label_vi": "quên hậu quả với người thứ ba"
+        },
+        {
+          "code": "antagonist_failure_style__04",
+          "label_vi": "chọn giấu chi tiết quan trọng"
+        },
+        {
+          "code": "antagonist_failure_style__05",
+          "label_vi": "tự làm lộ động cơ trong thương lượng"
+        }
+      ]
+    },
+    {
+      "id": "father_self_correction",
+      "label_vi": "Cha tự sửa sai",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_self_correction__01",
+          "label_vi": "nhận đã thiên vị"
+        },
+        {
+          "code": "father_self_correction__02",
+          "label_vi": "xin lỗi người con vô tội"
+        },
+        {
+          "code": "father_self_correction__03",
+          "label_vi": "thừa nhận đã giấu tiền"
+        },
+        {
+          "code": "father_self_correction__04",
+          "label_vi": "không dùng tình thương để kiểm soát"
+        },
+        {
+          "code": "father_self_correction__05",
+          "label_vi": "tập nói không mà không mắng chửi"
+        }
+      ]
+    },
+    {
+      "id": "symbol_object",
+      "label_vi": "Vật biểu tượng",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "symbol_object__01",
+          "label_vi": "chiếc ghế trống"
+        },
+        {
+          "code": "symbol_object__02",
+          "label_vi": "sổ tay công việc"
+        },
+        {
+          "code": "symbol_object__03",
+          "label_vi": "chìa khóa cũ"
+        },
+        {
+          "code": "symbol_object__04",
+          "label_vi": "tấm ảnh gia đình"
+        },
+        {
+          "code": "symbol_object__05",
+          "label_vi": "khay đựng đồ nghề"
+        },
+        {
+          "code": "symbol_object__06",
+          "label_vi": "mảnh vải đã khâu"
+        },
+        {
+          "code": "symbol_object__07",
+          "label_vi": "chiếc hộp thư"
+        }
+      ]
+    },
+    {
+      "id": "sensory_motif",
+      "label_vi": "Chi tiết giác quan",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "sensory_motif__01",
+          "label_vi": "âm máy chạy"
+        },
+        {
+          "code": "sensory_motif__02",
+          "label_vi": "mùi bánh mới"
+        },
+        {
+          "code": "sensory_motif__03",
+          "label_vi": "tiếng chuông giao hàng"
+        },
+        {
+          "code": "sensory_motif__04",
+          "label_vi": "mưa trên mái tôn"
+        },
+        {
+          "code": "sensory_motif__05",
+          "label_vi": "bụi giấy"
+        },
+        {
+          "code": "sensory_motif__06",
+          "label_vi": "tiếng ghế kéo"
+        },
+        {
+          "code": "sensory_motif__07",
+          "label_vi": "mùi dầu máy"
+        }
+      ]
+    },
+    {
+      "id": "verbal_conflict_style",
+      "label_vi": "Cách tranh luận",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "verbal_conflict_style__01",
+          "label_vi": "lời nói ngắn sắc"
+        },
+        {
+          "code": "verbal_conflict_style__02",
+          "label_vi": "im lặng có chủ đích"
+        },
+        {
+          "code": "verbal_conflict_style__03",
+          "label_vi": "câu hỏi liên tiếp"
+        },
+        {
+          "code": "verbal_conflict_style__04",
+          "label_vi": "tranh luận về trách nhiệm"
+        },
+        {
+          "code": "verbal_conflict_style__05",
+          "label_vi": "hai người không ngắt lời nhau"
+        },
+        {
+          "code": "verbal_conflict_style__06",
+          "label_vi": "đối thoại gián tiếp qua công việc"
+        }
+      ]
+    },
+    {
+      "id": "scene_transition_driver",
+      "label_vi": "Nguyên nhân chuyển cảnh",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "scene_transition_driver__01",
+          "label_vi": "quyết định của cha"
+        },
+        {
+          "code": "scene_transition_driver__02",
+          "label_vi": "lời hứa thất bại"
+        },
+        {
+          "code": "scene_transition_driver__03",
+          "label_vi": "lịch công việc"
+        },
+        {
+          "code": "scene_transition_driver__04",
+          "label_vi": "bằng chứng mới"
+        },
+        {
+          "code": "scene_transition_driver__05",
+          "label_vi": "thay đổi quan hệ"
+        },
+        {
+          "code": "scene_transition_driver__06",
+          "label_vi": "hậu quả tài chính hiện rõ"
+        }
+      ]
+    },
+    {
+      "id": "irreversibility_point",
+      "label_vi": "Khoảnh khắc không quay lại",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "irreversibility_point__01",
+          "label_vi": "cha ký hợp đồng mới hợp lệ"
+        },
+        {
+          "code": "irreversibility_point__02",
+          "label_vi": "cha công khai rút lời hứa tự nguyện"
+        },
+        {
+          "code": "irreversibility_point__03",
+          "label_vi": "con tự thú nhận trước người liên quan"
+        },
+        {
+          "code": "irreversibility_point__04",
+          "label_vi": "người lao động quyết định nghỉ"
+        },
+        {
+          "code": "irreversibility_point__05",
+          "label_vi": "cha bàn giao trách nhiệm bằng văn bản"
+        }
+      ]
+    },
+    {
+      "id": "final_action",
+      "label_vi": "Hành động kết",
+      "group": "SCENE_EXECUTION",
+      "priority": "scene",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "final_action__01",
+          "label_vi": "mở cửa tiệm một mình"
+        },
+        {
+          "code": "final_action__02",
+          "label_vi": "đặt lại ghế ở bàn ăn"
+        },
+        {
+          "code": "final_action__03",
+          "label_vi": "đi thăm bạn cũ"
+        },
+        {
+          "code": "final_action__04",
+          "label_vi": "gọi điện không đòi được tha thứ"
+        },
+        {
+          "code": "final_action__05",
+          "label_vi": "ngồi bên cháu không nói chuyện tiền"
+        },
+        {
+          "code": "final_action__06",
+          "label_vi": "đóng cuốn sổ cũ"
+        },
+        {
+          "code": "final_action__07",
+          "label_vi": "bắt đầu một ca làm mới"
+        }
+      ]
+    },
+    {
+      "id": "child_roles",
+      "label_vi": "Vai trò con",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "child_roles__01",
+          "label_vi": "con cả lo danh tiếng"
+        },
+        {
+          "code": "child_roles__02",
+          "label_vi": "con út lo gia đình riêng"
+        },
+        {
+          "code": "child_roles__03",
+          "label_vi": "con gái đứng giữa"
+        },
+        {
+          "code": "child_roles__04",
+          "label_vi": "con một cảm thấy gánh nặng"
+        },
+        {
+          "code": "child_roles__05",
+          "label_vi": "con sống xa chỉ biết một phần"
+        }
+      ]
+    },
+    {
+      "id": "sibling_alignment",
+      "label_vi": "Liên minh anh em",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "sibling_alignment__01",
+          "label_vi": "cùng gây áp lực"
+        },
+        {
+          "code": "sibling_alignment__02",
+          "label_vi": "một người phản đối ngầm"
+        },
+        {
+          "code": "sibling_alignment__03",
+          "label_vi": "hai người cạnh tranh nhau"
+        },
+        {
+          "code": "sibling_alignment__04",
+          "label_vi": "một người biết sai nhưng im"
+        },
+        {
+          "code": "sibling_alignment__05",
+          "label_vi": "một người đứng ngoài"
+        }
+      ]
+    },
+    {
+      "id": "spouse_position",
+      "label_vi": "Vị trí phối ngẫu của cha",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "spouse_position__01",
+          "label_vi": "góa vợ từ lâu"
+        },
+        {
+          "code": "spouse_position__02",
+          "label_vi": "vợ còn sống có quan điểm riêng"
+        },
+        {
+          "code": "spouse_position__03",
+          "label_vi": "đã ly thân lâu năm"
+        },
+        {
+          "code": "spouse_position__04",
+          "label_vi": "đã ly hôn có liên hệ tối thiểu"
+        },
+        {
+          "code": "spouse_position__05",
+          "label_vi": "không để quan hệ lứa đôi chi phối"
+        }
+      ]
+    },
+    {
+      "id": "in_law_role",
+      "label_vi": "Vai trò thông gia",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "in_law_role__01",
+          "label_vi": "tạo áp lực danh tiếng"
+        },
+        {
+          "code": "in_law_role__02",
+          "label_vi": "không biết con đang lợi dụng"
+        },
+        {
+          "code": "in_law_role__03",
+          "label_vi": "chủ động từ chối tiếp tay"
+        },
+        {
+          "code": "in_law_role__04",
+          "label_vi": "có nợ riêng nhưng không giải quyết thay"
+        },
+        {
+          "code": "in_law_role__05",
+          "label_vi": "không tham gia"
+        }
+      ]
+    },
+    {
+      "id": "honest_child_dilemma",
+      "label_vi": "Xung đột con trung thực",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "honest_child_dilemma__01",
+          "label_vi": "sợ mất tình anh em"
+        },
+        {
+          "code": "honest_child_dilemma__02",
+          "label_vi": "phải bảo vệ sinh kế riêng"
+        },
+        {
+          "code": "honest_child_dilemma__03",
+          "label_vi": "lo cha căng thẳng"
+        },
+        {
+          "code": "honest_child_dilemma__04",
+          "label_vi": "có lợi ích nhỏ khi im lặng"
+        },
+        {
+          "code": "honest_child_dilemma__05",
+          "label_vi": "sẵn sàng xin lỗi nhưng chưa dám đứng ra"
+        }
+      ]
+    },
+    {
+      "id": "third_party_ethics",
+      "label_vi": "Giới hạn bên thứ ba",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "third_party_ethics__01",
+          "label_vi": "người làm không mạo hiểm việc"
+        },
+        {
+          "code": "third_party_ethics__02",
+          "label_vi": "hàng xóm không phát tán tin"
+        },
+        {
+          "code": "third_party_ethics__03",
+          "label_vi": "người tư vấn không thiên vị"
+        },
+        {
+          "code": "third_party_ethics__04",
+          "label_vi": "khách hàng không phán xét gia đình"
+        },
+        {
+          "code": "third_party_ethics__05",
+          "label_vi": "người thân giúp có điều kiện"
+        }
+      ]
+    },
+    {
+      "id": "family_historical_wound",
+      "label_vi": "Vết thương cũ",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "family_historical_wound__01",
+          "label_vi": "cha từng khen con trưởng hơn"
+        },
+        {
+          "code": "family_historical_wound__02",
+          "label_vi": "con út từng gánh việc nhà"
+        },
+        {
+          "code": "family_historical_wound__03",
+          "label_vi": "một lời hứa chưa giải thích"
+        },
+        {
+          "code": "family_historical_wound__04",
+          "label_vi": "mối hiểu nhầm về đóng góp"
+        },
+        {
+          "code": "family_historical_wound__05",
+          "label_vi": "gia đình từng vượt khó và giữ thói dựa vào cha"
+        }
+      ]
+    },
+    {
+      "id": "apology_type",
+      "label_vi": "Loại lời xin lỗi",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "apology_type__01",
+          "label_vi": "chỉ xin lỗi bằng lời"
+        },
+        {
+          "code": "apology_type__02",
+          "label_vi": "xin lỗi rồi hành động sửa"
+        },
+        {
+          "code": "apology_type__03",
+          "label_vi": "từ chối xin lỗi"
+        },
+        {
+          "code": "apology_type__04",
+          "label_vi": "xin lỗi nhưng vẫn biện minh"
+        },
+        {
+          "code": "apology_type__05",
+          "label_vi": "xin lỗi công khai nơi đã xúc phạm"
+        }
+      ]
+    },
+    {
+      "id": "reconciliation_boundary",
+      "label_vi": "Điều kiện hòa giải",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "reconciliation_boundary__01",
+          "label_vi": "hoàn trả đúng khoản nợ"
+        },
+        {
+          "code": "reconciliation_boundary__02",
+          "label_vi": "tôn trọng giờ làm"
+        },
+        {
+          "code": "reconciliation_boundary__03",
+          "label_vi": "không yêu cầu ký mới"
+        },
+        {
+          "code": "reconciliation_boundary__04",
+          "label_vi": "giải trình minh bạch"
+        },
+        {
+          "code": "reconciliation_boundary__05",
+          "label_vi": "chấp nhận chưa được tha thứ"
+        }
+      ]
+    },
+    {
+      "id": "father_learning",
+      "label_vi": "Bài học của cha",
+      "group": "RELATIONAL_COMPLEXITY",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "father_learning__01",
+          "label_vi": "tình thương không thay trách nhiệm"
+        },
+        {
+          "code": "father_learning__02",
+          "label_vi": "không ép con sống theo nghề"
+        },
+        {
+          "code": "father_learning__03",
+          "label_vi": "không coi im lặng là hòa thuận"
+        },
+        {
+          "code": "father_learning__04",
+          "label_vi": "đối thoại được nhưng không thỏa hiệp vô hạn"
+        },
+        {
+          "code": "father_learning__05",
+          "label_vi": "thừa nhận phần sai của mình"
+        }
+      ]
+    },
+    {
+      "id": "active_days",
+      "label_vi": "Số ngày có cảnh",
+      "group": "RHYTHM_AND_PART_BALANCE",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "active_days__01",
+          "label_vi": "2 ngày"
+        },
+        {
+          "code": "active_days__02",
+          "label_vi": "3 ngày"
+        },
+        {
+          "code": "active_days__03",
+          "label_vi": "4 ngày"
+        },
+        {
+          "code": "active_days__04",
+          "label_vi": "5 ngày"
+        },
+        {
+          "code": "active_days__05",
+          "label_vi": "6 ngày"
+        }
+      ]
+    },
+    {
+      "id": "part_emphasis",
+      "label_vi": "Phần được nhấn trọng lượng",
+      "group": "RHYTHM_AND_PART_BALANCE",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "part_emphasis__01",
+          "label_vi": "P1 mạnh về tổn thương"
+        },
+        {
+          "code": "part_emphasis__02",
+          "label_vi": "P3 mạnh về thử hòa giải"
+        },
+        {
+          "code": "part_emphasis__03",
+          "label_vi": "P4 mạnh về xác minh"
+        },
+        {
+          "code": "part_emphasis__04",
+          "label_vi": "P5 mạnh về lựa chọn của cha"
+        },
+        {
+          "code": "part_emphasis__05",
+          "label_vi": "P6 mạnh về hậu quả"
+        },
+        {
+          "code": "part_emphasis__06",
+          "label_vi": "P7 mạnh về thay đổi đời sống"
+        }
+      ]
+    },
+    {
+      "id": "dialogue_density",
+      "label_vi": "Mật độ đối thoại",
+      "group": "RHYTHM_AND_PART_BALANCE",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "dialogue_density__01",
+          "label_vi": "nhiều đối thoại nghề"
+        },
+        {
+          "code": "dialogue_density__02",
+          "label_vi": "ít thoại trọng hành động"
+        },
+        {
+          "code": "dialogue_density__03",
+          "label_vi": "đối thoại gia đình dồn nén"
+        },
+        {
+          "code": "dialogue_density__04",
+          "label_vi": "đối thoại ngắn ngắt nhịp"
+        },
+        {
+          "code": "dialogue_density__05",
+          "label_vi": "đối thoại xung đột liên tục nhưng có nhịp nghỉ"
+        }
+      ]
+    },
+    {
+      "id": "memory_usage",
+      "label_vi": "Mức hồi tưởng",
+      "group": "RHYTHM_AND_PART_BALANCE",
+      "priority": "secondary",
+      "sampling_rule": "pick_one",
+      "options": [
+        {
+          "code": "memory_usage__01",
+          "label_vi": "một hồi ức cụ thể"
+        },
+        {
+          "code": "memory_usage__02",
+          "label_vi": "hai hồi ức liên quan"
+        },
+        {
+          "code": "memory_usage__03",
+          "label_vi": "hồi tưởng dưới dạng vật kỷ niệm"
+        },
+        {
+          "code": "memory_usage__04",
+          "label_vi": "một ký ức bị nhìn sai"
+        },
+        {
+          "code": "memory_usage__05",
+          "label_vi": "gần như toàn hiện tại"
+        }
+      ]
+    }
+  ],
+  "sampling_policy": {
+    "core_first": true,
+    "never_randomize_independently": [
+      "betrayal_mechanism",
+      "asset_type",
+      "legal_power_basis",
+      "father_decision",
+      "payoff_type"
+    ],
+    "propose_3_to_5_structural_candidates": true,
+    "portfolio_frequency_penalty": true,
+    "reserve_provisional_fingerprint_before_outline": true,
+    "hard_collision_key": [
+      "primary_branch",
+      "betrayal_mechanism",
+      "father_decision",
+      "payoff_type"
+    ],
+    "acceptance": "requires manual or calibrated semantic originalty gate; NO_AUTO_PASS"
+  }
+}

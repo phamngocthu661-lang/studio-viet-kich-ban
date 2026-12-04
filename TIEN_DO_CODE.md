@@ -1,0 +1,63 @@
+# NHẬT KÝ TIẾN ĐỘ PHÁT TRIỂN — STUDIO VIẾT KỊCH BẢN TỔNG HỢP (`D:\STUDIO_VIET_KICH_BAN`)
+
+## Phiên bản V2.0 — 04/12/2026: Hợp Nhất Nhật Drama + Ông Già Mexico (V5.2) & Khóa Key Dùng Chung
+- **Kiến trúc hợp nhất tách biệt 2 kênh trên cổng `8900`:**
+  - Giao diện chủ [`frontend/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/index.html) & [`frontend/shell.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/shell.js) gắn Bộ Chọn Kênh trên Topbar: **`🇯🇵 Key Nhật Drama`** (`nhat_drama`) và **`🇲🇽 Key Ông Già Mexico (V5.2)`** (`padre_mx`).
+  - Cô lập hoàn toàn 2 engine viết kịch bản, từ khóa, kho lưu & `adas_skills` bên trong [`channels/nhat_drama/`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama) (cổng Chrome `9222..9231`, `GF(41)`, `40k–50k ja-JP`) và [`channels/padre_mx/`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx) (cổng Chrome `9232..9246`, PADRE MX V5.2 `80` trục, `70k–80k es-MX`, QA Step 4–5 toggle, `THUMBNAIL-NENXANH.png` 9:16).
+  - Tab 2 (`Check Trùng 9router & Chia Khung Folder`) hỗ trợ đủ 3 khung phân loại (`<= 20%`, `21–35%`, `> 35%`), kiểm trùng Dàn Ý `<= 30%`, và `Chia Lại Thư Mục Theo Ngưỡng Mới (0 tốn lượt AI)` độc lập cho từng kênh.
+  - Điều phối qua [`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py) bằng header `X-Studio-Channel` / `?channel=` và [`frontend/channel_bridge.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/channel_bridge.js).
+- **Khóa Bảo Mật Key dùng chung với App Render (`D:\STUDIO_RENDER_TONG_HOP`):**
+  - Tích hợp [`shared/shared_license.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_license.py) (`UnifiedLicenseManager`): hỗ trợ Key `STUDIO-...` (mở cả 2 kênh trên cả 2 App), `DRAMA-...` (mở Nhật Drama cả 2 App), `MEXICO-...` (mở Mexico cả 2 App), lưu ví đa key & đồng bộ chéo tại `%LOCALAPPDATA%\StudioTongHop\license_state.json`.
+  - Công cụ cấp Key Admin biên dịch sẵn: [`Quan_Ly_Cap_Key_Studio_Tong_Hop.exe`](file:///D:/STUDIO_ADMIN_KEYGEN/Quan_Ly_Cap_Key_Studio_Tong_Hop.exe).
+- **Kiểm định & Test đã chạy:**
+  - `node --check` trên `shell.js`, `channel_bridge.js`, `ui/nhat_drama/app.js`, `ui/padre_mx/app.js`: ĐẠT (`exit 0`).
+  - `pytest tests/test_unified_writer.py`: **3/3 PASSED** trên cả Python `3.14.4` (`2.68s`) và Python `3.11.9` (`2.97s`).
+  - `code_ontology_guard.py verify`: **`PASS`** (`70/70` file Python, 0 đứt gãy import).
+
+## Cập nhật V2.0.1 — 04/12/2026: Siết Khóa Cứng Màn Hình Bản Quyền & Chặn 100% API Chưa Có Key
+- **Frontend Hard Lock Gate ([`frontend/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/index.html) & [`frontend/shell.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/shell.js)):**
+  - Thêm màn hình khóa cứng `#channel-lock-gate.show` mặc định che toàn bộ vùng làm việc ngay khi tải trang; hai iframe kênh mặc định để `src="about:blank"` (`data-src="/ui/..."`) chỉ nạp giao diện thật sau khi kênh tương ứng được kích hoạt hợp lệ.
+  - Ẩn nút đóng & chặn phím `ESC` khi chưa mở khóa kênh đang chọn; đồng bộ tự động mỗi `3s` và khi focus cửa sổ với App Render.
+- **Backend Middleware ([`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py)):**
+  - Bổ sung middleware `enforce_channel_license_and_cache` chặn `HTTP 403` toàn bộ `/api/*` nghiệp vụ (bao gồm `/api/chatgpt/open-login`, `/api/gemini/open-login`, `/api/adas/*`, `/api/projects/*`, `/api/cluster/*`, `/api/title-engine/*`) khi chưa kích hoạt Key đúng kênh, và đóng WebSocket `/ws/status` (`1008`) nếu chưa mở khóa.
+- **Kết quả kiểm thử V2.0.1:**
+  - `pytest tests/test_unified_writer.py`: **3/3 PASSED** (`2.72s`, Python `3.11.9`).
+  - `code_ontology_guard.py verify`: **`PASS`** (`70/70` file Python).
+
+## Cập nhật V2.1.0 — 04/12/2026: Dùng Chung 5 Nick ChatGPT (Cổng 9222–9229) Giữa 2 App & Làm Sạch Profile
+- **Module ChatGPT Dùng Chung ([`shared/shared_chatgpt_profiles.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_chatgpt_profiles.py)):**
+  - Thống nhất 5 tài khoản `acc_1..acc_5` (`9222, 9223, 9224, 9228, 9229`) trỏ về `D:\STUDIO_CHATGPT_PROFILES` (`STUDIO_SHARED_CHATGPT_DIR` khi test) và registry `%LOCALAPPDATA%\StudioTongHop\chatgpt_profiles_registry.json`.
+  - Đồng bộ trạng thái tab đang chạy liên tiến trình qua `SharedActiveTabMap` (`shared_active_tabs.json`) để App Viết Kịch Bản và App Render không dọn nhầm tab đang mở của app kia; giữ hàm `has_existing_chrome_data` & wrapper `_has_existing_chrome_data` tương thích ngược.
+- **Client & Giao Diện 2 Kênh ([`channels/nhat_drama/backend/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/chatgpt_web_client.py), [`channels/padre_mx/backend/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/chatgpt_web_client.py), [`channels/padre_mx/backend/gemini_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/gemini_web_client.py)):**
+  - Chuyển cả Writer Nhật & Writer Mexico sang 5 profile & port dùng chung (`9222–9229`), bỏ kế thừa cookie/profile từ app cũ, giữ riêng profile `GEMINI_*` theo kênh; cập nhật nhãn cổng giao diện trên [`frontend/ui/nhat_drama/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html) & [`frontend/ui/padre_mx/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html).
+- **Kết quả kiểm thử V2.1.0:**
+  - `pytest tests/test_unified_writer.py`: **4/4 PASSED** (`2.60s`, Python `3.11.9`).
+  - `code_ontology_guard.py verify`: **`PASS`** (`71/71` file Python).
+
+## Cập nhật V2.1.1 — 04/12/2026: Sửa Lỗi `send_prompt_and_wait(timeout=...)` & Bảo Vệ Kho Trống Cluster Mexico
+- **Sửa lỗi tham số `timeout` vs `timeout_sec`:**
+  - Chuyển toàn bộ lời gọi sai `timeout=` sang `timeout_sec=` trong [`channels/padre_mx/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/adas_script_engine.py), [`story_diversity.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/story_diversity.py) và [`title_research_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/title_research_engine.py).
+  - Bổ sung tham số mặc định tương thích ngược `timeout: Optional[int] = None` vào `send_prompt_and_wait` tại cả 4 client ([`padre_mx/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/chatgpt_web_client.py), [`padre_mx/gemini_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/gemini_web_client.py), [`nhat_drama/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/chatgpt_web_client.py), [`nhat_drama/gemini_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/gemini_web_client.py), kèm `lock_thinking_medium=True` cho `nhat_drama/gemini_web_client.py`).
+- **Bảo vệ kho trống tại [`channels/padre_mx/backend/cluster_classifier.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/cluster_classifier.py):**
+  - `start_check_and_classify_async` kiểm tra sớm `scan_kho_scripts`, trả thông báo thân thiện (`ok=False`) khi `projects_kho` chưa có kịch bản `>= 1.500` ký tự thay vì sinh traceback vào `error_diagnostic.log`.
+- **Kết quả kiểm thử V2.1.1:**
+  - `pytest tests/test_unified_writer.py`: **5/5 PASSED** (`2.85s`, Python `3.11.9`).
+  - `code_ontology_guard.py verify`: **`PASS`** (`71/71` file Python).
+
+## Cập nhật V2.1.2 — 04/12/2026: Sửa Ghi/Nạp Timestamp Traceback Log & Lưu Trữ Log Cũ Trước Bản Sửa
+- **Sửa `_load_recent_logs_from_disk()` & `log()` tại [`channels/padre_mx/backend/logger_service.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/logger_service.py) và [`channels/nhat_drama/backend/logger_service.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/logger_service.py):**
+  - Các dòng `    | Traceback...` kế thừa đúng `ts`, `level` và `category` của dòng lỗi gốc (`last_ts`) thay vì bị đóng dấu giờ khởi động app hiện tại khi nạp lại.
+  - Chặn `pytest` ghi log giả vào thư mục `logs/` thật của sản phẩm bằng `PYTEST_CURRENT_TEST`, đồng thời chuyển các log lỗi cũ (`16:20` / `16:27`) sang thư mục lưu trữ `logs/archive_pre_fix/`.
+- **Kết quả kiểm thử V2.1.2:**
+  - `pytest tests/test_unified_writer.py`: **6/6 PASSED** (`3.06s`, Python `3.11.9`).
+  - `code_ontology_guard.py verify`: **`PASS`** (`71/71` file Python).
+
+## Cập nhật V2.1.2-UNIFIED (OTA Sync) — 04/12/2026: Đồng Bộ GitHub Public & OTA Ký Ed25519 + Script Update Cả 2 App
+- **Hệ Thống OTA Ký Ed25519 Dùng Chung ([`shared/shared_ota.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_ota.py), [`version.json`](file:///D:/STUDIO_VIET_KICH_BAN/version.json)):**
+  - Hợp nhất logic xác thực chữ ký Ed25519 + kiểm tra SHA256 từng file + `build_install_plan` quản lý đầy đủ `backend/`, `frontend/`, `shared/`, `channels/`, `tests/` và khóa bảo vệ dữ liệu người dùng, `config.json`, license, profiles, models và junction/symlink.
+  - Bổ sung CLI `extract`, `verify`, `install` phục vụ batch updater ngoại tuyến lẫn in-app API (`/api/update/status`, `/api/update/check`, `/api/update/apply`).
+- **Nối API & Giao Diện Topbar ([`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py), [`frontend/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/index.html), [`frontend/shell.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/shell.js)):**
+  - Thêm nút kiểm tra & cập nhật từ GitHub `phamngocthu661-lang/studio-viet-kich-ban` ngay trên thanh topbar ứng dụng.
+- **Tự Động Cập Nhật & Bảo Mật GitHub ([`.gitignore`](file:///D:/STUDIO_VIET_KICH_BAN/.gitignore), [`Cap_Nhat_Nhanh.bat`](file:///D:/STUDIO_VIET_KICH_BAN/Cap_Nhat_Nhanh.bat), [`Cap_Nhat_Ca_2_App.bat`](file:///D:/STUDIO_VIET_KICH_BAN/Cap_Nhat_Ca_2_App.bat)):**
+  - Tải & xác thực chữ ký cả 2 app trước khi dừng tiến trình (`8900`/`8899`), cài đặt an toàn và tự mở lại đồng thời cả 2 ứng dụng.
+  - `.gitignore` & `ADMIN_KEYGEN/push_update_github.py` chặn tuyệt đối khóa ký `.pem`, API keys (`sk-`), `.local_api_token`, `ADMIN_KEYGEN/`, `config.json`, `projects_kho/`, `logs/` và profiles.

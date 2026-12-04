@@ -1,0 +1,769 @@
+# -*- coding: utf-8 -*-
+"""
+ADAS Script Engine — Trạm Viết Kịch Bản, SEO & THUMBNAIL-NENXANH (9:16)
+chuyên biệt cho kênh Mexico Ông Già (PADRE MX V5.2).
+
+Tính năng:
+- ChatGPT Project-Only (1-1 Lock, tối đa 3 tab = 3 Project/nick, max 10) cổng 9232..9236.
+- Gemini Web (5 nick) cổng 9242..9246 + failover tự động khi ChatGPT bận / rate limit.
+- Phễu tách bước:
+  1. Dàn Ý 7 Part (STEP 2) kèm PADRE MX V5.2 (80 trục / hard-triple / outline_sha256.txt).
+  2. Khóa Duyệt Dàn Ý thủ công (cảnh báo & chặn HTTP 400 nếu chưa tích Duyệt).
+  3. Viết Kịch bản 3 Stage A/B/C (70.000-80.000 ký tự thuần es-MX) + Stage B Scene Variation V5.2 + kiểm chứng SHA256.
+  4. Công tắc QA Step 4-5 (`run_qa_step5`, mặc định TẮT cho nhanh; khi BẬT chạy Forensic Audit V4/V5.2 + tối đa 1 lượt sửa).
+  5. Sinh SEO es-MX (`00_TIEU_DE_VA_SEO_YOUTUBE.txt` - giữ prompt 16:9 chỉ để tham khảo thủ công).
+  6. Sinh DUY NHẤT `THUMBNAIL-NENXANH.png` (9:16 nền xanh #00FF00 chuẩn tách nền) nếu `generate_green_only_on_write=True`.
+  7. Dọn gói còn 5 nhóm file sạch & tách sang `DAN_Y_CHIA_FOLDER/03_DA_DUA_DI_TAO_KICH_BAN/{ma_id}/`.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import chatgpt_web_client as cgweb
+from . import gemini_web_client as gemweb
+from . import green_plate_utils as gpu
+from . import padre_v52_diversity as v52
+from . import script_quality_gate as sqg
+from .cg_project_manager import CGProjectManager, _atomic_write_json
+from .cluster_classifier import (
+    pure_char_count,
+    sync_script_bundle_to_outline_folder,
+)
+from .logger_service import log_error, log_info, log_warn
+from .project_cleanup import cleanup_after_script
+
+
+def _load_skill_doc(root_dir: Path, folder: str, extra_files: Tuple[str, ...] = ()) -> str:
+    base = Path(root_dir) / "adas_skills" / folder
+    chunks: List[str] = []
+    skill_md = base / "SKILL.md"
+    if skill_md.exists():
+        chunks.append(skill_md.read_text(encoding="utf-8-sig", errors="ignore")[:9500])
+    for rel in extra_files:
+        fp = base / rel
+        if fp.exists() and fp.is_file():
+            chunks.append(f"\n--- {rel} ---\n" + fp.read_text(encoding="utf-8-sig", errors="ignore")[:4500])
+    return "\n\n".join(chunks).strip()
+
+
+def build_step2_prompt_from_idea(idea: Dict[str, Any], template: str = "") -> str:
+    tes = str(idea.get("locked_title") or idea.get("draft_title_ja") or idea.get("title_es") or "").strip()
+    tvi = str(idea.get("dich_y_tieu_de_vi") or "").strip()
+    syn = str(idea.get("story_synopsis") or idea.get("summary_vi") or "").strip()
+    handoff = str(idea.get("title_handoff_context") or "").strip()
+    return "\n".join([
+        f"MÃ DỰ ÁN: {idea.get('ma_id', '')}",
+        f"TIÊU ĐỀ ĐÃ KHÓA (es-MX): {tes}",
+        f"DỊCH Ý VIỆT: {tvi}",
+        f"TÓM TẮT CỐT TRUYỆN: {syn}",
+        handoff or template,
+    ]).strip()
+
+
+class ADASScriptEngine:
+    """Động cơ viết Dàn ý -> Kịch bản -> QA (tùy chọn) -> SEO -> THUMBNAIL-NENXANH.png cho Mexico Ông Già."""
+
+    def __init__(self, root_dir: Path):
+        self.root_dir = Path(root_dir).resolve()
+        if self.root_dir.name.lower() == "app":
+            self.root_dir = self.root_dir.parent
+        self.config_file = self.root_dir / "config.json"
+        self.projects_dir = (self.root_dir / "projects_kho").resolve()
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+        self.ideas_file = self.root_dir / "lich_su_truyen" / "saved_ideas.json"
+        self.deleted_file = self.root_dir / "lich_su_truyen" / "deleted_ideas.json"
+        self.ideas_file.parent.mkdir(parents=True, exist_ok=True)
+
+        self.cg_project_manager = CGProjectManager(self.root_dir)
+        self._apply_storage_paths_from_config()
+
+        self._lock = threading.RLock()
+        self._run_lock = threading.Lock()
+        self.should_stop = False
+        self._last_disk_sync_ts = 0.0
+        self.state: Dict[str, Any] = {
+            "running": False,
+            "mode": "",
+            "progress": 0,
+            "current_ma_id": "",
+            "current_step": "Sẵn sàng",
+            "message": "Sẵn sàng chạy Dàn Ý / Kịch bản PADRE MX V5.2.",
+            "results": [],
+        }
+
+    def _apply_storage_paths_from_config(self) -> None:
+        if self.config_file.exists():
+            try:
+                cfg = json.loads(self.config_file.read_text(encoding="utf-8-sig"))
+                p_dir = str(cfg.get("projects_dir") or "").strip()
+                if p_dir:
+                    self.projects_dir = Path(p_dir).resolve()
+                    self.projects_dir.mkdir(parents=True, exist_ok=True)
+            except Exception:
+                pass
+
+    def set_storage_paths(self, projects_dir: Optional[str] = None) -> None:
+        if projects_dir:
+            target = Path(projects_dir).resolve()
+            target.mkdir(parents=True, exist_ok=True)
+            self.projects_dir = target
+            cfg: Dict[str, Any] = {}
+            if self.config_file.exists():
+                try:
+                    cfg = json.loads(self.config_file.read_text(encoding="utf-8-sig"))
+                except Exception:
+                    cfg = {}
+            cfg["projects_dir"] = str(target)
+            _atomic_write_json(self.config_file, cfg)
+
+    def get_step2_template(self) -> str:
+        return _load_skill_doc(self.root_dir, "02_gian_y_padre_mx", ("CANON_AND_LEDGER_TEMPLATES.md", "MEXICO_REALITY_GUARD.md"))
+
+    def get_state(self) -> Dict[str, Any]:
+        with self._lock:
+            return dict(self.state)
+
+    def _set_state(self, **kw: Any) -> None:
+        with self._lock:
+            self.state.update(kw)
+
+    def stop(self) -> None:
+        self.should_stop = True
+
+    def _load_deleted_ids(self) -> set:
+        if not self.deleted_file.exists():
+            return set()
+        try:
+            data = json.loads(self.deleted_file.read_text(encoding="utf-8-sig"))
+            return set(str(x) for x in data if x) if isinstance(data, list) else set()
+        except Exception:
+            return set()
+
+    def _mark_ids_deleted(self, ma_ids: List[str]) -> None:
+        cur = self._load_deleted_ids()
+        cur.update(str(x).strip() for x in ma_ids if str(x).strip())
+        _atomic_write_json(self.deleted_file, sorted(cur))
+
+    def _unmark_ids_deleted(self, ma_ids: List[str]) -> None:
+        cur = self._load_deleted_ids()
+        changed = False
+        for m in ma_ids:
+            if m in cur:
+                cur.remove(m)
+                changed = True
+        if changed:
+            _atomic_write_json(self.deleted_file, sorted(cur))
+
+    def load_saved_ideas(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            ideas: List[Dict[str, Any]] = []
+            if self.ideas_file.exists():
+                try:
+                    loaded = json.loads(self.ideas_file.read_text(encoding="utf-8-sig"))
+                    if isinstance(loaded, list):
+                        ideas = [x for x in loaded if isinstance(x, dict) and x.get("ma_id")]
+                except Exception:
+                    ideas = []
+            if time.time() - self._last_disk_sync_ts > 3.0:
+                ideas = self._sync_projects_disk_state(ideas)
+            return ideas
+
+    def save_ideas_list(self, ideas: List[Dict[str, Any]]) -> None:
+        with self._lock:
+            _atomic_write_json(self.ideas_file, ideas)
+
+    def _sync_projects_disk_state(self, ideas: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+        self._last_disk_sync_ts = time.time()
+        cur_list = list(ideas) if ideas is not None else self.load_saved_ideas()
+        by_id = {str(it["ma_id"]): dict(it) for it in cur_list if it.get("ma_id")}
+        deleted_ids = self._load_deleted_ids()
+
+        if self.projects_dir.exists():
+            for d in sorted(self.projects_dir.iterdir(), key=lambda p: p.name.lower()):
+                if not d.is_dir() or d.name.startswith((".", "_")):
+                    continue
+                if (d / ".deleted_by_user").exists() or d.name in deleted_ids:
+                    continue
+                mid = d.name
+                info_p = d / "idea_info.json"
+                disk_info: Dict[str, Any] = {}
+                if info_p.exists():
+                    try:
+                        disk_info = json.loads(info_p.read_text(encoding="utf-8-sig"))
+                    except Exception:
+                        disk_info = {}
+                rec = by_id.get(mid) or {"ma_id": mid, **disk_info}
+                if disk_info:
+                    for k, v in disk_info.items():
+                        if k not in rec or not rec[k]:
+                            rec[k] = v
+                has_outline = (d / "step3_architecture.txt").exists()
+                has_script = (d / "script_clean.txt").exists()
+                has_seo = (d / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").exists()
+                has_green = (d / "THUMBNAIL-NENXANH.png").exists()
+                rec["has_outline"] = has_outline
+                rec["has_script"] = has_script
+                rec["has_seo"] = has_seo
+                rec["has_green"] = has_green
+                rec["project_dir"] = str(d.resolve())
+                if has_script and has_seo and has_green:
+                    rec["status"] = "DONE"
+                elif has_script and has_seo:
+                    rec["status"] = rec.get("status") or "SCRIPT_READY"
+                elif has_outline:
+                    rec["status"] = rec.get("status") or "OUTLINE_READY"
+                by_id[mid] = rec
+
+        out = list(by_id.values())
+        out.sort(key=lambda x: str(x.get("ma_id") or ""), reverse=True)
+        _atomic_write_json(self.ideas_file, out)
+        return out
+
+    def restore_scripts_from_disk(self) -> List[Dict[str, Any]]:
+        self._last_disk_sync_ts = 0.0
+        return self._sync_projects_disk_state([])
+
+    def _update_idea_record(self, ma_id: str, **updates: Any) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            ideas = self.load_saved_ideas()
+            target = None
+            for it in ideas:
+                if str(it.get("ma_id")) == ma_id:
+                    it.update(updates)
+                    target = dict(it)
+                    break
+            if target is None:
+                target = {"ma_id": ma_id, **updates}
+                ideas.insert(0, target)
+            _atomic_write_json(self.ideas_file, ideas)
+            pdir = self.projects_dir / ma_id
+            if pdir.exists():
+                _atomic_write_json(pdir / "idea_info.json", target)
+            return target
+
+    def add_or_update_ideas_bulk_from_raw(
+        self,
+        raw_text: str,
+        *,
+        custom_id: Optional[str] = None,
+        require_approval: Optional[bool] = None,
+    ) -> List[Dict[str, Any]]:
+        lines = [ln.strip() for ln in str(raw_text or "").splitlines() if ln.strip()]
+        if not lines:
+            raise ValueError("Chưa nhập nội dung tiêu đề/ý tưởng.")
+        ideas = self.load_saved_ideas()
+        existing = {str(it["ma_id"]) for it in ideas}
+        deleted = self._load_deleted_ids()
+        req_app = bool(
+            self.cg_project_manager.get_workflow_config().get("require_manual_outline_approval", True)
+            if require_approval is None
+            else require_approval
+        )
+        saved: List[Dict[str, Any]] = []
+        seq = 1
+        for idx, line in enumerate(lines):
+            m = re.match(r"^(MX\d{4}|M\d{3,5}|N\d{4})\s*[:|\-—]\s*(.+)$", line, flags=re.IGNORECASE)
+            if m:
+                ma_id = m.group(1).upper()
+                title_es = m.group(2).strip()
+            elif custom_id and idx == 0:
+                ma_id = custom_id.strip().upper()
+                title_es = line
+            else:
+                while f"MX{seq:04d}" in existing or f"MX{seq:04d}" in deleted or (self.projects_dir / f"MX{seq:04d}").exists():
+                    seq += 1
+                ma_id = f"MX{seq:04d}"
+                seq += 1
+                title_es = line
+
+            existing.add(ma_id)
+            pdir = self.projects_dir / ma_id
+            pdir.mkdir(parents=True, exist_ok=True)
+            obj = {
+                "ma_id": ma_id,
+                "channel_key": "padre_mx",
+                "draft_title_ja": title_es,
+                "locked_title": title_es,
+                "title_es": title_es,
+                "raw_input_text": line,
+                "needs_manual_approval": req_app,
+                "approved_for_script": not req_app,
+                "approval_status": "PENDING_REVIEW" if req_app else "APPROVED",
+                "has_outline": (pdir / "step3_architecture.txt").exists(),
+                "has_script": (pdir / "script_clean.txt").exists(),
+                "has_seo": (pdir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").exists(),
+                "has_green": (pdir / "THUMBNAIL-NENXANH.png").exists(),
+                "status": "SAVED",
+                "current_step": "Đã lưu tiêu đề es-MX — Chờ chạy Dàn Ý",
+            }
+            _atomic_write_json(pdir / "idea_info.json", obj)
+            saved.append(obj)
+
+        saved_ids = {s["ma_id"] for s in saved}
+        merged = saved + [it for it in ideas if str(it.get("ma_id")) not in saved_ids]
+        self.save_ideas_list(merged)
+        return saved
+
+    def set_outline_approval(self, ma_ids: List[str], approved: bool = True, note: str = "") -> List[Dict[str, Any]]:
+        updated: List[Dict[str, Any]] = []
+        for mid in ma_ids:
+            it = self._update_idea_record(
+                str(mid).strip(),
+                approved_for_script=bool(approved),
+                approval_status="APPROVED" if approved else "PENDING_REVIEW",
+                approval_note=note,
+                approved_at=time.strftime("%Y-%m-%d %H:%M:%S") if approved else "",
+            )
+            if it:
+                updated.append(it)
+        return updated
+
+    def get_unapproved_ids(
+        self,
+        ma_ids: List[str],
+        ideas: Optional[List[Dict[str, Any]]] = None,
+        force_require_approval: bool = False,
+    ) -> List[str]:
+        wf_req = bool(self.cg_project_manager.get_workflow_config().get("require_manual_outline_approval", True))
+        if not (force_require_approval or wf_req):
+            return []
+        cur = ideas if ideas is not None else self.load_saved_ideas()
+        by_id = {str(it["ma_id"]): it for it in cur}
+        out = []
+        for mid in ma_ids:
+            rec = by_id.get(str(mid).strip())
+            if rec is None or not bool(rec.get("approved_for_script")):
+                out.append(str(mid).strip())
+        return out
+
+    def delete_idea(self, ma_id: str) -> List[Dict[str, Any]]:
+        self._mark_ids_deleted([ma_id])
+        pdir = self.projects_dir / ma_id
+        if pdir.exists():
+            try:
+                (pdir / ".deleted_by_user").write_text("1", encoding="utf-8")
+            except Exception:
+                pass
+        ideas = [it for it in self.load_saved_ideas() if str(it.get("ma_id")) != ma_id]
+        self.save_ideas_list(ideas)
+        return ideas
+
+    def delete_all_ideas(self) -> List[Dict[str, Any]]:
+        ideas = self.load_saved_ideas()
+        self._mark_ids_deleted([str(it["ma_id"]) for it in ideas if it.get("ma_id")])
+        self.save_ideas_list([])
+        return []
+
+    def _ask_writer_ai(
+        self,
+        *,
+        ma_id: str,
+        prompt: str,
+        step_label: str,
+        ai_provider: str = "chatgpt_web",
+        preferred_acc_id: Optional[str] = None,
+        session: Optional[Any] = None,
+        force_new_chat: bool = False,
+    ) -> str:
+        prov = str(ai_provider or "chatgpt_web").lower()
+        if prov == "gemini_web":
+            acc = preferred_acc_id if (preferred_acc_id and str(preferred_acc_id).startswith("gemini")) else "gemini_1"
+            gsess = session if isinstance(session, gemweb.GeminiWebSession) else gemweb.GeminiWebSession(project_id=ma_id, acc_id=acc)
+            try:
+                if force_new_chat:
+                    gsess.start_fresh_chat()
+                return gsess.send_prompt_and_wait(prompt, timeout_sec=1800, step_label=step_label, should_stop_cb=lambda: self.should_stop)
+            finally:
+                if session is None:
+                    gsess.close_session_tab(keep_open=False)
+
+        csess = session if isinstance(session, cgweb.ChatGPTWebSession) else cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=preferred_acc_id or "acc_1")
+        try:
+            if force_new_chat:
+                csess.start_fresh_chat()
+            return csess.send_prompt_and_wait(prompt, timeout_sec=1800, step_label=step_label, should_stop_cb=lambda: self.should_stop)
+        finally:
+            if session is None:
+                csess.close_session_tab(keep_open=False)
+
+    def _generate_green_only_image(
+        self,
+        *,
+        ma_id: str,
+        proj_dir: Path,
+        title_es: str,
+        seo_text: str,
+        script_text: str,
+        ai_provider: str = "chatgpt_web",
+        preferred_acc_id: Optional[str] = None,
+        cg_session: Optional[Any] = None,
+    ) -> Path:
+        """
+        Tạo DUY NHẤT `THUMBNAIL-NENXANH.png` (9:16 nền #00FF00 chuẩn tách nền),
+        KHÔNG tạo `THUMBNAIL.png`. Tự động failover ChatGPT Web <-> Gemini Web (5 nick).
+        """
+        out_path = proj_dir / "THUMBNAIL-NENXANH.png"
+        if out_path.exists() and gpu._is_green_plate_clean_and_large(out_path):
+            return out_path
+
+        green_skill = _load_skill_doc(self.root_dir, "05_seo_thumbnail_padre_mx")
+        context_snip = (seo_text or script_text or "")[:1800]
+        prompt = f"""Crea UNA imagen vertical 9:16 (formato retrato completo) para el canal Mexico Ông Già:
+TITULO: {title_es}
+CONTEXTO DEL PROTAGONISTA:
+{context_snip}
+
+REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
+1. Fondo 100% VERDE PURO SOLIDO (#00FF00), plano, uniforme, sin sombras en el suelo, sin degradados, sin texto, sin letras, sin logos, sin utileria ni fondo arquitectonico.
+2. Un solo hombre mexicano mayor de 65 a 75 anos (piel morena clara con arrugas reales, cabello canoso, bigote recio mexicano, mirada firme y digna), cuerpo completo de pies a cabeza centrado verticalmente.
+3. Vestimenta autentica mexicana del oficio/contexto de la historia (guayabera limpia o camisa de mezclilla y sombrero fino/botas rancheras o ropa humilde de taller segun la historia).
+4. Fotografia hiperrealista de estudio, nitida, estilo cine. NO generar texto en la imagen."""
+
+        last_err: Optional[Exception] = None
+        providers = ["chatgpt_web", "gemini_web"] if str(ai_provider).lower() != "gemini_web" else ["gemini_web", "chatgpt_web"]
+        for prov in providers:
+            try:
+                if prov == "chatgpt_web":
+                    sess = cg_session if isinstance(cg_session, cgweb.ChatGPTWebSession) else cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=preferred_acc_id or "acc_1")
+                    try:
+                        img_bytes = sess.generate_image_and_harvest_base64(
+                            prompt,
+                            step_label=f"GREEN_ONLY_{ma_id}",
+                            should_stop_cb=lambda: self.should_stop,
+                        )
+                    finally:
+                        if cg_session is None:
+                            sess.close_session_tab(keep_open=False)
+                else:
+                    last_gem_err: Optional[Exception] = None
+                    img_bytes = b""
+                    for g_acc in gemweb.GEMINI_ACC_IDS:
+                        if self.should_stop:
+                            break
+                        try:
+                            gs = gemweb.GeminiWebSession(project_id=ma_id, acc_id=g_acc)
+                            try:
+                                img_bytes = gs.generate_image_and_harvest_base64(
+                                    prompt,
+                                    step_label=f"GREEN_ONLY_GEM_{ma_id}",
+                                    should_stop_cb=lambda: self.should_stop,
+                                )
+                                if img_bytes:
+                                    break
+                            finally:
+                                gs.close_session_tab(keep_open=False)
+                        except Exception as gexc:
+                            last_gem_err = gexc
+                    if not img_bytes:
+                        raise RuntimeError(f"Gemini 5 nick không tạo được ảnh: {last_gem_err}")
+
+                is_ph, ph_reason = gpu.is_chatgpt_placeholder_image_bytes(img_bytes)
+                if is_ph:
+                    raise RuntimeError(f"Ảnh nhận về không hợp lệ/placeholder ({ph_reason}).")
+                composed = gpu.compose_chatgpt_9_16_green_portrait_to_plate(img_bytes)
+                out_path.write_bytes(composed)
+                gpu._write_green_plate_stamp(out_path)
+                return out_path
+            except Exception as exc:
+                last_err = exc
+                log_warn("SCRIPT", f"[{ma_id}] Tạo THUMBNAIL-NENXANH.png qua {prov} lỗi: {exc}")
+        raise RuntimeError(f"Không thể tạo THUMBNAIL-NENXANH.png: {last_err}")
+
+    def run_single_project(
+        self,
+        ma_id: str,
+        *,
+        only_outline: bool = False,
+        ai_provider: str = "chatgpt_web",
+        preferred_acc_id: Optional[str] = None,
+        run_qa_override: Optional[bool] = None,
+        generate_green_override: Optional[bool] = None,
+        force_rewrite_script: bool = False,
+    ) -> Dict[str, Any]:
+        proj_dir = self.projects_dir / ma_id
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        ideas = self.load_saved_ideas()
+        idea = next((it for it in ideas if str(it.get("ma_id")) == ma_id), {"ma_id": ma_id, "locked_title": ma_id})
+        title_es = str(idea.get("locked_title") or idea.get("draft_title_ja") or idea.get("title_es") or ma_id).strip()
+        cand_v52 = idea.get("candidate_v52") or {}
+        if not cand_v52 and (proj_dir / "candidate_v52.json").exists():
+            try:
+                cand_v52 = json.loads((proj_dir / "candidate_v52.json").read_text(encoding="utf-8-sig"))
+            except Exception:
+                cand_v52 = {}
+        if not cand_v52:
+            sampled = v52.sample_v52_design_seeds(self.root_dir, count=1, seed=abs(hash(ma_id)) % 100000)
+            seeds_list = sampled.get("seeds") if isinstance(sampled, dict) else []
+            cand_v52 = seeds_list[0] if seeds_list else {}
+        if cand_v52:
+            _atomic_write_json(proj_dir / "candidate_v52.json", cand_v52)
+
+        wf_cfg = self.cg_project_manager.get_workflow_config()
+        run_qa_step5 = bool(wf_cfg.get("run_qa_step5", False) if run_qa_override is None else run_qa_override)
+        gen_green = bool(wf_cfg.get("generate_green_only_on_write", True) if generate_green_override is None else generate_green_override)
+
+        # Gán slot Project-only 1-1 nếu dùng chatgpt_web
+        slot_cfg = None
+        if str(ai_provider).lower() != "gemini_web":
+            slot_cfg = self.cg_project_manager.get_or_assign_slot(ma_id, title_ja=title_es, preferred_acc_id=preferred_acc_id)
+            target_acc = slot_cfg["acc_id"]
+            session: Any = cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=target_acc, cg_project_url=slot_cfg.get("project_url") or None)
+            if slot_cfg.get("needs_project_init"):
+                try:
+                    self.cg_project_manager.ensure_slot_project_ready(ma_id, slot_cfg=slot_cfg, cg_session=session)
+                except Exception as exc:
+                    log_warn("SCRIPT", f"[{ma_id}] Khởi tạo Project-only trên tab gặp cảnh báo: {exc}")
+        else:
+            target_acc = preferred_acc_id if (preferred_acc_id and str(preferred_acc_id).startswith("gemini")) else "gemini_1"
+            session = gemweb.GeminiWebSession(project_id=ma_id, acc_id=target_acc)
+
+        try:
+            # --- BƯỚC 1: TẠO DÀN Ý 7 PART (STEP 2 + V5.2) ---
+            outline_path = proj_dir / "step3_architecture.txt"
+            if force_rewrite_script or not outline_path.exists() or outline_path.stat().st_size < 1500:
+                self._set_state(current_ma_id=ma_id, current_step=f"Dàn ý 7 Part ({ma_id})", message=f"[{ma_id}] Đang tạo Dàn ý 7 Part PADRE MX V5.2...")
+                skill_02 = _load_skill_doc(self.root_dir, "02_gian_y_padre_mx", ("CANON_AND_LEDGER_TEMPLATES.md", "MEXICO_REALITY_GUARD.md"))
+                v52_stage_a = v52.build_stage_a_v52_prompt_block(self.root_dir, cand_v52)
+                handoff_ctx = build_step2_prompt_from_idea(idea, skill_02)
+                p_outline = f"""{skill_02}
+
+{v52_stage_a}
+
+========== DỮ LIỆU ĐẦU VÀO ({ma_id})
+{handoff_ctx}
+
+YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_LEDGER`, `RETENTION_LEDGER`) cho tiêu đề trên bằng es-MX chuẩn (nghe bằng tai 70.000-80.000 ký tự). Tuyệt đối không viết kịch bản chi tiết lúc này."""
+                outline_txt = self._ask_writer_ai(ma_id=ma_id, prompt=p_outline, step_label=f"OUTLINE_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=True)
+                outline_path.write_text(outline_txt, encoding="utf-8")
+                v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
+                self._update_idea_record(ma_id, has_outline=True, status="OUTLINE_READY", current_step="Đã xong Dàn ý — Chờ kiểm tra/Duyệt")
+            else:
+                outline_txt = outline_path.read_text(encoding="utf-8-sig", errors="ignore")
+                if not (proj_dir / "outline_sha256.txt").exists():
+                    v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
+
+            if only_outline:
+                return {"ma_id": ma_id, "ok": True, "mode": "OUTLINE_ONLY", "outline_chars": len(outline_txt)}
+
+            # Kiểm tra SHA dàn ý trước khi viết 3 Stage
+            sha_ok, _, act_sha = v52.verify_outline_sha256(proj_dir, outline_txt)
+            if not sha_ok:
+                locked_obj = v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
+                act_sha = str(locked_obj.get("outline_sha256") or act_sha)
+
+            # --- BƯỚC 2: VIẾT KỊCH BẢN 3 STAGE A / B / C (70.000 - 80.000 KÝ TỰ es-MX) ---
+            script_path = proj_dir / "script_clean.txt"
+            if force_rewrite_script or not script_path.exists() or pure_char_count(script_path.read_text(encoding="utf-8-sig", errors="ignore")) < 58000:
+                skill_03 = _load_skill_doc(self.root_dir, "03_viet_kich_ban_padre_mx", ("ES_MX_TTS_STYLE_GUIDE.md", "MEXICO_REALITY_GUARD.md"))
+                v52_stage_b = v52.build_stage_b_v52_prompt_block(self.root_dir, cand_v52, outline_sha256=act_sha)
+                outline_cut = outline_txt[:24000]
+
+                # Stage A: [PART 1] - [PART 2] (20,000 - 24,000 chars)
+                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage A ({ma_id})", message=f"[{ma_id}] Đang viết Stage A ([PART 1] - [PART 2], 20k-24k)...")
+                p_a = f"""{skill_03}
+
+========== DÀN Ý ĐÃ KHÓA ({ma_id})
+{outline_cut}
+
+NHIỆM VỤ STAGE A: Viết trọn vẹn `[PART 1]` và `[PART 2]` bằng tiếng Tây Ban Nha Mexico (es-MX) thu âm trực tiếp, tổng độ dài 20.000-24.000 ký tự thuần (không tính dòng tiêu đề). P2 >= 10.000 ký tự. Không ghi chú bàn giao."""
+                stage_a = self._ask_writer_ai(ma_id=ma_id, prompt=p_a, step_label=f"STAGE_A_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                (proj_dir / "part_a.txt").write_text(stage_a, encoding="utf-8")
+
+                # Stage B: [PART 3] - [PART 5] (30,000 - 35,000 chars) + RULES_APP_B_SCENE_VARIATION
+                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage B ({ma_id})", message=f"[{ma_id}] Đang viết Stage B ([PART 3] - [PART 5], 30k-35k)...")
+                p_b = f"""{v52_stage_b}
+
+========== ĐOẠN CUỐI STAGE A (viết nối tiếp liên mạch, không lặp lại)
+...{stage_a[-1800:]}
+
+NHIỆM VỤ STAGE B: Viết trọn vẹn `[PART 3]`, `[PART 4]`, `[PART 5]` bằng tiếng Tây Ban Nha Mexico (es-MX), tổng độ dài 30.000-35.000 ký tự thuần (không tính tiêu đề). Tuân thủ chặt RULES_APP_B_SCENE_VARIATION & liên tục từ Stage A."""
+                stage_b = self._ask_writer_ai(ma_id=ma_id, prompt=p_b, step_label=f"STAGE_B_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                (proj_dir / "part_b.txt").write_text(stage_b, encoding="utf-8")
+
+                # Stage C: [PART 6] - [PART 7] (20,000 - 25,000 chars)
+                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage C ({ma_id})", message=f"[{ma_id}] Đang viết Stage C ([PART 6] - [PART 7], 20k-25k)...")
+                p_c = f"""========== ĐOẠN CUỐI STAGE B (viết nối tiếp liên mạch)
+...{stage_b[-1800:]}
+
+NHIỆM VỤ STAGE C: Viết trọn vẹn `[PART 6]` và `[PART 7]` bằng es-MX (P6 <= 12.000, P7 >= 10.000, tổng Stage C 20.000-25.000 ký tự thuần). Trả đầy đủ nợ nhân quả của `PAYOFF_LEDGER` và `MOTIF` tiêu đề."""
+                stage_c = self._ask_writer_ai(ma_id=ma_id, prompt=p_c, step_label=f"STAGE_C_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                (proj_dir / "part_c.txt").write_text(stage_c, encoding="utf-8")
+
+                full_script = sqg.assemble_stages({"A": stage_a, "B": stage_b, "C": stage_c})
+                script_path.write_text(full_script, encoding="utf-8")
+            else:
+                full_script = script_path.read_text(encoding="utf-8-sig", errors="ignore")
+
+            # --- BƯỚC 3: CÔNG TẮC QA STEP 4-5 (Mặc định TẮT cho nhanh; BẬT chạy Forensic QA + tối đa 1 sửa) ---
+            metrics = sqg.count_script_metrics(full_script)
+            if run_qa_step5:
+                self._set_state(current_ma_id=ma_id, current_step=f"QA Step 4-5 ({ma_id})", message=f"[{ma_id}] Đang chạy Forensic QA Step 4-5 (V4/V5.2)...")
+                skill_04 = _load_skill_doc(self.root_dir, "04_kiem_dinh_kich_ban_padre_mx", ("MEXICO_REALITY_GUARD.md", "ROUND2_LISTENER_CHECKLIST.md"))
+                p_qa = f"""{skill_04}
+
+========== DÀN Ý GỐC ({ma_id})
+{outline_txt[:14000]}
+
+========== KỊCH BẢN ĐẦY ĐỦ ({metrics.get('body_chars', 0):,} ký tự thuần)
+{full_script[:32000]}
+[... ĐOẠN CUỐI ...]
+{full_script[-16000:]}
+
+Hãy rà soát logic, thời gian, nhân chứng, vật chứng, chính tả es-MX. Trả về báo cáo ngắn và danh sách lỗi cần vá (nếu `NEED_REPAIR`, ghi rõ vị trí và cách vá; nếu đạt chuẩn, ghi `QA_VERDICT: READY`)."""
+                qa_rep = self._ask_writer_ai(ma_id=ma_id, prompt=p_qa, step_label=f"QA_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=True)
+                (proj_dir / "step4_audit_report.txt").write_text(qa_rep, encoding="utf-8")
+                if "NEED_REPAIR" in qa_rep.upper() and "QA_VERDICT: READY" not in qa_rep.upper():
+                    p_fix = f"""Thực hiện ĐÚNG 1 lượt sửa có phạm vi (Step 5) theo báo cáo QA sau mà không rút ngắn độ dài:\n{qa_rep[:6000]}\n\nHãy xuất lại toàn bộ kịch bản 7 Part đầy đủ sau khi sửa."""
+                    fixed_script = self._ask_writer_ai(ma_id=ma_id, prompt=p_fix, step_label=f"REPAIR_KB_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                    if pure_char_count(fixed_script) >= 45000:
+                        full_script = fixed_script
+                        script_path.write_text(full_script, encoding="utf-8")
+            else:
+                # Kiểm tra nhanh chỉ số cơ bản không tốn token AI
+                det_res = sqg.run_machine_script_gate(full_script, "padre_mx", self.root_dir)
+                log_info("SCRIPT", f"[{ma_id}] Bỏ qua QA AI (run_qa_step5=False). Gate={det_res.get('gate')} | metrics={det_res.get('metrics')}")
+
+            # --- BƯỚC 4: TẠO SEO es-MX (GIỮ PROMPT 16:9 CHỈ THAM KHẢO, KHÔNG TẠO THUMBNAIL.png) ---
+            seo_path = proj_dir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt"
+            if force_rewrite_script or not seo_path.exists() or seo_path.stat().st_size < 300:
+                self._set_state(current_ma_id=ma_id, current_step=f"Viết SEO es-MX ({ma_id})", message=f"[{ma_id}] Đang tạo SEO YouTube es-MX...")
+                skill_05 = _load_skill_doc(self.root_dir, "05_seo_thumbnail_padre_mx")
+                p_seo = f"""{skill_05}
+
+========== TIÊU ĐỀ KHÓA: {title_es}
+========== TRÍCH ĐOẠN KỊCH BẢN ({ma_id})
+{full_script[:6000]}
+...
+{full_script[-6000:]}
+
+NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khóa chính, 2 Tiêu đề phụ, Mô tả cuốn hút, Thẻ Tags/Hashtags, Pinned Comment, và 1 Prompt tham khảo ảnh bìa 16:9 bằng tiếng Anh để người dùng dùng tay khi cần — CHÚ Ý KHÔNG TẠO FILE THUMBNAIL.png)."""
+                seo_txt = self._ask_writer_ai(ma_id=ma_id, prompt=p_seo, step_label=f"SEO_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                seo_path.write_text(seo_txt, encoding="utf-8")
+            else:
+                seo_txt = seo_path.read_text(encoding="utf-8-sig", errors="ignore")
+
+            # --- BƯỚC 5: TẠO DUY NHẤT `THUMBNAIL-NENXANH.png` (9:16 GREEN SCREEN) ---
+            green_path: Optional[Path] = proj_dir / "THUMBNAIL-NENXANH.png"
+            if gen_green:
+                self._set_state(current_ma_id=ma_id, current_step=f"Tạo THUMBNAIL-NENXANH.png ({ma_id})", message=f"[{ma_id}] Đang tạo ảnh 9:16 THUMBNAIL-NENXANH.png (KHÔNG tạo THUMBNAIL.png)...")
+                green_path = self._generate_green_only_image(
+                    ma_id=ma_id,
+                    proj_dir=proj_dir,
+                    title_es=title_es,
+                    seo_text=seo_txt,
+                    script_text=full_script,
+                    ai_provider=ai_provider,
+                    preferred_acc_id=target_acc,
+                    cg_session=session if isinstance(session, cgweb.ChatGPTWebSession) else None,
+                )
+
+            # --- BƯỚC 6: DỌN GÓI CÒN 5 NHÓM FILE SẠCH & ĐẨY SANG 03_DA_DUA_DI_TAO_KICH_BAN ---
+            freed_bytes, removed_list = cleanup_after_script(proj_dir, ma_id, min_pure_chars=45000, remove_outline_files=True)
+            cln_res = {"cleaned": bool(removed_list), "freed_bytes": freed_bytes, "removed_count": len(removed_list)}
+            cls_dir = Path(str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("classify_output_dir") or (self.root_dir / "KHO_PHAN_LOAI"))) if self.config_file.exists() else (self.root_dir / "KHO_PHAN_LOAI")
+            sync_script_bundle_to_outline_folder(cls_dir, ma_id, proj_dir)
+
+            self._update_idea_record(
+                ma_id,
+                has_outline=False if cln_res["cleaned"] else True,
+                has_script=True,
+                has_seo=True,
+                has_green=bool(green_path and green_path.exists()),
+                status="DONE",
+                pure_chars=pure_char_count(full_script),
+                current_step="✅ Đã xong KB + SEO + THUMBNAIL-NENXANH.png",
+            )
+            return {
+                "ma_id": ma_id,
+                "ok": True,
+                "pure_chars": pure_char_count(full_script),
+                "qa_executed": run_qa_step5,
+                "green_plate": str(green_path) if (green_path and green_path.exists()) else "",
+                "cleanup": cln_res,
+            }
+        finally:
+            try:
+                session.close_session_tab(keep_open=False)
+            except Exception:
+                pass
+
+    def start_run_ideas_async(
+        self,
+        *,
+        ma_ids: List[str],
+        auto_produce_video: bool = False,
+        preferred_acc_id: Optional[str] = None,
+        target_part_min: Optional[int] = None,
+        force_rewrite_script: bool = False,
+        max_retries: int = 1,
+        ai_provider: str = "chatgpt_web",
+        only_outline: bool = False,
+        run_qa_step5: Optional[bool] = None,
+        generate_green_only: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        clean_ids = [str(x).strip() for x in ma_ids if str(x).strip()]
+        if not clean_ids:
+            return {"ok": False, "message": "Chưa chọn mã dự án nào."}
+        with self._run_lock:
+            with self._lock:
+                if self.state["running"]:
+                    return {"ok": False, "message": f"Đang chạy tiến trình cho mã {self.state.get('current_ma_id')}. Hãy đợi xong hoặc bấm Dừng."}
+                self.should_stop = False
+                self.state = {
+                    "running": True,
+                    "mode": "OUTLINE_ONLY" if only_outline else "FULL_SCRIPT",
+                    "progress": 2,
+                    "current_ma_id": clean_ids[0],
+                    "current_step": "Khởi động",
+                    "message": f"Đang chuẩn bị chạy {len(clean_ids)} dự án...",
+                    "results": [],
+                }
+
+        def _worker() -> None:
+            results: List[Dict[str, Any]] = []
+            try:
+                workers = 1 if len(clean_ids) == 1 else min(3, len(clean_ids))
+                with ThreadPoolExecutor(max_workers=workers) as ex:
+                    fut_map = {
+                        ex.submit(
+                            self.run_single_project,
+                            mid,
+                            only_outline=only_outline,
+                            ai_provider=ai_provider,
+                            preferred_acc_id=preferred_acc_id,
+                            run_qa_override=run_qa_step5,
+                            generate_green_override=generate_green_only,
+                            force_rewrite_script=force_rewrite_script,
+                        ): mid
+                        for mid in clean_ids
+                    }
+                    for idx, fut in enumerate(as_completed(fut_map), 1):
+                        mid = fut_map[fut]
+                        try:
+                            results.append(fut.result())
+                        except Exception as exc:
+                            log_error("SCRIPT", f"[{mid}] Lỗi xử lý: {exc}", exc=exc)
+                            results.append({"ma_id": mid, "ok": False, "error": str(exc)})
+                        self._set_state(progress=round(100 * idx / len(clean_ids), 1), results=list(results))
+                ok_cnt = sum(1 for r in results if r.get("ok"))
+                self._set_state(
+                    running=False,
+                    progress=100,
+                    current_step="Hoàn tất",
+                    message=f"✅ Xong {ok_cnt}/{len(clean_ids)} dự án ({'Dàn ý' if only_outline else 'KB + SEO + Nền Xanh'}).",
+                    results=results,
+                )
+            except Exception as exc:
+                log_error("SCRIPT", f"Batch ADAS lỗi: {exc}", exc=exc)
+                self._set_state(running=False, current_step="Lỗi", message=f"❌ Lỗi: {exc}", results=results)
+
+        threading.Thread(target=_worker, daemon=True, name="ADASScriptEngineMX").start()
+        return {"ok": True, "count": len(clean_ids), "ma_ids": clean_ids}

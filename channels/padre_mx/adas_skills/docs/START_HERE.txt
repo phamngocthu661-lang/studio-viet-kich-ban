@@ -1,0 +1,16 @@
+PADRE MX 5 SKILLS V4.0 — 2026-11-09
+UPGRADE: TWO AUDITS / MAX TWO REPAIRS + LOCAL STORY INTELLIGENCE (NO CHANNEL AUDIT / NO MARKET RESEARCH)
+
+1. Open folder 01_INSTALL_5_SKILLS and install each of the five .zip files separately.
+2. Copy 02_CONTROLLER_AND_GUIDES/PADRE_MX_PROJECT_INSTRUCTIONS_COPY_PASTE.md into your PADRE MX ChatGPT Project instructions.
+3. Read PADRE_MX_STEP_CONTROLLER_V4.md and V4_QUICK_START_AND_COMMANDS.md for exact commands, workflow and required files.
+4. Keep a separate PADRE_MX_PROJECT_MEMORY_V4.json locally across successful projects, initialized from PROJECT_MEMORY_V4_EMPTY.json. Do NOT scrape channels or require vidIQ.
+5. V4 starts with an immutable STORY_BLUEPRINT_V4.json, Continuity Ledger, audit range evidence, and verified two-image PNGs. All are checked against actual files.
+6. Existing V3 QA/repair artifacts are NOT V4. Use original V3 tool for in-flight projects or migrate safely with freshly checked V4 prerequisites.
+
+Package directory:
+  01_INSTALL_5_SKILLS/                5 independently installable ZIP skills
+  02_CONTROLLER_AND_GUIDES/          Controller, project instructions, commands, changelog, tests, blank memory/template
+  SHA256_MANIFEST.txt                checksum of the five inner ZIPs
+
+Not included by explicit request: Channel Audit, market research, live competitor analysis, vidIQ mandatory research.

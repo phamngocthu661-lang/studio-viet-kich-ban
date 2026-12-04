@@ -1,0 +1,655 @@
+# -*- coding: utf-8 -*-
+"""
+Quản lý Pool ChatGPT Project (Project-Only Memory) & Ràng buộc 1 Tiêu đề = 1 Project cho Key Ông Già Mexico:
+- Mỗi tài khoản ChatGPT chạy đồng thời tối đa `tabs_per_account` (mặc định 3) tab -> 3 Project-only khác nhau.
+- Mỗi Project tối đa `max_items_per_cg_project` (mặc định 10) bài sạch; bài bị loại trùng / xóa tự trả slot.
+- Khóa cứng 1 Tiêu đề (`ma_id`) = 1 (`bound_acc_id`, `bound_cg_project_id`, `bound_cg_project_url`), không nhảy nick/Project khác.
+- Hỗ trợ thêm công tắc `run_qa_step5` (mặc định False cho nhanh, bật True để chạy QA Step 4/5 độc lập).
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import threading
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+
+DEFAULT_ANTI_DUP_DIRECTIVE = (
+    "[CHỈ THỊ BẮT BUỘC CHỐNG TRÙNG TRONG PROJECT — PADRE MX V5.2]\n"
+    "Khi viết Dàn ý hoặc Kịch bản mới trong Project này:\n"
+    "1. TUYỆT ĐỐI KHÔNG dùng lại dữ liệu, tên nhân vật (Don/Doña...), địa danh bang/colonia Mexico, nghề nghiệp, "
+    "cơ chế giấy tờ/công chứng, xung đột gia đình, vật chứng hay lời thoại từ BẤT KỲ bài nào trước đó trong Project này.\n"
+    "2. Mọi bài mới phải là câu chuyện es-MX mới hoàn toàn 100%, chỉ bám theo đúng Tiêu đề mới và Design Seed V5.2 bên dưới."
+)
+
+DEFAULT_PROJECT_WORKFLOW_CONFIG: Dict[str, Any] = {
+    "use_project_only_workflow": True,
+    "skip_step2_in_project_mode": True,
+    "skip_step5_in_project_mode": True,
+    "run_qa_step5": False,
+    "generate_green_only_on_write": True,
+    "require_manual_outline_approval": True,
+    "max_items_per_cg_project": 10,
+    "tabs_per_account": 3,
+    "anti_dup_project_directive": DEFAULT_ANTI_DUP_DIRECTIVE,
+}
+
+_CG_PROJECT_URL_RE = re.compile(r"/g/(g-p-[A-Za-z0-9_-]+)")
+_CG_PROJECT_FALLBACK_RE = re.compile(r"/g/([A-Za-z0-9_-]+)/project(?:[/?#]|$)")
+
+
+def parse_chatgpt_project_url(url: str) -> Tuple[str, str]:
+    raw = str(url or "").strip()
+    if not raw:
+        return "", ""
+    m = _CG_PROJECT_URL_RE.search(raw) or _CG_PROJECT_FALLBACK_RE.search(raw)
+    if not m:
+        return "", ""
+    pid = m.group(1).strip()
+    if not pid:
+        return "", ""
+    return pid, f"https://chatgpt.com/g/{pid}/project"
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+class CGProjectManager:
+    """Thread-safe manager quản lý pool Project-only ChatGPT và mapping 1-1 cho từng ma_id."""
+
+    def __init__(self, root_dir: Path):
+        self.root_dir = Path(root_dir).resolve()
+        if self.root_dir.name.lower() == "app":
+            self.root_dir = self.root_dir.parent
+        self.config_file = self.root_dir / "config.json"
+        self.registry_file = self.root_dir / "lich_su_truyen" / "chatgpt_projects_registry.json"
+        self.registry_file.parent.mkdir(parents=True, exist_ok=True)
+
+        self._lock = threading.RLock()
+        self._in_use_cond = threading.Condition(self._lock)
+        self._in_use_projects: Dict[str, str] = {}
+        self._slot_create_locks: Dict[Tuple[str, int], threading.Lock] = {}
+        self._state: Dict[str, Any] = self._load_registry_from_disk()
+
+    def _read_raw_config(self) -> Dict[str, Any]:
+        if self.config_file.exists():
+            try:
+                data = json.loads(self.config_file.read_text(encoding="utf-8-sig"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def get_workflow_config(self) -> Dict[str, Any]:
+        with self._lock:
+            raw = self._read_raw_config()
+            cfg = copy.deepcopy(DEFAULT_PROJECT_WORKFLOW_CONFIG)
+            for k in DEFAULT_PROJECT_WORKFLOW_CONFIG:
+                if k in raw and raw[k] is not None:
+                    cfg[k] = raw[k]
+            if "run_qa_step5" in raw and raw["run_qa_step5"] is not None:
+                cfg["run_qa_step5"] = bool(raw["run_qa_step5"])
+                cfg["skip_step5_in_project_mode"] = not bool(raw["run_qa_step5"])
+            elif "skip_step5_in_project_mode" in raw:
+                cfg["run_qa_step5"] = not bool(raw["skip_step5_in_project_mode"])
+            cfg["max_items_per_cg_project"] = max(1, min(50, int(cfg.get("max_items_per_cg_project", 10) or 10)))
+            cfg["tabs_per_account"] = max(1, min(6, int(cfg.get("tabs_per_account", 3) or 3)))
+            if not str(cfg.get("anti_dup_project_directive") or "").strip():
+                cfg["anti_dup_project_directive"] = DEFAULT_ANTI_DUP_DIRECTIVE
+            return cfg
+
+    def save_workflow_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            raw = self._read_raw_config()
+            for k in DEFAULT_PROJECT_WORKFLOW_CONFIG:
+                if k in updates and updates[k] is not None:
+                    raw[k] = updates[k]
+            if "run_qa_step5" in updates and updates["run_qa_step5"] is not None:
+                raw["run_qa_step5"] = bool(updates["run_qa_step5"])
+                raw["skip_step5_in_project_mode"] = not bool(updates["run_qa_step5"])
+            elif "skip_step5_in_project_mode" in updates and updates["skip_step5_in_project_mode"] is not None:
+                raw["skip_step5_in_project_mode"] = bool(updates["skip_step5_in_project_mode"])
+                raw["run_qa_step5"] = not bool(updates["skip_step5_in_project_mode"])
+            raw["max_items_per_cg_project"] = max(1, min(50, int(raw.get("max_items_per_cg_project", 10) or 10)))
+            raw["tabs_per_account"] = max(1, min(6, int(raw.get("tabs_per_account", 3) or 3)))
+            _atomic_write_json(self.config_file, raw)
+            return self.get_workflow_config()
+
+    def _load_registry_from_disk(self) -> Dict[str, Any]:
+        if self.registry_file.exists():
+            try:
+                data = json.loads(self.registry_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("projects"), list):
+                    data.setdefault("item_bindings", {})
+                    return data
+            except Exception:
+                pass
+        return {"version": 1, "projects": [], "item_bindings": {}}
+
+    def _save_registry_locked(self) -> None:
+        _atomic_write_json(self.registry_file, self._state)
+
+    def _next_project_seq_locked(self, acc_id: str, tab_index: int) -> int:
+        projs = [
+            p for p in self._state["projects"]
+            if p.get("acc_id") == acc_id and int(p.get("tab_index", 0)) == int(tab_index)
+        ]
+        return len(projs) + 1
+
+    def _format_project_name(self, acc_id: str, tab_index: int, seq: int) -> str:
+        acc_num = re.sub(r"\D+", "", str(acc_id)) or "1"
+        return f"MX_N{acc_num}_Tab{int(tab_index) + 1}_P{int(seq):02d}"
+
+    def list_projects(self, include_archived: bool = False) -> List[Dict[str, Any]]:
+        with self._lock:
+            out: List[Dict[str, Any]] = []
+            for p in self._state["projects"]:
+                if not include_archived and p.get("status") == "archived":
+                    continue
+                item = copy.deepcopy(p)
+                item["active_items_count"] = len(item.get("active_items") or [])
+                item["busy_by"] = self._in_use_projects.get(item.get("cg_project_id", ""), "")
+                out.append(item)
+            return out
+
+    def get_binding_for_item(self, ma_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            b = (self._state.get("item_bindings") or {}).get(ma_id)
+            return copy.deepcopy(b) if isinstance(b, dict) else None
+
+    def register_manual_project(
+        self,
+        acc_id: str,
+        project_url: str,
+        name: Optional[str] = None,
+        tab_index: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        pid, canon_url = parse_chatgpt_project_url(project_url)
+        if not pid:
+            raise ValueError("URL ChatGPT Project không hợp lệ (cần có dạng https://chatgpt.com/g/g-p-.../project).")
+        cfg = self.get_workflow_config()
+        tabs_max = int(cfg["tabs_per_account"])
+        max_items = int(cfg["max_items_per_cg_project"])
+
+        with self._lock:
+            for p in self._state["projects"]:
+                if p.get("cg_project_id") == pid:
+                    if p.get("acc_id") != acc_id:
+                        raise ValueError(f"Project {pid} đang thuộc tài khoản {p.get('acc_id')}, không thể gắn sang {acc_id}.")
+                    if name:
+                        p["name"] = str(name).strip()
+                    p["cg_project_url"] = canon_url
+                    if p.get("status") == "archived":
+                        p["status"] = "active"
+                    self._save_registry_locked()
+                    return copy.deepcopy(p)
+
+            if tab_index is None:
+                cnt_by_tab = {ti: 0 for ti in range(tabs_max)}
+                for p in self._state["projects"]:
+                    if p.get("acc_id") == acc_id and p.get("status") != "archived":
+                        ti = int(p.get("tab_index", 0)) % tabs_max
+                        cnt_by_tab[ti] = cnt_by_tab.get(ti, 0) + 1
+                tab_index = min(cnt_by_tab, key=lambda k: (cnt_by_tab[k], k))
+            else:
+                tab_index = int(tab_index) % tabs_max
+
+            seq = self._next_project_seq_locked(acc_id, tab_index)
+            proj_obj = {
+                "cg_project_id": pid,
+                "cg_project_url": canon_url,
+                "name": str(name).strip() if name else self._format_project_name(acc_id, tab_index, seq),
+                "acc_id": acc_id,
+                "tab_index": tab_index,
+                "memory_mode": "project_only",
+                "max_items": max_items,
+                "active_items": [],
+                "status": "active",
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            self._state["projects"].append(proj_obj)
+            self._save_registry_locked()
+            return copy.deepcopy(proj_obj)
+
+    def archive_project(self, cg_project_id: str) -> bool:
+        with self._lock:
+            for p in self._state["projects"]:
+                if p.get("cg_project_id") == cg_project_id:
+                    p["status"] = "archived"
+                    self._save_registry_locked()
+                    return True
+            return False
+
+    def release_slot(self, ma_id: str, reason: str = "rejected_or_deleted") -> bool:
+        changed = False
+        with self._lock:
+            for p in self._state["projects"]:
+                items = list(p.get("active_items") or [])
+                if ma_id in items:
+                    items = [x for x in items if x != ma_id]
+                    p["active_items"] = items
+                    if p.get("status") == "full" and len(items) < int(p.get("max_items", 10) or 10):
+                        p["status"] = "active"
+                    changed = True
+            if changed:
+                self._save_registry_locked()
+        return changed
+
+    def sync_slot_statuses(self, ideas: List[Dict[str, Any]]) -> None:
+        cfg = self.get_workflow_config()
+        default_max = int(cfg["max_items_per_cg_project"])
+        idea_map = {str(it.get("ma_id") or ""): it for it in (ideas or []) if it.get("ma_id")}
+
+        changed = False
+        with self._lock:
+            for p in self._state["projects"]:
+                if p.get("status") == "archived":
+                    continue
+                old_items = list(p.get("active_items") or [])
+                kept: List[str] = []
+                for mid in old_items:
+                    it = idea_map.get(mid)
+                    if it is None or it.get("outline_pass") is False or it.get("outline_rejected") is True:
+                        changed = True
+                        continue
+                    kept.append(mid)
+                if kept != old_items:
+                    p["active_items"] = kept
+                    changed = True
+                max_i = int(p.get("max_items") or default_max)
+                new_status = "full" if len(kept) >= max_i else "active"
+                if p.get("status") != new_status:
+                    p["status"] = new_status
+                    changed = True
+
+            for mid, it in idea_map.items():
+                pid = str(it.get("bound_cg_project_id") or "").strip()
+                purl = str(it.get("bound_cg_project_url") or "").strip()
+                acc = str(it.get("bound_acc_id") or "").strip()
+                if pid and purl and acc and mid not in (self._state.get("item_bindings") or {}):
+                    self._state.setdefault("item_bindings", {})[mid] = {
+                        "acc_id": acc,
+                        "cg_project_id": pid,
+                        "cg_project_url": purl,
+                        "project_name": it.get("bound_project_name") or pid,
+                        "tab_index": int(it.get("bound_tab_index", 0) or 0),
+                    }
+                    changed = True
+            if changed:
+                self._save_registry_locked()
+
+    def _get_slot_create_lock(self, acc_id: str, tab_index: int) -> threading.Lock:
+        with self._lock:
+            key = (acc_id, int(tab_index))
+            lk = self._slot_create_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._slot_create_locks[key] = lk
+            return lk
+
+    def acquire_project_for_item(
+        self,
+        ma_id: str,
+        preferred_acc_id: Optional[str] = None,
+        allowed_accs: Optional[List[str]] = None,
+        create_fn: Optional[Callable[[str, str, int], Tuple[str, str]]] = None,
+        idea_obj: Optional[Dict[str, Any]] = None,
+        wait_timeout: float = 300.0,
+    ) -> Dict[str, Any]:
+        cfg = self.get_workflow_config()
+        tabs_max = int(cfg["tabs_per_account"])
+        max_items = int(cfg["max_items_per_cg_project"])
+
+        with self._lock:
+            binding = copy.deepcopy((self._state.get("item_bindings") or {}).get(ma_id))
+            if not binding and idea_obj:
+                b_pid = str(idea_obj.get("bound_cg_project_id") or "").strip()
+                b_url = str(idea_obj.get("bound_cg_project_url") or "").strip()
+                b_acc = str(idea_obj.get("bound_acc_id") or "").strip()
+                if b_pid and b_url and b_acc:
+                    binding = {
+                        "acc_id": b_acc,
+                        "cg_project_id": b_pid,
+                        "cg_project_url": b_url,
+                        "project_name": idea_obj.get("bound_project_name") or b_pid,
+                        "tab_index": int(idea_obj.get("bound_tab_index", 0) or 0),
+                    }
+                    self._state.setdefault("item_bindings", {})[ma_id] = copy.deepcopy(binding)
+                    self._save_registry_locked()
+
+            if binding:
+                target_pid = binding["cg_project_id"]
+                deadline = time.time() + wait_timeout
+                while True:
+                    owner = self._in_use_projects.get(target_pid)
+                    if not owner or owner == ma_id:
+                        self._in_use_projects[target_pid] = ma_id
+                        for p in self._state["projects"]:
+                            if p.get("cg_project_id") == target_pid and ma_id not in (p.get("active_items") or []):
+                                p.setdefault("active_items", []).append(ma_id)
+                                p["status"] = "full" if len(p["active_items"]) >= int(p.get("max_items") or max_items) else "active"
+                                self._save_registry_locked()
+                        return copy.deepcopy(binding)
+                    rem = deadline - time.time()
+                    if rem <= 0:
+                        raise RuntimeError(f"ChatGPT Project {target_pid} đang bận bởi mã khác ({owner}).")
+                    self._in_use_cond.wait(timeout=min(2.0, rem))
+
+            acc_candidates: List[str] = []
+            if preferred_acc_id:
+                acc_candidates = [preferred_acc_id]
+            elif allowed_accs:
+                acc_candidates = list(allowed_accs)
+            else:
+                acc_candidates = ["acc_1"]
+
+            selected_proj: Optional[Dict[str, Any]] = None
+            open_projects = [
+                p for p in self._state["projects"]
+                if p.get("acc_id") in acc_candidates
+                and p.get("status") not in ("archived", "full")
+                and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+            ]
+            free_projects = [p for p in open_projects if p.get("cg_project_id") not in self._in_use_projects]
+
+            if free_projects:
+                used_tabs = {
+                    int(p.get("tab_index", 0)) % tabs_max
+                    for p in self._state["projects"]
+                    if p.get("cg_project_id") in self._in_use_projects
+                }
+                free_projects.sort(
+                    key=lambda p: (
+                        1 if (int(p.get("tab_index", 0)) % tabs_max) in used_tabs else 0,
+                        len(p.get("active_items") or []),
+                        int(p.get("tab_index", 0)),
+                    )
+                )
+                selected_proj = free_projects[0]
+            else:
+                used_tabs_by_acc = defaultdict(set)
+                for p in self._state["projects"]:
+                    if p.get("cg_project_id") in self._in_use_projects:
+                        used_tabs_by_acc[p.get("acc_id")].add(int(p.get("tab_index", 0)) % tabs_max)
+
+                chosen_acc = acc_candidates[0]
+                chosen_tab = 0
+                best_score = (999, 999)
+                for acc in acc_candidates:
+                    busy_tabs = used_tabs_by_acc.get(acc, set())
+                    for ti in range(tabs_max):
+                        has_open = any(
+                            p.get("acc_id") == acc and int(p.get("tab_index", 0)) % tabs_max == ti and p.get("status") == "active"
+                            for p in self._state["projects"]
+                        )
+                        if has_open and ti in busy_tabs:
+                            continue
+                        sc = (1 if ti in busy_tabs else 0, len(busy_tabs))
+                        if sc < best_score:
+                            best_score = sc
+                            chosen_acc = acc
+                            chosen_tab = ti
+
+                has_any_active_on_slot = any(
+                    p.get("acc_id") == chosen_acc
+                    and int(p.get("tab_index", 0)) % tabs_max == chosen_tab
+                    and p.get("status") == "active"
+                    and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                    for p in self._state["projects"]
+                )
+                if has_any_active_on_slot:
+                    deadline = time.time() + wait_timeout
+                    while True:
+                        avail = [
+                            p for p in self._state["projects"]
+                            if p.get("acc_id") in acc_candidates
+                            and p.get("status") == "active"
+                            and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                            and p.get("cg_project_id") not in self._in_use_projects
+                        ]
+                        if avail:
+                            selected_proj = avail[0]
+                            break
+                        rem = deadline - time.time()
+                        if rem <= 0:
+                            break
+                        self._in_use_cond.wait(timeout=min(2.0, rem))
+
+                if selected_proj is None:
+                    if not create_fn:
+                        raise RuntimeError("Chưa có Project-Only trống và không có hàm tạo Project mới trên ChatGPT Web.")
+                    slot_lk = self._get_slot_create_lock(chosen_acc, chosen_tab)
+                    self._lock.release()
+                    try:
+                        with slot_lk:
+                            with self._lock:
+                                re_avail = [
+                                    p for p in self._state["projects"]
+                                    if p.get("acc_id") == chosen_acc
+                                    and int(p.get("tab_index", 0)) % tabs_max == chosen_tab
+                                    and p.get("status") == "active"
+                                    and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                                    and p.get("cg_project_id") not in self._in_use_projects
+                                ]
+                                if re_avail:
+                                    selected_proj = re_avail[0]
+                                else:
+                                    seq = self._next_project_seq_locked(chosen_acc, chosen_tab)
+                                    proj_name = self._format_project_name(chosen_acc, chosen_tab, seq)
+                                    self._lock.release()
+                                    try:
+                                        new_pid, new_url = create_fn(chosen_acc, proj_name, chosen_tab)
+                                    finally:
+                                        self._lock.acquire()
+                                    selected_proj = {
+                                        "cg_project_id": new_pid,
+                                        "cg_project_url": new_url,
+                                        "name": proj_name,
+                                        "acc_id": chosen_acc,
+                                        "tab_index": chosen_tab,
+                                        "memory_mode": "project_only",
+                                        "max_items": max_items,
+                                        "active_items": [],
+                                        "status": "active",
+                                        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                    }
+                                    self._state["projects"].append(selected_proj)
+                                    self._save_registry_locked()
+                    finally:
+                        self._lock.acquire()
+
+            pid = selected_proj["cg_project_id"]
+            if ma_id not in (selected_proj.get("active_items") or []):
+                selected_proj.setdefault("active_items", []).append(ma_id)
+            selected_proj["status"] = (
+                "full"
+                if len(selected_proj.get("active_items") or []) >= int(selected_proj.get("max_items") or max_items)
+                else "active"
+            )
+            binding_new = {
+                "acc_id": selected_proj["acc_id"],
+                "cg_project_id": pid,
+                "cg_project_url": selected_proj["cg_project_url"],
+                "project_name": selected_proj.get("name") or pid,
+                "tab_index": int(selected_proj.get("tab_index", 0) or 0),
+            }
+            self._state.setdefault("item_bindings", {})[ma_id] = copy.deepcopy(binding_new)
+            self._in_use_projects[pid] = ma_id
+            self._save_registry_locked()
+            return binding_new
+
+    def release_project_in_use(self, cg_project_id: Optional[str], ma_id: Optional[str] = None) -> None:
+        if not cg_project_id:
+            return
+        with self._lock:
+            cur = self._in_use_projects.get(cg_project_id)
+            if cur is not None and (ma_id is None or cur == ma_id):
+                self._in_use_projects.pop(cg_project_id, None)
+                self._in_use_cond.notify_all()
+
+    def order_ideas_for_project_parallelism(
+        self,
+        ma_ids: List[str],
+        ideas_by_id: Dict[str, Dict[str, Any]],
+    ) -> List[str]:
+        buckets: Dict[str, List[str]] = defaultdict(list)
+        unbound: List[str] = []
+        with self._lock:
+            for mid in ma_ids:
+                it = ideas_by_id.get(mid) or {}
+                b = (self._state.get("item_bindings") or {}).get(mid) or {}
+                pid = str(b.get("cg_project_id") or it.get("bound_cg_project_id") or "").strip()
+                if pid:
+                    buckets[pid].append(mid)
+                else:
+                    unbound.append(mid)
+
+        ordered: List[str] = []
+        keys = list(buckets.keys())
+        while any(buckets[k] for k in keys):
+            for k in keys:
+                if buckets[k]:
+                    ordered.append(buckets[k].pop(0))
+        ordered.extend(unbound)
+        return ordered
+
+    def list_all_slots(self) -> Dict[str, Any]:
+        """Trả danh sách toàn bộ Project-Only slots cho giao diện & API."""
+        slots = self.list_projects(include_archived=False)
+        return {"ok": True, "slots": slots, "count": len(slots)}
+
+    def add_manual_project(
+        self,
+        acc_id: str,
+        slot_num: int,
+        project_url: str,
+        project_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """API đăng ký thủ công ChatGPT Project URL theo acc_id + slot_num (1..3)."""
+        tab_idx = max(0, int(slot_num or 1) - 1)
+        return self.register_manual_project(
+            acc_id=acc_id,
+            project_url=project_url,
+            name=project_name,
+            tab_index=tab_idx,
+        )
+
+    def release_slot_by_ma_id(self, ma_id: str) -> bool:
+        """Trả lại slot khi bài bị loại trùng hoặc bị xóa."""
+        with self._lock:
+            (self._state.get("item_bindings") or {}).pop(ma_id, None)
+            self._save_registry_locked()
+        return self.release_slot(ma_id, reason="manual_or_rejected")
+
+    def get_or_assign_slot(
+        self,
+        ma_id: str,
+        title_ja: str = "",
+        preferred_acc_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Lấy Project-Only đã khóa cho `ma_id`, hoặc gán Project-Only còn chỗ (< max_items)."""
+        cfg = self.get_workflow_config()
+        tabs_max = int(cfg["tabs_per_account"])
+        max_items = int(cfg["max_items_per_cg_project"])
+
+        with self._lock:
+            binding = (self._state.get("item_bindings") or {}).get(ma_id)
+            if isinstance(binding, dict) and binding.get("cg_project_id"):
+                return {
+                    "ma_id": ma_id,
+                    "acc_id": binding.get("acc_id") or preferred_acc_id or "acc_1",
+                    "project_id": binding.get("cg_project_id", ""),
+                    "project_url": binding.get("cg_project_url", ""),
+                    "project_name": binding.get("project_name", ""),
+                    "tab_index": int(binding.get("tab_index", 0) or 0),
+                    "needs_project_init": False,
+                }
+
+            pref = str(preferred_acc_id or "").strip()
+            candidates = [
+                p for p in self._state["projects"]
+                if p.get("status") not in ("archived", "full")
+                and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                and (not pref or p.get("acc_id") == pref)
+            ]
+            if not candidates and pref:
+                candidates = [
+                    p for p in self._state["projects"]
+                    if p.get("status") not in ("archived", "full")
+                    and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                ]
+
+            if candidates:
+                candidates.sort(key=lambda p: (len(p.get("active_items") or []), int(p.get("tab_index", 0))))
+                proj = candidates[0]
+                if ma_id not in (proj.get("active_items") or []):
+                    proj.setdefault("active_items", []).append(ma_id)
+                proj["status"] = (
+                    "full"
+                    if len(proj.get("active_items") or []) >= int(proj.get("max_items") or max_items)
+                    else "active"
+                )
+                b_new = {
+                    "acc_id": proj.get("acc_id") or pref or "acc_1",
+                    "cg_project_id": proj["cg_project_id"],
+                    "cg_project_url": proj.get("cg_project_url") or "",
+                    "project_name": proj.get("name") or proj["cg_project_id"],
+                    "tab_index": int(proj.get("tab_index", 0) or 0),
+                }
+                self._state.setdefault("item_bindings", {})[ma_id] = copy.deepcopy(b_new)
+                self._save_registry_locked()
+                return {
+                    "ma_id": ma_id,
+                    "acc_id": b_new["acc_id"],
+                    "project_id": b_new["cg_project_id"],
+                    "project_url": b_new["cg_project_url"],
+                    "project_name": b_new["project_name"],
+                    "tab_index": b_new["tab_index"],
+                    "needs_project_init": False,
+                }
+
+            chosen_acc = pref or "acc_1"
+            next_tab = len(self._state["projects"]) % max(1, tabs_max)
+            seq = self._next_project_seq_locked(chosen_acc, next_tab)
+            return {
+                "ma_id": ma_id,
+                "acc_id": chosen_acc,
+                "project_id": "",
+                "project_url": "",
+                "project_name": self._format_project_name(chosen_acc, next_tab, seq),
+                "tab_index": next_tab,
+                "needs_project_init": True,
+            }
+
+    def ensure_slot_project_ready(
+        self,
+        ma_id: str,
+        slot_cfg: Optional[Dict[str, Any]] = None,
+        cg_session: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Khởi tạo Project-Only trên ChatGPT Web nếu session hỗ trợ, hoặc trả trạng thái slot hiện tại."""
+        scfg = dict(slot_cfg or {})
+        if scfg.get("project_url"):
+            return {"ok": True, "project_url": scfg["project_url"], "project_id": scfg.get("project_id", "")}
+        if cg_session is not None and hasattr(cg_session, "create_project_only"):
+            res = cg_session.create_project_only(scfg.get("project_name") or f"MX_{ma_id}")
+            if isinstance(res, dict) and res.get("project_url"):
+                reg = self.register_manual_project(
+                    acc_id=scfg.get("acc_id") or "acc_1",
+                    project_url=res["project_url"],
+                    name=scfg.get("project_name"),
+                    tab_index=scfg.get("tab_index", 0),
+                )
+                return {"ok": True, "slot": reg}
+        return {"ok": True, "deferred": True}

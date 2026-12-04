@@ -1,0 +1,379 @@
+# KHO YẾU TỐ TRUYỆN V2 — PHẦN 1 (A01–A09). Mỗi nhóm ĐÚNG 41 dòng. Đa dạng thể loại, KHÔNG ép mọi truyện về bí mật/oan khuất.
+## A01|DÒNG TRUYỆN & ĐỘNG LỰC CỐT LÕI|13
+- [Cạnh tranh nghề nghiệp] Hai học trò hoặc hai thợ giỏi thi đấu công bằng để giành quyền kế nghiệp
+- [Cạnh tranh nghề nghiệp] Cửa hàng truyền thống phải cải tiến sản phẩm để thắng hợp đồng trước đối thủ hiện đại
+- [Cạnh tranh nghề nghiệp] Người thợ lớn tuổi phải chứng minh tay nghề giữa một hội đồng trẻ coi thường kinh nghiệm
+- [Cạnh tranh nghề nghiệp] Hai người từng chung thầy chọn hai con đường trái ngược rồi gặp lại ở một dự án lớn
+- [Cạnh tranh nghề nghiệp] Giải cứu một hợp tác xã hoặc làng nghề sắp giải thể bằng cách tìm thị trường mới
+- [Cạnh tranh nghề nghiệp] Hoàn thành một đơn hàng hoặc công trình gần như bất khả thi trong thời hạn cực ngắn
+- [Sinh tồn & Thiên tai] Nhóm người bị cô lập sau bão tuyết hoặc động đất phải tự chia nguồn lực để cầm cự
+- [Sinh tồn & Thiên tai] Chạy đua sửa chữa hạ tầng thiết yếu của vùng quê trước khi cơn bão thứ hai đổ bộ
+- [Sinh tồn & Thiên tai] Đưa một người bệnh hoặc sản phụ vượt địa hình hiểm trở tới bệnh viện khi đường bị cắt
+- [Sinh tồn & Thiên tai] Bảo vệ đàn gia súc, vườn cây hoặc mẻ hàng duy nhất của cả năm qua đợt thiên tai bất ngờ
+- [Sinh tồn & Thiên tai] Tìm kiếm một người bị lạc trên núi hoặc ngoài biển khi đội cứu hộ chính chưa thể tiếp cận
+- [Sinh tồn & Thiên tai] Trụ lại trên hòn đảo thưa dân khi tuyến phà và nguồn tiếp tế bị gián đoạn dài ngày
+- [Đạo đức & Lựa chọn] Hai người thân thiết cùng tốt bụng nhưng muốn hai điều không thể cùng tồn tại
+- [Đạo đức & Lựa chọn] Chăm sóc người thân sa sút trí tuệ mà không đánh mất cuộc sống và giới hạn của bản thân
+- [Đạo đức & Lựa chọn] Phải chọn giữa giữ nguyên tắc nghề nghiệp cả đời hay cứu lấy sinh kế của những người phụ thuộc
+- [Đạo đức & Lựa chọn] Quyết định có nên bán mảnh đất hoặc ngôi nhà tổ tiên để chữa bệnh hay trả nợ chung
+- [Đạo đức & Lựa chọn] Từ bỏ quyền thừa kế hoặc chức vụ lớn để bảo vệ tự do cá nhân mà không làm tan vỡ gia đình
+- [Đạo đức & Lựa chọn] Chuộc lại một lỗi lầm vô ý trong quá khứ với gia đình người bị hại bằng hành động cụ thể
+- [Đời thường & Hài kịch chua cay] Hai gia đình thông gia khắc khẩu buộc phải cùng chuẩn bị cho một sự kiện chung
+- [Đời thường & Hài kịch chua cay] Người lớn tuổi bất ngờ thay đổi lối sống khiến con cháu hoảng loạn tìm cách ngăn cản
+- [Đời thường & Hài kịch chua cay] Một người thành phố quen tiện nghi phải sống và làm việc ở vùng quê khắc nghiệt
+- [Đời thường & Hài kịch chua cay] Sống chung bất đắc dĩ dưới một mái nhà và những xung đột nảy sinh từ thói quen hằng ngày
+- [Đời thường & Hài kịch chua cay] Một hiểu lầm ngôn ngữ hoặc phong tục nhỏ kéo theo chuỗi tình huống dở khóc dở cười
+- [Đời thường & Hài kịch chua cay] Dọn dẹp hoặc phân chia đồ đạc của người đã khuất làm lộ ra những kỷ niệm trái ngược
+- [Tình cảm & Gắn kết] Bảo vệ cuộc tái hôn hoặc mối tình muộn ở tuổi xế chiều trước sự phản đối của con cái
+- [Tình cảm & Gắn kết] Hai người từng bỏ lỡ nhau thời trẻ gặp lại sau hàng chục năm khi cả hai đã đổi khác
+- [Tình cảm & Gắn kết] Nuôi dưỡng và đồng hành cùng một đứa trẻ hoặc người trẻ xa lạ bị bỏ rơi vào lúc khó khăn nhất
+- [Tình cảm & Gắn kết] Kết nối lại tình cảm cha con hoặc mẹ con sau nhiều năm chỉ liên lạc qua tiền bạc
+- [Tình cảm & Gắn kết] Cưu mang một người đang bế tắc dù điều đó gây xáo trộn cho nhịp sống yên ổn hiện tại
+- [Tình cảm & Gắn kết] Thực hiện chuyến đi cuối cùng cùng người bạn đời hoặc người thân trước khi sức khỏe không còn cho phép
+- [Tái thiết cuộc đời] Người vừa mất hết sự nghiệp hoặc mãn hạn tù bắt đầu lại bằng công việc tay chân nhỏ bé
+- [Tái thiết cuộc đời] Người thợ mất khả năng làm động tác cũ phải tự sáng tạo phương pháp mới để không bỏ nghề
+- [Tái thiết cuộc đời] Gánh lấy món nợ khổng lồ do người khác để lại và tìm cách tự đứng vững mà không bán rẻ danh dự
+- [Tái thiết cuộc đời] Đưa một xóm nhỏ hoặc tuyến đường sắt địa phương thoát khỏi cảnh đóng cửa bằng sức dân
+- [Tái thiết cuộc đời] Người từng chỉ biết làm theo lệnh học cách tự đứng ra gánh vác toàn bộ cơ sở khi người chủ vắng mặt
+- [Bí mật & Oan khuất] Vạch trần một kẻ lợi dụng lòng tin của người già để trục lợi tiền bạc hoặc đất đai
+- [Bí mật & Oan khuất] Chứng minh sự trong sạch cho bản thân hoặc người thân trước lời buộc tội công khai
+- [Bí mật & Oan khuất] Tìm ra nguyên nhân thật sự của một tai nạn hoặc sự cố cũ đang bị mọi người hiểu sai
+- [Bí mật & Oan khuất] Khám phá lý do một người thân đột ngột cắt liên lạc hoặc bỏ đi biệt tích nhiều năm
+- [Bí mật & Oan khuất] Đòi lại công trạng hoặc tác phẩm bị người khác mạo danh suốt nhiều năm
+- [Bí mật & Oan khuất] Phá vỡ một lời nói dối tập thể mà cả gia đình hoặc cả xóm cùng giữ để bảo vệ thể diện
+## A02|HẠT NHÂN XUNG ĐỘT HOẶC TÌNH THẾ TRUNG TÂM|12
+- [Xung đột giá trị] Giữ quy trình thủ công chậm nhưng bền vững đối đầu với áp lực cắt giảm chi phí bằng máy móc
+- [Xung đột giá trị] Con cái muốn đưa cha mẹ lên thành phố dưỡng lão, cha mẹ quyết bám trụ ngôi nhà và công việc cũ
+- [Xung đột giá trị] Một bên coi trọng thể diện dòng họ và sự ổn định, bên kia đòi quyền tự do chọn nghề và bạn đời
+- [Xung đột giá trị] Tư duy kinh doanh hiện đại chạy theo lợi nhuận nhanh va chạm với đạo đức phục vụ cộng đồng
+- [Xung đột giá trị] Người trẻ muốn phá bỏ luật lệ cũ kỹ của làng nghề, người lớn tuổi sợ mất gốc rễ truyền thống
+- [Xung đột giá trị] Sự khác biệt giữa tình thương bao bọc đến ngột ngạt và cách để người thân tự vấp ngã trưởng thành
+- [Xung đột lợi ích] Một mảnh đất chung hoặc tài sản thừa kế chỉ đủ cho một người tiếp tục bám nghề
+- [Xung đột lợi ích] Hai cơ sở cùng ngành cạnh tranh nguồn nguyên liệu khan hiếm duy nhất của vùng
+- [Xung đột lợi ích] Quyết định giải phóng mặt bằng giúp cả vùng phát triển nhưng xóa sổ sinh kế của vài hộ lâu năm
+- [Xung đột lợi ích] Người làm công lâu năm đòi chia cổ phần công bằng khi thế hệ con cháu chủ cũ muốn bán cơ sở
+- [Xung đột lợi ích] Hai anh chị em bất đồng gay gắt về việc chia chi phí và trách nhiệm phụng dưỡng cha mẹ già
+- [Xung đột lợi ích] Khách hàng lớn rút hợp đồng sang đối thủ nếu nhân vật không chấp nhận điều khoản bất công
+- [Áp lực vật lý & Thời gian] Bão lớn hoặc tuyết dày cắt đứt hoàn toàn điện nước và đường tiếp tế trong nhiều ngày
+- [Áp lực vật lý & Thời gian] Nguyên liệu cốt lõi của mùa vụ bị hư hỏng hàng loạt ngay sát ngày giao hàng quyết định
+- [Áp lực vật lý & Thời gian] Nhân vật chính nhận chẩn đoán suy giảm thị lực, thính lực hoặc vận động tay ngay giữa dự án lớn
+- [Áp lực vật lý & Thời gian] Một công trình hoặc thiết bị cổ bị hỏng hóc nghiêm trọng mà thợ sửa duy nhất đã nghỉ hưu
+- [Áp lực vật lý & Thời gian] Chỉ còn bảy ngày để đạt chỉ tiêu doanh thu hoặc số lượng học viên nếu không cơ sở sẽ bị đóng cửa
+- [Áp lực vật lý & Thời gian] Đợt kiểm tra an toàn hoặc tiêu chuẩn vệ sinh đột xuất đe dọa đình chỉ hoạt động ngay lập tức
+- [Hiểu lầm đời thường] Hai người hiểu sai mục đích đến thăm của nhau dẫn đến chuỗi phòng thủ và đối đầu vô ích
+- [Hiểu lầm đời thường] Cách nói thẳng thắn cộc lốc khiến người mới đến tưởng bị ghét bỏ và tìm cách trả đũa
+- [Hiểu lầm đời thường] Một món quà hoặc sự giúp đỡ bị xem là bố thí làm tổn thương lòng tự trọng của người nhận
+- [Hiểu lầm đời thường] Người lớn hiểu sai lý do đứa trẻ hoặc người trẻ liên tục vắng mặt và tự ý trừng phạt
+- [Hiểu lầm đời thường] Hai bên đều tin đối phương sắp bỏ rơi mình nên chủ động rút lui trước
+- [Hiểu lầm đời thường] Lời khuyên chân thành bị kẻ thứ ba cắt xén ngữ cảnh khiến hai người thân trở mặt
+- [Thử thách tâm lý & Tình cảm] Nỗi sợ thất bại lặp lại khiến nhân vật không dám trao quyền hoặc tin tưởng người kế cận
+- [Thử thách tâm lý & Tình cảm] Khoảng cách thế hệ và lối sống khiến hai vợ chồng tái hôn liên tục va chạm trong sinh hoạt
+- [Thử thách tâm lý & Tình cảm] Người từng bị phản bội dựng hàng rào phòng vệ với cả những người thật lòng giúp đỡ
+- [Thử thách tâm lý & Tình cảm] Sự ghen tị âm thầm giữa hai người bạn thân khi một người bất ngờ thành công vượt bậc
+- [Thử thách tâm lý & Tình cảm] Áp lực phải sống thay cho ước mơ dang dở của người anh chị đã khuất
+- [Thử thách tâm lý & Tình cảm] Tình cảm nảy sinh giữa hai người đứng ở hai đầu chiến tuyến của cùng một vụ việc
+- [Thử thách tâm lý & Tình cảm] Nỗi mặc cảm nghèo khó hoặc xuất thân bất hảo khiến nhân vật tự đẩy người thương ra xa
+- [Thử thách tâm lý & Tình cảm] Hai người đều giữ lòng kiêu hãnh không chịu xin lỗi trước dù cả hai đều mệt mỏi
+- [Thử thách tâm lý & Tình cảm] Sự xuất hiện của một người trẻ tài năng khiến người kỳ cựu lo sợ mình đã lỗi thời
+- [Thử thách tâm lý & Tình cảm] Một người phải giả vờ bình thản để trấn an tập thể trong khi bản thân sắp sụp đổ
+- [Bí mật & Che giấu] Một người sống bằng công sức của người khác nhưng lại nhận toàn bộ danh tiếng về mình
+- [Bí mật & Che giấu] Tai nạn hoặc sự cố cũ bị cả nhóm ngầm đổ cho một người vắng mặt để giữ yên ổn
+- [Bí mật & Che giấu] Hợp đồng hoặc giấy tờ sang nhượng có điều khoản gài bẫy nhắm vào người lớn tuổi thiếu hiểu biết
+- [Bí mật & Che giấu] Có người cố tình phá hoại từ bên trong cơ sở để ép giá mua lại hoặc giành chức quản lý
+- [Bí mật & Che giấu] Thân thế thật của đứa trẻ hoặc người thừa kế bị giấu đi vì toan tính tài sản
+- [Bí mật & Che giấu] Bệnh tình nghiêm trọng hoặc tình trạng phá sản thật sự bị che đậy bằng vẻ ngoài sung túc
+- [Bí mật & Che giấu] Kẻ tự nhận là người cứu giúp thực chất đang thu lợi từ chính khó khăn của nạn nhân
+## A03|KẾT CỤC|10
+- Cắt đứt hoàn toàn; người bị hại rời khỏi nơi cũ để bắt đầu cuộc sống độc lập
+- Kế hoạch gian dối bị chặn đứng, kẻ gây hại mất quyền lợi nhưng không nhất thiết vào tù
+- Tha thứ đến quá muộn khi một người đã qua đời hoặc đã chuyển đi rất xa
+- Mất tài sản hoặc cơ sở cũ nhưng giữ trọn được tình người và phẩm giá nghề nghiệp
+- Kẻ cố chấp không chịu thay đổi và phải chấp nhận sống cô độc với lựa chọn của mình
+- Nhân vật thắng cuộc nhưng nhận ra cái giá phải trả khiến niềm vui không trọn vẹn
+- Hai người chia tay trong tôn trọng vì chọn hai con đường sống khác nhau
+- Người từng bị xem thường trở thành trụ cột mới nhờ thực lực đã chứng minh
+- Không chung huyết thống nhưng những người gắn bó cùng nhau lập thành một mái ấm mới
+- Cơ nghiệp đóng cửa trong danh dự và bí quyết nghề được truyền lại miễn phí cho thế hệ sau
+- Đoàn tụ sau nhiều năm xa cách nhưng cả hai chấp nhận không thể xóa nhòa quãng thời gian đã mất
+- Đối thủ thất bại bằng chính thứ họ coi thường nhất, nhưng được trao cơ hội làm lại từ đầu
+- Người lớn tuổi buông tay để người trẻ tự quyết tương lai và tự tìm niềm vui cho riêng mình
+- Từ chối tiền bồi thường và chọn cách giải quyết sòng phẳng theo quy định hoặc tay nghề
+- Vị thế hai bên đảo ngược: người kiêu ngạo phải học lại sự khiêm nhường từ đầu
+- Hai người từng đối đầu trở thành đối tác bình đẳng khi cùng vượt qua khủng hoảng chung
+- Đứa trẻ hoặc người trẻ tự chọn ở lại nơi mình thực sự thuộc về bất chấp máu mủ
+- Hai người lớn tuổi chính thức gắn bó bên nhau trong một buổi lễ giản dị không phô trương
+- Chỉ hòa giải được với một phần gia đình; phần còn lại giữ khoảng cách lịch sự
+- Công trình hoặc sản phẩm kịp hoàn thành đúng hạn dù người khởi xướng không còn nhìn thấy
+- Ngôi nhà hoặc cơ sở cũ được chuyển đổi công năng thành nơi phục vụ cộng đồng
+- Kẻ phá hoại bỏ đi không lời từ biệt, để lại bài học đắt giá cho những người ở lại
+- Người từng gây lỗi âm thầm sửa sai bằng việc làm thiết thực nhiều năm sau đó
+- Giành lại được hợp đồng lớn nhưng nhân vật chủ động nhường phần lợi nhuận cho đội ngũ trẻ
+- Chấp nhận thất bại trong cuộc thi nhưng tìm thấy hướng đi mới phù hợp hơn với thời đại
+- Cả hai phía đều thắng một phần và nhường một phần để giữ cộng đồng không tan rã
+- Người từng trốn chạy quay về nhận trách nhiệm trước tập thể và được cho một cơ hội thử thách
+- Tài sản được chia lại công bằng theo đóng góp thực tế thay vì thứ bậc trong nhà
+- Vượt qua thiên tai, cả vùng liên kết thành hợp tác xã mới bền vững hơn trước
+- Nhân vật chính quyết định không kế nghiệp gia đình mà tự mở con đường nhỏ mang dấu ấn riêng
+- Đôi bên thống nhất dừng kiện tụng, lập quy tắc minh bạch để cùng tồn tại trên một tuyến phố
+- Người thầy rời vị trí dẫn dắt trong thanh thản khi thấy học trò đã vượt qua mình
+- Kết thúc bằng một cuộc chia tay êm ả ở nhà ga mà không cần lời hứa hẹn nặng nề
+- Những hiểu lầm được hóa giải bằng bữa cơm đạm bạc và sự thừa nhận sòng phẳng từ hai phía
+- Nhân vật từ chối cơ hội thăng tiến ở thành phố lớn để ở lại giữ nhịp sống của vùng quê
+- Bí quyết nghề hoặc tác phẩm bị tranh chấp được công nhận đúng tên người sáng tạo ban đầu
+- Hai người bạn cũ không quay lại thân thiết như xưa nhưng giữ sự tôn trọng nghề nghiệp
+- Cuộc sống tiếp diễn bình lặng với những giới hạn mới rõ ràng hơn giữa công việc và gia đình
+- Một người quyết định bán bớt quy mô để giữ chất lượng sống thay vì chạy theo mở rộng
+- Cả gia đình cùng bắt tay làm lại từ con số không sau khi mất hết vốn liếng
+- Người từng khép lòng chấp nhận nhận sự giúp đỡ từ người khác để bước tiếp
+## A04|CẶP QUAN HỆ TRUNG TÂM|7
+- Nàng dâu góa và mẹ chồng cùng gánh vác cửa hàng nhỏ
+- Con dâu và chị chồng khác biệt quan điểm sống
+- Con rể ở rể và cha vợ bảo thủ nghề truyền thống
+- Hai nàng dâu cùng làm việc trong một cơ nghiệp gia đình
+- Vợ và chồng đã kết hôn hơn 35 năm bước vào giai đoạn nghỉ hưu
+- Vợ chồng trẻ mới lập nghiệp giữa áp lực tài chính
+- Hai vợ chồng đã ly hôn buộc phải hợp tác vì con hoặc công việc
+- Anh em trai trong nhà cùng tranh quyền hoặc chia trách nhiệm giữ xưởng
+- Hai chị em gái có tính cách và lựa chọn sống hoàn toàn trái ngược
+- Cha đơn thân và cô con gái sắp bước vào đời
+- Mẹ đơn thân và cậu con trai trưởng thành muốn rời quê
+- Mẹ và con gái lâu ngày không liên lạc gặp lại khi biến cố xảy ra
+- Cha và con trai bất đồng về việc có nên nối nghiệp hay đóng cửa
+- Cha dượng và con riêng của vợ tập sống chung trong một nhà
+- Mẹ kế và con gái riêng của chồng cùng trải qua một biến cố
+- Cha mẹ nuôi và người con nuôi đã trưởng thành
+- Bà nội và đứa cháu trai tuổi mới lớn bướng bỉnh
+- Ông ngoại và đứa cháu chưa từng sống gần nhau
+- Cô ruột và người cháu mồ côi trở về tiếp quản nhà cũ
+- Hai ông bà thông gia góa bụa phải hợp tác giúp con cháu
+- Hai người bạn thân từ thuở nhỏ nay thành đối thủ cùng ngành
+- Hai người từng yêu nhau thời trẻ gặp lại ở tuổi ngoài 65
+- Thầy dạy nghề khó tính và người học việc cứng đầu
+- Cô giáo cũ ở vùng quê và học trò cá biệt năm xưa nay trở về
+- Chủ cơ sở lâu năm và người thợ quản lý kỳ cựu
+- Người giúp việc lâu năm và cô chủ trẻ mới tiếp quản gia sản
+- Người chăm sóc y tế hoặc điều dưỡng và bệnh nhân cao tuổi khó tính
+- Chủ nhà trọ cũ kỹ và những người thuê trọ thuộc nhiều thế hệ
+- Hai người hàng xóm cạnh tranh mặt bằng hoặc ranh giới đất nhiều năm
+- Bác sĩ trạm xá vùng sâu và trưởng làng bảo thủ
+- Tài xế tuyến xe buýt quê và hành khách quen thuộc mỗi ngày
+- Hai đầu bếp hoặc hai nghệ nhân buộc phải đứng chung một gian bếp
+- Người thợ sửa chữa lớn tuổi và cô gái trẻ làm truyền thông địa phương
+- Nhân viên văn phòng thành phố và người nông dân vùng núi
+- Người mãn hạn tù xin học nghề và người chủ xưởng từng bị mất mát
+- Người góa phụ và người thợ được thuê đến sửa lại căn nhà cũ
+- Hai người lạ bị kẹt cùng nhau trong một chuyến tàu hoặc trạm nghỉ bão tuyết
+- Ông nội và cháu gái cùng tham gia một cuộc thi hoặc dự án nhỏ
+- Mẹ chồng thành thị và chàng rể xuất thân vùng nông thôn
+- Chị gái và em trai gánh khoản nợ chung của cha mẹ để lại
+- Hai người đối thủ không đội trời chung nhưng cùng bảo vệ một đứa trẻ
+## A05|NGHỀ / THẾ GIỚI CÂU CHUYỆN|5
+- Xưởng nấu rượu sake truyền thống
+- Nhà trọ suối nước nóng nhỏ vùng núi
+- Thuyền đánh cá gần bờ và bến cảng sớm
+- Trại nuôi hàu hoặc ngọc trai ven vịnh
+- Vườn táo hoặc vườn đào gia đình
+- Đồi chè và xưởng sao chè địa phương
+- Trang trại bò sữa và làm phô mai thủ công
+- Ruộng bậc thang và hợp tác xã trồng lúa
+- Lò gốm thủ công
+- Xưởng nhuộm vải chàm hoặc dệt kimono
+- Nghề làm búp bê hoặc đèn lồng truyền thống
+- Xưởng làm nhạc cụ hoặc nghề chỉnh đàn piano
+- Nghề thợ mộc sửa chữa đền chùa và nhà cổ
+- Xưởng rèn dao thủ công
+- Tiệm bánh wagashi lâu đời
+- Quán mì ramen bình dân
+- Quán sushi hoặc cơm hộp ekiben ở ga nhỏ
+- Quán cà phê cổ điển kissaten
+- Nhà tắm công cộng sento trong khu phố cũ
+- Tiệm cắt tóc lâu năm của khu dân cư
+- Tiệm ảnh cũ và nghề phục chế ảnh
+- Rạp chiếu phim độc lập nhỏ
+- Đài phát thanh cộng đồng địa phương
+- Tiệm hoa và nghề chăm sóc cây cảnh bonsai
+- Nhà tang lễ quy mô gia đình
+- Tuyến xe buýt hoặc đường sắt địa phương vùng thưa dân
+- Nghề tài xế taxi ca đêm hoặc xe tải đường dài
+- Xưởng cơ khí chính xác quy mô vừa
+- Công ty xây dựng và sửa chữa nhà dân
+- Phòng khám thú y vùng nông thôn
+- Trạm y tế trên đảo nhỏ
+- Đội cứu hỏa tình nguyện địa phương
+- Nhà nghỉ và đội cứu hộ leo núi
+- Chợ cá buổi sớm
+- Xe bán đồ ăn lưu động phục vụ người già vùng cao
+- Trường tiểu học hoặc nhà trẻ nhỏ sắp sáp nhập
+- Xưởng làm đậu phụ thủ công dậy từ 3 giờ sáng
+- Xưởng sản xuất nước tương hoặc miso ủ thùng gỗ
+- Tiệm sách cũ và đóng sách thủ công
+- Hợp tác xã lâm nghiệp và trồng rừng
+- Xưởng đóng và sửa chữa thuyền gỗ nhỏ
+## A06|BIẾN CỐ KHỞI PHÁT|7
+- Đơn hàng lớn nhất năm bất ngờ bị yêu cầu giao sớm hơn một nửa thời gian
+- Cơn bão hoặc trận tuyết kỷ lục cắt đứt toàn bộ đường giao thông và điện lưới của vùng
+- Chủ đất hoặc ngân hàng gửi thông báo thu hồi mặt bằng trong vòng ba mươi ngày
+- Nhân vật chính bị chấn thương tay, mắt hoặc đột ngột mất khả năng thao tác quen thuộc
+- Một tập đoàn lớn mở chi nhánh ngay đối diện và tung chương trình giảm giá hủy diệt
+- Người chủ cũ đột ngột ngã bệnh nặng, giao lại toàn bộ cơ sở đang nợ nần cho người không ngờ tới
+- Một đoàn làm phim hoặc đài truyền hình chọn đúng cửa hàng cũ làm nơi quay cuộc thi tay nghề
+- Nhân vật phát hiện mẻ nguyên liệu hoặc sản phẩm chuẩn bị suốt nhiều tháng bị hỏng hoàn toàn
+- Đứa trẻ họ hàng hoặc con của người quen đột ngột bị gửi đến ở nhờ dài ngày
+- Một người xa lạ đến đặt một yêu cầu kỳ quặc với số tiền đặt cọc rất lớn
+- Người phụ trách lâu năm đột ngột xin nghỉ việc đúng vào mùa cao điểm nhất
+- Chính quyền địa phương thông báo đóng cửa tuyến đường sắt hoặc bến xe phục vụ khu vực
+- Một khách hàng quan trọng đăng bài chê bai công khai khiến đơn hàng sụt giảm thảm hại
+- Hai người ghét nhau bị xếp chung một đội để đại diện khu phố tham gia cuộc thi vùng
+- Một bức tường hoặc mái nhà cổ bị sập một phần đòi hỏi phải sửa gấp trước mùa mưa
+- Người con ở thành phố bất ngờ đưa cha mẹ về viện dưỡng lão mà chưa hỏi ý kiến đầy đủ
+- Đối thủ cũ bất ngờ mua lại khoản nợ của cơ sở và trở thành chủ nợ trực tiếp
+- Một thanh niên mới mãn hạn tù hoặc từng bỏ học xin vào học việc không nhận lương
+- Cửa hàng nhận được giấy mời tham gia lễ hội ẩm thực hoặc triển lãm lớn của tỉnh
+- Một đoàn kiểm tra tiêu chuẩn an toàn đến kiểm tra đột xuất và ra hạn khắc phục trong bảy ngày
+- Hai người thông gia buộc phải cùng tổ chức lại đám cưới khi địa điểm cũ bị hủy phút chót
+- Một người bạn cũ mang theo món đồ hỏng hóc quý giá nhờ phục chế kịp trước ngày giỗ
+- Nhân vật chính tình cờ thắng một khoản tiền hoặc giải thưởng nhỏ làm đảo lộn cân bằng trong nhà
+- Một chiếc xe tải chở hàng bị lật trên đèo khiến toàn bộ lịch trình giao hàng đình trệ
+- Người từng rời quê hai mươi năm quay về tuyên bố muốn bán phần đất thừa kế chung
+- Một ca bệnh cấp cứu xuất hiện đúng lúc bác sĩ chính đang đi công tác xa đảo
+- Tin đồn thất thiệt về vệ sinh hoặc chất lượng sản phẩm lan nhanh khắp thị trấn nhỏ
+- Một cặp vợ chồng lớn tuổi quyết định ly hôn đúng vào ngày kỷ niệm bốn mươi năm ngày cưới
+- Con chó hoặc con mèo già bị lạc dẫn nhân vật tới làm quen với người hàng xóm từng cạch mặt
+- Nhân vật chính bị loại ngay vòng đầu của cuộc thi vì một quy định mới không ai báo trước
+- Một gia đình từ thành phố lớn chuyển về thuê căn nhà cũ bỏ hoang nhiều năm
+- Khách du lịch quốc tế đổ về đột ngột sau một bài viết trên mạng khiến cơ sở nhỏ quá tải
+- Kho chứa hàng gặp sự cố mất điện qua đêm khiến toàn bộ hàng lạnh đứng trước nguy cơ hỏng
+- Một người thầy cũ đến nhờ nhân vật dạy kèm giúp đứa cháu có nguy cơ bỏ học
+- Ban tổ chức lễ hội làng tranh cãi gay gắt đến mức tuyên bố hủy lễ hội truyền thống
+- Một người khách quen qua đời và để lại di nguyện giao một việc khó cho nhân vật chính
+- Hai cơ sở cạnh tranh bị buộc phải dùng chung một xe vận chuyển do đường sạt lở
+- Một thiết bị máy móc cũ bị vỡ linh kiện mà hãng sản xuất đã ngừng cung cấp từ lâu
+- Người kế nghiệp được chọn bất ngờ tuyên bố từ bỏ để theo đuổi một nghề hoàn toàn khác
+- Một lá đơn khiếu nại từ người thuê nhà mới làm bùng nổ mâu thuẫn cả khu tập thể cũ
+- Thời hạn nộp hồ sơ bảo tồn di sản hoặc gia hạn giấy phép chỉ còn đúng năm ngày
+## A07|QUYẾT ĐỊNH SAI HOẶC ĐIỂM MÙ CỦA NHÂN VẬT CHÍNH|7
+- Quá kiêu hãnh nên từ chối sự giúp đỡ của người thân hoặc đồng nghiệp khi sức đã kiệt
+- Vội vã kết luận người trẻ thiếu trách nhiệm chỉ vì cách làm khác với thói quen cũ
+- Cố làm vừa lòng tất cả mọi người dẫn đến hứa hẹn những điều vượt quá khả năng thực hiện
+- Tin vào lời cam kết miệng của người có thế lực mà không kiểm tra kỹ hợp đồng giấy trắng mực đen
+- Giữ im lặng không nói rõ tình trạng sức khỏe hoặc tài chính vì sợ làm phiền con cháu
+- Đem toàn bộ vốn dự phòng dồn vào một canh bạc mở rộng quá sức
+- Vì giận dữ nhất thời mà đuổi người thợ giỏi hoặc cắt đứt với đồng minh trung thành nhất
+- Ép người thân đi theo con đường mình cho là an toàn mà không hỏi mong muốn thật sự của họ
+- Cố chấp bám vào công thức cũ dù khẩu vị hoặc nhu cầu của khách hàng đã thay đổi
+- Công khai chỉ trích đối thủ khi chưa nắm chắc nguyên nhân khiến bản thân mất uy tín
+- Nhượng bộ quá mức trước yêu cầu vô lý của khách hàng lớn để giữ doanh thu ngắn hạn
+- Giấu nhẹm lỗi sản xuất nhỏ thay vì báo sớm để kịp khắc phục trước khi giao hàng
+- Chọn cách bỏ chạy khỏi trách nhiệm hoặc trì hoãn đối thoại khi mâu thuẫn mới chớm
+- Quá tin vào máy móc hoặc phần mềm mới mà bỏ qua khâu kiểm tra thực tế bằng tay
+- Thiên vị người thân quen trong phân công việc quan trọng dù năng lực chưa đủ
+- Đặt thể diện cá nhân cao hơn nhu cầu cấp bách của người đang cần giúp đỡ
+- Tức giận bán hoặc vứt bỏ một kỷ vật hay công cụ quan trọng trong lúc mất bình tĩnh
+- Tự ý thay đổi kế hoạch chung của cả nhóm mà không bàn bạc với người đồng hành
+- Chấp nhận khoản tiền hỗ trợ có điều kiện ràng buộc mà không lường hết hệ lụy
+- Cố tình làm qua loa một công đoạn để kịp tiến độ dẫn đến hậu quả dây chuyền
+- Dùng tiền tiết kiệm dưỡng già để gánh giúp khoản nợ ăn chơi hoặc làm ăn thua lỗ của người thân
+- Đánh giá thấp kinh nghiệm của người lớn tuổi và tự ý tháo bỏ quy trình an toàn cũ
+- Để sự ghen tị làm mờ mắt, tìm cách cản trở cơ hội công bằng của người cùng đội
+- Hứa giữ một điều bất lợi cho tập thể chỉ vì món nợ ân tình cá nhân
+- Nói lời cay nghiệt phủ nhận công sức nhiều năm của người bạn đời trong lúc căng thẳng
+- Từ chối thử phương án thay thế chỉ vì không muốn thừa nhận mình đã tính sai từ đầu
+- Ôm đồm làm thay phần việc của người khác khiến bản thân kiệt sức và làm hỏng cả việc chung
+- Khinh suất khi bảo quản hoặc vận chuyển hàng hóa quan trọng trong thời tiết xấu
+- Chọn phương án an toàn nhạt nhòa để tránh rủi ro thay vì dốc hết tâm huyết cho sản phẩm
+- Ngại va chạm với hàng xóm hoặc trưởng nhóm nên im lặng chịu thiệt kéo dài đến mức bùng nổ
+- Cố chứng minh mình còn trẻ khỏe bằng cách giấu chấn thương khi làm việc nặng
+- Tự ý nhận thêm việc bên ngoài khi tiến độ của cơ sở chính đang nguy cấp
+- Bỏ qua cảnh báo sớm của người làm công nhỏ tuổi nhất chỉ vì coi thường vị trí của họ
+- Đổ lỗi cho hoàn cảnh và thế hệ sau thay vì nhìn lại cách quản lý lạc hậu của chính mình
+- Tuyên bố cắt đứt quan hệ quá sớm khiến bản thân không còn đường lùi khi cần hợp tác
+- Dùng phương pháp khích tướng quá đáng làm người học việc bỏ nghề giữa chừng
+- Bỏ quên lời hẹn quan trọng với người thân để chạy theo một mối làm ăn viển vông
+- Quá cứng nhắc áp dụng quy định cũ lên một trường hợp nhân đạo cần linh hoạt
+- Che đậy sự yếu kém về tài chính bằng cách tiếp tục chi tiêu phô trương để giữ sĩ diện
+- Chần chừ không đưa ra quyết định cắt lỗ kịp thời khiến thiệt hại nhân lên gấp đôi
+- Tin vào lời đồn thiếu kiểm chứng trong vùng và đối xử bất công với người mới đến
+## A08|BƯỚC NGOẶT GIỮA TRUYỆN|7
+- Phương án dự phòng tưởng chắc chắn nhất bất ngờ đổ bể ngay trước ngày quyết định
+- Người đối thủ hoặc hàng xóm từng khắc khẩu lại là người duy nhất có công cụ hoặc kỹ thuật để cứu nguy
+- Nhân vật chính nhận ra nguyên nhân thất bại nằm ở thói quen sai lầm của chính mình chứ không phải lỗi của ai khác
+- Cơn bão hoặc sự cố bên ngoài phá hỏng hoàn toàn lợi thế của kẻ đang dẫn trước
+- Người học việc hoặc người trẻ tìm ra cách kết hợp kỹ thuật cũ và mới giải quyết được nút thắt bế tắc
+- Khách hàng bất ngờ thay đổi tiêu chí chấm điểm sang yếu tố nhân vật từng bỏ qua
+- Một người tưởng chừng đứng ngoài cuộc lại tự nguyện góp vốn hoặc góp sức đúng lúc nguy nan
+- Lời nói thật thẳng thắn của một đứa trẻ hoặc người ngoài cuộc làm tan vỡ bức tường tự ái của cả hai phía
+- Nhân vật buộc phải gạt bỏ hiềm khích để cùng đối thủ hoàn thành một nhiệm vụ chung
+- Kết quả thử nghiệm lần hai thất bại nặng nề hơn lần đầu, buộc cả nhóm phải làm lại từ đầu trong đêm
+- Người từng phản đối dữ dội nhất bắt đầu nhìn thấy giá trị thật sau khi tự tay trải nghiệm công việc đó
+- Một sự cố nhỏ trong lúc cứu nạn khiến nhân vật đánh mất thứ mình cố giữ nhưng lại cứu được mối quan hệ quý giá hơn
+- Cơ hội vàng bất ngờ xuất hiện ở thành phố lớn buộc nhân vật phải chọn giữa đi hay ở lại giữ lời hứa
+- Người nắm quyền quyết định thật sự bất ngờ xuất hiện âm thầm trải nghiệm dịch vụ như một vị khách bình thường
+- Những người thuê nhà hoặc khách hàng quen tự đứng ra gây quỹ hoặc chung tay giữ cơ sở khỏi đóng cửa
+- Hai phía phát hiện kẻ đẩy họ vào cuộc chiến thực ra là một bên thứ ba muốn thâu tóm cả hai
+- Một người thân từng im lặng bấy lâu nay lần đầu đứng ra bảo vệ lựa chọn của nhân vật chính
+- Công thức hoặc linh kiện thay thế bất ngờ được tìm thấy ở một nơi bị bỏ quên từ lâu
+- Nhân vật nhận ra nếu thắng theo cách của đối thủ thì bản thân sẽ đánh mất linh hồn của nghề
+- Tình cảm chân thành nảy nở giữa lúc khó khăn làm thay đổi mục đích ban đầu của cuộc cạnh tranh
+- Một quy định pháp lý hoặc hợp đồng tưởng trói buộc mọi người lại vô tình trở thành lối thoát công bằng
+- Người gây ra lỗi lầm trước đây bất ngờ lâm vào cảnh ngặt nghèo cần chính nạn nhân ra tay giúp
+- Chiến thắng ở vòng bán kết mang lại đơn hàng lớn nhưng vượt quá sức sản xuất thật của xưởng
+- Cha mẹ già lần đầu thừa nhận nỗi sợ cô đơn đằng sau thái độ bảo thủ bấy lâu nay
+- Người con từng chê bai nghề quê hương tình cờ chứng kiến cách cả vùng tôn trọng công việc của cha mình
+- Thời tiết đột ngột chuyển xấu buộc lễ hội hoặc buổi giao hàng ngoài trời phải dời vào không gian hẹp
+- Một vết thương cũ tái phát ngay giữa lúc cao điểm buộc nhân vật phải tin tưởng giao tay lái cho người trẻ
+- Khoản tiền đền bù bất ngờ đến quá muộn khi công trình cũ đã bắt đầu bị tháo dỡ
+- Hai người từng bất hòa nhận ra cả hai đều đang bảo vệ cùng một người nhưng bằng cách trái ngược
+- Mẻ hàng thử nghiệm cuối cùng đạt chất lượng ngoài mong đợi nhưng lại thiếu đúng một nguyên liệu để nhân rộng
+- Người từng bỏ đi năm xưa gửi về một bản thiết kế hoặc lá thư gợi mở hướng giải quyết mới
+- Ban giám khảo hoặc khách hàng yêu cầu hai đối thủ phải hoán đổi nguyên liệu của nhau để thi đấu
+- Một tai nạn giao thông nhỏ buộc hai người ghét nhau phải đi bộ suốt nhiều giờ cùng nhau dưới mưa
+- Nhân vật chính tình cờ nghe được cuộc trò chuyện cho thấy đối thủ cũng đang gánh áp lực sinh tồn tương tự
+- Việc mất hợp đồng lớn lại mở ra cơ hội kết nối với một nhóm khách hàng trung thành bền vững hơn
+- Người từng luôn nghe lời đột ngột phản đối công khai để bảo vệ công sức của tập thể
+- Thiết bị hiện đại của đối thủ gặp lỗi phần mềm giữa lúc mất điện, chỉ có cách làm thủ công còn hoạt động
+- Đứa trẻ phát hiện ra công dụng bất ngờ từ phần phế phẩm mà người lớn định vứt bỏ
+- Một người chứng kiến từ đầu đến cuối đưa ra bằng chứng hoặc nhận xét làm thay đổi hoàn toàn cục diện cuộc thi
+- Cơn sốt nhẹ hoặc tai nạn nhỏ khiến nhân vật lần đầu chậm lại và nhận ra sự hy sinh thầm lặng của người bên cạnh
+- Quyết định giảm quy mô lại giúp chất lượng vượt trội và thu hút đúng đối tượng khách hàng trân trọng giá trị thật
+## A09|HÌNH THỨC CAO TRÀO|7
+- Cuộc chạy đua làm việc xuyên đêm dưới ánh đèn xưởng để kịp hoàn thành đơn hàng trước bình minh
+- Vòng chung kết cuộc thi tay nghề với sự chứng kiến trực tiếp của giới chuyên môn và người dân
+- Ca cứu hộ hoặc vận chuyển khẩn cấp vượt đèo trong điều kiện thời tiết khắc nghiệt
+- Cuộc trò chuyện thẳng thắn một đối một trong căn phòng yên tĩnh, không khán giả, không gào thét
+- Phiên họp bỏ phiếu quyết định số phận của cơ sở hoặc ngôi trường trước toàn thể cư dân
+- Đêm cuối cùng trước khi biển hiệu cũ được hạ xuống và mọi người phục vụ vị khách cuối cùng
+- Màn thử nghiệm sản phẩm trực tiếp trước mặt vị khách hàng khó tính nhất vùng
+- Cuộc thương lượng cân não để giữ lại quyền tự chủ nghề nghiệp trước nhà đầu tư lớn
+- Buổi trình diễn hoặc lễ hội mùa thu được tổ chức lại bằng toàn bộ tâm huyết của cả xóm nhỏ
+- Một quyết định phải đưa ra trong tích tắc giữa bảo vệ tài sản hay cứu người đang gặp nạn
+- Buổi họp gia đình căng thẳng nơi mỗi thế hệ lần đầu nói hết nỗi sợ và giới hạn của mình
+- Cuộc phối hợp nhịp nhàng giữa hai người từng đối đầu để hoàn thành công việc mà một người không thể làm nổi
+- Ngày đầu tiên mở cửa đón khách trở lại sau khi vừa trải qua thất bại nặng nề
+- Cuộc đi bộ dài xuyên đêm để đưa một người đi lạc hoặc người hấp hối về đúng nơi họ muốn đến
+- Màn đối đầu bằng thực lực tay nghề: cùng một nguyên liệu, hai người tạo ra hai kết quả nói lên nhân cách
+- Giờ phút lắng nghe tin tức qua chiếc radio cũ giữa tâm bão khi mọi liên lạc khác đã đứt
+- Phiên tòa hòa giải dân sự nơi con số đóng góp thực tế được đặt lên bàn cân sòng phẳng
+- Buổi sáng kiểm tra lại thành quả sau một năm trồng trọt đầy rủi ro thời tiết
+- Khoảnh khắc nhân vật tự tay trao chiếc chìa khóa hoặc dụng cụ nghề quý nhất cho người kế cận
+- Cuộc đối thoại ngắn ở sân ga ngay trước khi chuyến tàu cuối cùng chuyển bánh
+- Buổi dọn dẹp căn nhà cũ nơi hai người từng giận nhau cùng tìm lại những đồ vật chung
+- Cú gọi điện hoặc bức thư từ chối một cơ hội giàu sang để giữ lời hứa với người đang chờ ở quê nhà
+- Màn kiểm tra đột xuất của đoàn thẩm định ngay giữa lúc cơ sở đang gặp sự cố bất khả kháng
+- Bữa cơm giản dị nhưng đầy đủ nhất sau nhiều tháng gia đình chia rẽ vì tiền bạc và thể diện
+- Khoảnh khắc người thầy lớn tuổi lùi về sau hàng ghế khán giả để học trò tự điều hành sân khấu
+- Cuộc rà soát công khai sổ sách thu chi minh bạch để chấm dứt mọi lời đồn đoán vô căn cứ
+- Buổi lễ cưới giản dị không phô trương của hai người lớn tuổi giữa sự chúc phúc của vài người bạn thật sự
+- Trận đấu hoặc cuộc thi địa phương nơi chiến thắng không tính bằng tiền mà bằng sự công nhận của người trong nghề
+- Khoảnh khắc đối thủ tự nhận thấy sự thua kém về tâm huyết khi nhìn thấy sản phẩm của nhân vật
+- Giờ phút chia tay lặng lẽ ở bến cảng khi cả hai chọn tôn trọng hướng đi riêng của nhau
+- Cuộc giải cứu mùa màng hoặc xưởng sản xuất khỏi đợt ngập lụt bằng đê bao tạm của cả xóm
+- Buổi học cuối cùng ở lớp học nhỏ vùng sâu trước khi quyết định sáp nhập được công bố
+- Màn trình bày dự án bảo tồn di sản địa phương trước hội đồng tỉnh với những hiện vật sống động
+- Khoảnh khắc nhân vật dám nói lời từ chối đầu tiên sau cả đời nhẫn nhịn vô điều kiện
+- Phiên đấu giá cuối cùng nơi giá trị thật không nằm ở số tiền mà ở người biết trân trọng hiện vật
+- Cuộc đối chất bình tĩnh giữa hai bên trước mặt người đứng đầu khu phố để chấm dứt quấy rối
+- Giờ phút mở cửa lại tuyến xe hoặc bến phà đầu tiên sau nhiều ngày bị cô lập
+- Buổi tối cả gia đình cùng làm lại mẻ hàng thay thế cho mẻ đã hỏng mà không một lời trách móc
+- Khoảnh khắc nhận kết quả xét nghiệm hoặc kiểm định làm thay đổi hoàn toàn kế hoạch tương lai
+- Cuộc gặp mặt sau nhiều năm ở một quán nhỏ nơi cả hai trả lại cho nhau sự thanh thản
+- Nghi thức hoàn thành tác phẩm cuối cùng của người nghệ nhân trước khi bàn tay không còn cầm nổi dụng cụ

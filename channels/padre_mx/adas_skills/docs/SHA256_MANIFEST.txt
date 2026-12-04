@@ -1,0 +1,7 @@
+PADRE MX V4.0 SHA256 MANIFEST — SHA256 of five independently installable inner archives
+
+70a6a50444e5972647a82a318d80dfed716a1330036dafbbc4bc17786d33c492  01_INSTALL_5_SKILLS/01_tieu-de-padre-mx_V4.0.zip
+62e5652be2944c00acf4f8e7b0e6bdf1d359839280f0a748b115181a58e1d78b  01_INSTALL_5_SKILLS/02_dan-y-padre-mx_V4.0.zip
+a0d47aa076a066c84676b205d7ee23d8dd1a93c3de787f701f3bc1fbcb4a7ed2  01_INSTALL_5_SKILLS/03_viet-kich-ban-padre-mx_V4.0.zip
+1050196533ef2562b34e946c8240fd88a8d13394b5a09d495c7b7c90b4720cde  01_INSTALL_5_SKILLS/04_kiem-dinh-kich-ban-padre-mx_V4.0.zip
+d6588f6e1e6d15cb7e482393967557681172c546933e168c5ce7069b4bd206d8  01_INSTALL_5_SKILLS/05_seo-thumbnail-padre-mx_V4.0.zip

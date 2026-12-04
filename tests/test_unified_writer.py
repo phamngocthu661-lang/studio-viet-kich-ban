@@ -1,0 +1,486 @@
+# -*- coding: utf-8 -*-
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+
+@pytest.fixture
+def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local_appdata"))
+    monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / "lic_dir"))
+    cfg_bak = {}
+    for rel in (
+        "config.json",
+        "channels/nhat_drama/config.json",
+        "channels/nhat_drama/saved_ideas.json",
+        "channels/padre_mx/config.json",
+        "channels/padre_mx/lich_su_truyen/saved_ideas.json",
+    ):
+        fp = ROOT_DIR / rel
+        if fp.exists():
+            cfg_bak[fp] = fp.read_bytes()
+
+    from backend.server import create_app
+
+    app = create_app(ROOT_DIR)
+    for ck in ("nhat_drama", "padre_mx"):
+        ctx = app.state.contexts[ck]
+        sb = tmp_path / ck
+        (sb / "projects_kho").mkdir(parents=True, exist_ok=True)
+        (sb / "KHO_PHAN_LOAI").mkdir(parents=True, exist_ok=True)
+        (sb / "lich_su_truyen").mkdir(parents=True, exist_ok=True)
+        ctx["adas_engine"].set_storage_paths(projects_dir=str(sb / "projects_kho"))
+        ctx["adas_engine"].ideas_file = sb / "lich_su_truyen" / "saved_ideas.json"
+        if hasattr(ctx["adas_engine"], "deleted_file"):
+            ctx["adas_engine"].deleted_file = sb / "deleted_ideas.json"
+        if hasattr(ctx["adas_engine"], "deleted_ideas_file"):
+            ctx["adas_engine"].deleted_ideas_file = sb / "deleted_ideas.json"
+        ctx["cluster_service"].projects_dir = sb / "projects_kho"
+        ctx["cluster_service"].set_classify_output_dir(str(sb / "KHO_PHAN_LOAI"))
+
+    client = TestClient(app)
+    try:
+        yield app, client, tmp_path
+    finally:
+        for fp, raw in cfg_bak.items():
+            fp.write_bytes(raw)
+
+
+def test_unified_license_csharp_parity_and_cross_app_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local_appdata"))
+    monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / "lic_dir"))
+    from shared.shared_license import UnifiedLicenseManager, generate_license_key, get_machine_hwids
+
+    hw = get_machine_hwids()
+    exe_path = Path(r"D:\STUDIO_ADMIN_KEYGEN\Quan_Ly_Cap_Key_Studio_Tong_Hop.exe")
+    assert exe_path.exists()
+    ps_cmd = (
+        f'[System.Reflection.Assembly]::LoadFrom("{exe_path}") | Out-Null; '
+        f'$t = [StudioTongHopKeygen.MainForm]; '
+        f'$tag = $t::NormalizeHwidTag("{hw["hwid"]}", $false); '
+        f'$sig = $t::ComputeSignature("20270601", "Y01", $tag, "ABCD", "STUDIO"); '
+        f'Write-Output ("STUDIO-20270601-Y01-" + $tag + "-ABCD-" + $sig)'
+    )
+    cs_key = subprocess.check_output(
+        ["powershell", "-NoProfile", "-Command", ps_cmd], text=True, encoding="utf-8"
+    ).strip()
+
+    writer_mgr = UnifiedLicenseManager(tmp_path / "writer", app_role="writer")
+    render_mgr = UnifiedLicenseManager(tmp_path / "render", app_role="render")
+
+    assert writer_mgr.get_license_status()["valid"] is False
+    assert render_mgr.get_license_status()["valid"] is False
+
+    act = writer_mgr.activate_license(cs_key)
+    assert act["valid"] is True
+    assert set(act["unlocked_channels"]) == {"nhat_drama", "padre_mx"}
+
+    st_render = render_mgr.get_license_status()
+    assert st_render["valid"] is True
+    assert set(st_render["unlocked_channels"]) == {"nhat_drama", "padre_mx"}
+    assert render_mgr.verify_channel_access("nhat_drama")[0] is True
+    assert render_mgr.verify_channel_access("padre_mx")[0] is True
+
+    tampered = cs_key[:-1] + ("0" if cs_key[-1] != "0" else "1")
+    assert writer_mgr.verify_key_string(tampered, check_online_time=False)["status"] == "invalid_signature"
+    other_pc = generate_license_key("M01", hwid_input="STD-0000-1111", key_prefix="STUDIO")["key"]
+    assert writer_mgr.verify_key_string(other_pc, check_online_time=False)["status"] == "hwid_mismatch"
+    expired_k = generate_license_key("VIP", expiry_date_str="20200101", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert writer_mgr.verify_key_string(expired_k, check_online_time=False)["status"] == "expired"
+
+
+def test_writer_app_routes_license_gates_and_channel_isolation(isolated_writer_env):
+    app, c, tmp_path = isolated_writer_env
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    r_root = c.get("/")
+    assert r_root.status_code == 200
+    assert 'class="channel-lock-gate show"' in r_root.text
+    assert 'id="frame-nhat_drama" src="about:blank"' in r_root.text
+    assert 'id="frame-padre_mx" src="about:blank"' in r_root.text
+
+    for p in ("/static/shell.js", "/static/channel_bridge.js", "/ui/nhat_drama/index.html", "/ui/padre_mx/index.html"):
+        assert c.get(p).status_code == 200, p
+
+    assert c.post("/api/adas/run-outlines", json={}, headers={"X-Studio-Channel": "nhat_drama"}).status_code == 403
+    assert c.post("/api/adas/run-outlines", json={}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 403
+    assert c.post("/api/title-engine/generate", json={}, headers={"X-Studio-Channel": "nhat_drama"}).status_code == 403
+    assert c.post("/api/cluster/run", json={"reclassify_only": True}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 403
+    assert c.post("/api/chatgpt/open-login", json={"acc_id": "acc_1"}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 403
+    assert c.post("/api/gemini/open-login", json={"acc_id": "gemini_1"}, headers={"X-Studio-Channel": "nhat_drama"}).status_code == 403
+    assert c.post("/api/adas/save-idea", json={"raw_text": "test"}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 403
+    assert c.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).status_code == 403
+
+    hw = get_machine_hwids()
+    k_jp = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="DRAMA")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_jp}).status_code == 200
+    assert c.post("/api/adas/run-outlines", json={}, headers={"X-Studio-Channel": "nhat_drama"}).status_code == 400
+    assert c.post("/api/adas/run-outlines", json={}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 403
+
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    act = c.post("/api/license/activate", json={"license_key": k_studio}).json()
+    assert set(act["unlocked_channels"]) == {"nhat_drama", "padre_mx"}
+    assert c.post("/api/adas/run-outlines", json={}, headers={"X-Studio-Channel": "padre_mx"}).status_code == 400
+
+    # Lưu ý tưởng riêng từng kênh -> KHÔNG trộn lẫn giữa Nhật và Mexico
+    r_jp = c.post(
+        "/api/adas/save-idea",
+        json={"raw_text": "JP01 | 定年後の退職金を通帳ごと隠した息子の秘密"},
+        headers={"X-Studio-Channel": "nhat_drama"},
+    )
+    assert r_jp.status_code == 200, r_jp.text
+    r_mx = c.post(
+        "/api/adas/save-idea",
+        json={"raw_text": "MX01 | Mi hijo me corrió de la casa el día que firmé la herencia"},
+        headers={"X-Studio-Channel": "padre_mx"},
+    )
+    assert r_mx.status_code == 200, r_mx.text
+
+    ideas_jp = c.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).json()["ideas"]
+    ideas_mx = c.get("/api/adas/ideas", headers={"X-Studio-Channel": "padre_mx"}).json()["ideas"]
+    assert len(ideas_jp) == 1 and "定年" in json.dumps(ideas_jp[0], ensure_ascii=False)
+    assert len(ideas_mx) == 1 and "herencia" in json.dumps(ideas_mx[0], ensure_ascii=False)
+    assert "herencia" not in json.dumps(ideas_jp, ensure_ascii=False)
+    assert "定年" not in json.dumps(ideas_mx, ensure_ascii=False)
+
+
+def test_cluster_three_tier_isolation_in_unified_writer(isolated_writer_env):
+    app, c, tmp_path = isolated_writer_env
+    from channels.padre_mx.backend.cluster_classifier import _pair_key
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    mx_ctx = app.state.contexts["padre_mx"]
+    cs = mx_ctx["cluster_service"]
+    proj_dir = cs.projects_dir
+    shas = {}
+    texts = {
+        "S01": "Historia uno en Oaxaca sobre un herrero anciano llamado Don Aurelio. " * 90,
+        "S02": "Historia dos en Puebla sobre una panaderia humilde y Doña Rosa. " * 90,
+        "S03": "Historia tres en Guadalajara sobre una finca de cafe familiar. " * 90,
+        "S04": "Historia cuatro en Guadalajara con escritura notarial escondida. " * 90,
+        "S05": "Historia cinco en Merida sobre un relojero y su nieto. " * 90,
+    }
+    for mid, txt in texts.items():
+        p = proj_dir / mid
+        p.mkdir(parents=True, exist_ok=True)
+        (p / "script_clean.txt").write_text(txt, encoding="utf-8")
+        (p / "idea_info.json").write_text(json.dumps({"ma_id": mid, "title_ja": f"Titulo {mid}"}), encoding="utf-8")
+        sha = hashlib.sha256(txt.encode()).hexdigest()
+        shas[mid] = sha
+        (p / "dau_van_tay_noi_dung.json").write_text(
+            json.dumps({"sha256": sha, "noi_dung": {f"D{i}": mid for i in range(1, 11)}}),
+            encoding="utf-8",
+        )
+
+    pair_cache = {}
+    ids = sorted(texts.keys())
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            pct = 62.0 if {a, b} == {"S03", "S04"} else (28.0 if {a, b} == {"S02", "S05"} else 8.0)
+            pair_cache[_pair_key(shas[a], shas[b])] = {"pct": pct, "provider": "9router"}
+    cs.save_pair_cache(pair_cache)
+
+    rep = cs.run_check_and_classify_sync(low_threshold=20.0, cluster_threshold=35.0, reclassify_only=True)
+    tiers = {g["tier"] for g in rep["groups"]}
+    assert tiers == {"01_HAT_GIONG_DOC_LAP", "02_TRUNG_NHE", "03_CUM_TRUNG"}
+    out_dir = cs.get_classify_output_dir()
+    assert (out_dir / "01_HAT_GIONG_DOC_LAP_DUOI_20").is_dir()
+    assert (out_dir / "02_TRUNG_NHE_20_35").is_dir()
+    assert (out_dir / "03_CUM_TRUNG_TREN_35").is_dir()
+
+    jp_sum = c.get("/api/cluster/summary", headers={"X-Studio-Channel": "nhat_drama"}).json()
+    assert jp_sum["total_scripts"] == 0
+
+
+
+def test_shared_chatgpt_accounts_and_tab_lease(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    root_dir = Path(__file__).resolve().parents[1]
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+
+    from shared import shared_chatgpt_profiles as scp
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_client
+    from channels.padre_mx.backend import chatgpt_web_client as mx_client
+
+    expected_ports = [9222, 9223, 9224, 9228, 9229]
+    expected_keys = ["acc_1", "acc_2", "acc_3", "acc_4", "acc_5"]
+    assert list(jp_client.ACCOUNTS_CONFIG.keys()) == expected_keys
+    assert list(mx_client.ACCOUNTS_CONFIG.keys()) == expected_keys
+    assert [jp_client.ACCOUNTS_CONFIG[k]["port"] for k in expected_keys] == expected_ports
+    assert [mx_client.ACCOUNTS_CONFIG[k]["port"] for k in expected_keys] == expected_ports
+    assert [jp_client.ACCOUNTS_CONFIG[k]["profile_dir"] for k in expected_keys] == [
+        mx_client.ACCOUNTS_CONFIG[k]["profile_dir"] for k in expected_keys
+    ]
+
+    shared_root = tmp_path / "STUDIO_CHATGPT_PROFILES"
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(shared_root))
+    isolated_cfg = scp.build_shared_chatgpt_accounts_config()
+    assert [isolated_cfg[k]["port"] for k in expected_keys] == expected_ports
+    for k in expected_keys:
+        assert Path(isolated_cfg[k]["profile_dir"]).parent == shared_root.resolve()
+
+    assert Path(jp_client._resolve_persistent_profile_dir("acc_1", "BROWSER_PROFILE")) == (
+        shared_root / "BROWSER_PROFILE"
+    ).resolve()
+    gemini_dir = Path(jp_client._resolve_persistent_profile_dir("gemini_acc_1", "GEMINI_PROFILE"))
+    assert gemini_dir.parent != shared_root.resolve()
+
+    jobs_map = scp.create_shared_active_jobs_map(isolated_cfg)
+    jobs_map["acc_1"]["tab_writer_1"] = "proj_w1"
+    assert scp.get_shared_active_tabs_for_port(9222) == {"tab_writer_1": "proj_w1"}
+    jobs_map["acc_1"].pop("tab_writer_1", None)
+    assert scp.get_shared_active_tabs_for_port(9222) == {}
+
+
+
+def test_padre_mx_send_prompt_and_wait_kwargs_and_empty_cluster_guard(tmp_path):
+    import ast
+    import inspect
+    import sys
+    from pathlib import Path
+
+    root_dir = Path(__file__).resolve().parents[1]
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+
+    from channels.padre_mx.backend import (
+        adas_script_engine as mx_engine_mod,
+        chatgpt_web_client as mx_cg,
+        cluster_classifier as mx_cluster,
+        gemini_web_client as mx_gem,
+        story_diversity as mx_sd,
+    )
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cg, gemini_web_client as jp_gem
+
+    for cls in (
+        mx_cg.ChatGPTWebSession,
+        mx_gem.GeminiWebSession,
+        jp_cg.ChatGPTWebSession,
+        jp_gem.GeminiWebSession,
+    ):
+        sig = inspect.signature(cls.send_prompt_and_wait)
+        assert "timeout_sec" in sig.parameters
+        assert "timeout" in sig.parameters
+
+    # Verify AST of padre_mx backend has zero legacy timeout= kwargs on send_prompt_and_wait
+    mx_backend = root_dir / "channels" / "padre_mx" / "backend"
+    for py_file in mx_backend.glob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "send_prompt_and_wait"
+            ):
+                kw_names = {k.arg for k in node.keywords if k.arg}
+                assert "timeout" not in kw_names, f"{py_file.name}:{node.lineno} still passes timeout="
+
+    # Real signature binding test for story_diversity.send_complete + ADASScriptEngine._ask_writer_ai
+    sig_cg = inspect.signature(mx_cg.ChatGPTWebSession.send_prompt_and_wait)
+
+    class _SigCheckedSession:
+        def start_fresh_chat(self, *args, **kwargs):
+            return True
+
+        def send_prompt_and_wait(self, *args, **kwargs):
+            sig_cg.bind(self, *args, **kwargs)
+            return f"ok\n{mx_sd.END_MARK}"
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+    # Force isinstance check in _ask_writer_ai to accept dummy subclass of ChatGPTWebSession
+    class _DummyCG(mx_cg.ChatGPTWebSession):
+        def __init__(self):
+            pass
+
+        def start_fresh_chat(self, *args, **kwargs):
+            return True
+
+        def send_prompt_and_wait(self, *args, **kwargs):
+            bound = sig_cg.bind(self, *args, **kwargs)
+            bound.apply_defaults()
+            return f"outline_ok|{bound.arguments['timeout_sec']}"
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+    cleaned, has_mark = mx_sd.send_complete(_SigCheckedSession(), "hola", "STEP_TEST")
+    assert cleaned == "ok"
+    assert has_mark is True
+
+    fake_engine = object.__new__(mx_engine_mod.ADASScriptEngine)
+    fake_engine.should_stop = False
+    out = fake_engine._ask_writer_ai(
+        ma_id="MX0001",
+        prompt="test",
+        step_label="OUTLINE_MX0001",
+        ai_provider="chatgpt_web",
+        session=_DummyCG(),
+        force_new_chat=True,
+    )
+    assert out == "outline_ok|1800"
+
+    # Empty kho check should fail cleanly without launching failing background thread
+    empty_kho = tmp_path / "empty_kho"
+    empty_kho.mkdir()
+    fake_cluster_engine = type("E", (), {"projects_dir": empty_kho})()
+    svc = mx_cluster.ClusterClassifierService(tmp_path, fake_cluster_engine, story_service=None)
+    res = svc.start_check_and_classify_async()
+    assert res["ok"] is False
+    assert "trống" in res["message"].lower()
+
+
+
+def test_logger_load_recent_logs_preserves_parent_ts_on_traceback(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    root_dir = Path(__file__).resolve().parents[1]
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+
+    from channels.padre_mx.backend import logger_service as mx_log
+    from channels.nhat_drama.backend import logger_service as jp_log
+
+    fake_runtime = tmp_path / "system_runtime.log"
+    fake_runtime.write_text(
+        "[2026-12-04 16:27:52] [ERROR] [SCRIPT] [MX0001] Sample error\n"
+        "    | Traceback (most recent call last):\n"
+        "    | TypeError: sample\n",
+        encoding="utf-8",
+    )
+    for mod in (mx_log, jp_log):
+        monkeypatch.setattr(mod, "RUNTIME_LOG_FILE", fake_runtime)
+        logger = object.__new__(mod.SystemLogger)
+        logger.entries = []
+        logger.max_entries = 600
+        logger.subscribers = []
+        logger._load_recent_logs_from_disk()
+        assert len(logger.entries) == 3
+        assert all(e["ts"] == "2026-12-04 16:27:52" for e in logger.entries)
+        assert all(e["level"] == "ERROR" and e["category"] == "SCRIPT" for e in logger.entries)
+
+
+def test_signed_ota_verification_install_protection_and_api(tmp_path, monkeypatch):
+    import base64
+    import hashlib
+    import json
+    import sys
+    from pathlib import Path
+    import pytest
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from fastapi.testclient import TestClient
+
+    root_dir = Path(__file__).resolve().parents[1]
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+
+    from backend.server import create_app
+    from shared import shared_ota
+
+    priv = Ed25519PrivateKey.generate()
+    pub_b64 = base64.b64encode(
+        priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    ).decode("ascii")
+    monkeypatch.setattr(shared_ota, "OTA_PUBLIC_KEY_B64", pub_b64)
+
+    pkg = tmp_path / "pkg"
+    dst = tmp_path / "dst_app"
+    for p, txt in (
+        ("version.json", json.dumps({"version": "V2.1.3-UNIFIED", "build_number": 213, "app": "STUDIO_VIET_KICH_BAN", "repo": "phamngocthu661-lang/studio-viet-kich-ban"})),
+        ("backend/server.py", "# new backend\n"),
+        ("shared/shared_ota.py", "# new shared ota\n"),
+        ("channels/nhat_drama/backend/mod_a.py", "# new jp\n"),
+        ("channels/padre_mx/adas_skills/skill.md", "# new skill\n"),
+        ("channels/nhat_drama/config.json", '{"api_key": "FAKE_SHOULD_NOT_OVERWRITE"}'),
+    ):
+        fp = pkg / p
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(txt, encoding="utf-8")
+
+    # Dữ liệu khách ở máy đích không được phép mất
+    for p, txt in (
+        ("channels/nhat_drama/config.json", '{"api_key": "CUSTOMER_REAL"}'),
+        ("channels/padre_mx/projects_kho/story.txt", "My private story"),
+        ("channels/nhat_drama/backend/obsolete_file.py", "# should be cleaned"),
+        ("ADMIN_KEYGEN/priv.pem", "KEEP_ADMIN"),
+        ("config/license.json", '{"valid": true}'),
+    ):
+        dp = dst / p
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        dp.write_text(txt, encoding="utf-8")
+
+    files_meta = {}
+    for f in pkg.rglob("*"):
+        if f.is_file():
+            raw = f.read_bytes()
+            files_meta[f.relative_to(pkg).as_posix()] = {
+                "size": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+
+    manifest = {
+        "format": 1,
+        "manifest_version": 1,
+        "algorithm": "Ed25519",
+        "app": "STUDIO_VIET_KICH_BAN",
+        "repo": "phamngocthu661-lang/studio-viet-kich-ban",
+        "version": "V2.1.3-UNIFIED",
+        "build_number": 213,
+        "files": files_meta,
+    }
+    m_bytes = shared_ota.canonical_manifest_bytes(manifest)
+    (pkg / shared_ota.MANIFEST_FILENAME).write_bytes(m_bytes)
+    (pkg / shared_ota.SIGNATURE_FILENAME).write_bytes(base64.b64encode(priv.sign(m_bytes)))
+
+    verified = shared_ota.verify_update_package(pkg, expected_repo="phamngocthu661-lang/studio-viet-kich-ban")
+    assert verified["build_number"] == 213
+
+    plan = shared_ota.build_install_plan(pkg, dst, verified)
+    res = shared_ota.apply_install_plan(plan, dst)
+    assert res["copied"] >= 5
+    assert res["deleted"] == 1
+    assert (dst / "channels" / "nhat_drama" / "config.json").read_text(encoding="utf-8") == '{"api_key": "CUSTOMER_REAL"}'
+    assert (dst / "channels" / "padre_mx" / "projects_kho" / "story.txt").read_text(encoding="utf-8") == "My private story"
+    assert (dst / "ADMIN_KEYGEN" / "priv.pem").exists()
+    assert not (dst / "channels" / "nhat_drama" / "backend" / "obsolete_file.py").exists()
+
+    # Chèn file lậu -> phải từ chối
+    (pkg / "backend" / "tampered.py").write_text("bad", encoding="utf-8")
+    with pytest.raises(shared_ota.UpdateVerificationError):
+        shared_ota.verify_update_package(pkg, expected_repo="phamngocthu661-lang/studio-viet-kich-ban")
+
+    # Kiểm tra API /api/update/status & /api/update/check trên FastAPI app
+    monkeypatch.setattr(shared_ota, "_fetch_remote_version_json", lambda repo, branch="main": {
+        "version": "V2.1.9-UNIFIED",
+        "build_number": 219,
+        "changelog": "Test release",
+    })
+    app = create_app(root_dir)
+    c = TestClient(app)
+    st = c.get("/api/update/status")
+    assert st.status_code == 200
+    assert st.json()["repo"] == "phamngocthu661-lang/studio-viet-kich-ban"
+    chk = c.get("/api/update/check?force=true")
+    assert chk.status_code == 200
+    assert chk.json()["update_available"] is True
+    assert chk.json()["latest_build"] == 219

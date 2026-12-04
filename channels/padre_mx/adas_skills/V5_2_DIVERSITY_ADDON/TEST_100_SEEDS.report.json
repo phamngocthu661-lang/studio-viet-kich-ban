@@ -1,0 +1,21 @@
+{
+  "seed": 20261204,
+  "design_seed_count": 100,
+  "branch_distribution": {
+    "A": 25,
+    "B": 20,
+    "E": 10,
+    "C": 20,
+    "D": 15,
+    "F": 10
+  },
+  "axis_count_available": 80,
+  "selected_axes_per_seed": 26,
+  "portfolio_row_count": 0,
+  "portfolio_coverage": "NO_PORTFOLIO_PROVIDED",
+  "exact_core_collisions_in_output": 0,
+  "candidate_retries_due_to_existing_core_or_exact_profile": 20,
+  "true_originality_verified": false,
+  "pass_ready_for_writer": false,
+  "warning": "Seed variety is NOT plot novelty. Validate causal logic, evidence, law, semantic similarity, editor approval."
+}

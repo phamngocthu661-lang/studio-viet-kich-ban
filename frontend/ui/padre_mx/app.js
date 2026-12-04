@@ -1,0 +1,604 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+
+  async function api(url, method = "GET", body = null) {
+    const opts = { method, headers: {} };
+    if (body !== null) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(url, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Có lỗi xảy ra");
+    return data;
+  }
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      $(btn.dataset.tab).classList.add("active");
+      if (btn.dataset.tab === "tab-cluster") refreshCluster();
+      if (btn.dataset.tab === "tab-title-engine") refreshTitleArchive();
+    });
+  });
+
+  // Topbar & Chrome
+  $("btn-show-chrome").addEventListener("click", () => api("/api/chrome/toggle-visibility", "POST", { visible: true }).catch((e) => alert(e.message)));
+  $("btn-hide-chrome").addEventListener("click", () => api("/api/chrome/toggle-visibility", "POST", { visible: false }).catch((e) => alert(e.message)));
+  $("btn-sweep-tabs").addEventListener("click", () => api("/api/chrome/sweep-tabs", "POST", {}).catch((e) => alert(e.message)));
+  $("btn-open-sent-dir").addEventListener("click", () => api("/api/cluster/open-dir", "POST", { kind: "sent" }).catch((e) => alert(e.message)));
+  $("btn-open-projects-dir").addEventListener("click", () => api("/api/cluster/open-dir", "POST", { kind: "projects" }).catch((e) => alert(e.message)));
+  $("btn-open-classify").addEventListener("click", () => api("/api/cluster/open-dir", "POST", { kind: "classify" }).catch((e) => alert(e.message)));
+
+  document.querySelectorAll("[data-gpt]").forEach((b) => {
+    b.addEventListener("click", () => api("/api/chatgpt/open-login", "POST", { acc_id: b.dataset.gpt }).then(refreshAccounts).catch((e) => alert(e.message)));
+  });
+  document.querySelectorAll("[data-gem]").forEach((b) => {
+    b.addEventListener("click", () => api("/api/gemini/open-login", "POST", { acc_id: b.dataset.gem }).then(refreshAccounts).catch((e) => alert(e.message)));
+  });
+
+  async function refreshAccounts() {
+    try {
+      const data = await api("/api/accounts/status");
+      const gpt = (data.chatgpt && data.chatgpt.accounts) || {};
+      for (let i = 1; i <= 5; i++) {
+        const dot = $(`dot-gpt-${i}`);
+        const st = gpt[`acc_${i}`];
+        if (dot && st) dot.className = "dot" + (st.cooldown_remaining_sec > 0 ? " limit" : st.logged_in ? " on" : "");
+      }
+      const gem = (data.gemini && data.gemini.accounts) || {};
+      for (let i = 1; i <= 5; i++) {
+        const dotG = $(`dot-gem-${i}`);
+        const stG = gem[`gemini_${i}`];
+        if (dotG && stG) dotG.className = "dot" + (stG.cooldown_remaining_sec > 0 ? " limit" : stG.logged_in ? " on" : "");
+      }
+    } catch (_) {}
+  }
+
+  // Tab 1: Ideas & Config
+  let ideasCache = [];
+
+  async function loadWfConfig() {
+    try {
+      const cfg = await api("/api/projects/config");
+      $("chk-manual-approval").checked = !!cfg.require_manual_outline_approval;
+      $("chk-qa-step5").checked = !!cfg.run_qa_step5;
+      $("chk-green-only").checked = cfg.generate_green_only_on_write !== false;
+      $("num-tabs-per-acc").value = cfg.tabs_per_account || 3;
+      $("num-max-projects").value = cfg.max_projects_per_account || 10;
+    } catch (_) {}
+  }
+
+  $("btn-save-wf-cfg").addEventListener("click", async () => {
+    try {
+      await api("/api/projects/config", "POST", {
+        require_manual_outline_approval: $("chk-manual-approval").checked,
+        run_qa_step5: $("chk-qa-step5").checked,
+        generate_green_only_on_write: $("chk-green-only").checked,
+        tabs_per_account: Number($("num-tabs-per-acc").value || 3),
+        max_projects_per_account: Number($("num-max-projects").value || 10),
+      });
+      alert("Đã lưu cấu hình Workflow & Công tắc QA/Nền xanh!");
+    } catch (e) {
+      alert(e.message);
+    }
+  });
+
+  function selectedIdeaIds() {
+    return Array.from(document.querySelectorAll(".idea-chk:checked")).map((c) => c.value);
+  }
+
+  async function refreshIdeas() {
+    try {
+      const data = await api("/api/adas/ideas");
+      ideasCache = data.ideas || [];
+      $("ideas-count").textContent = ideasCache.length;
+      renderIdeas();
+    } catch (_) {}
+  }
+
+  function renderIdeas() {
+    const f = $("ideas-filter").value;
+    const rows = ideasCache.filter((it) => {
+      if (f === "done") return !!(it.has_script && it.has_seo);
+      if (f === "approved") return !!it.approved_for_script && !it.has_script;
+      if (f === "queue_pending") return !it.has_script;
+      return true;
+    });
+    $("ideas-tbody").innerHTML = rows.map((it) => `
+      <tr>
+        <td><input type="checkbox" class="idea-chk" value="${it.ma_id}" /></td>
+        <td><strong>${it.ma_id}</strong></td>
+        <td>${(it.locked_title || it.draft_title_ja || "").slice(0, 95)}</td>
+        <td><span class="pill ${it.has_outline ? "ok" : "warn"}">${it.has_outline ? "Có Dàn Ý" : "Chưa"}</span></td>
+        <td><span class="pill ${it.approved_for_script ? "ok" : "warn"}">${it.approved_for_script ? "Đã duyệt" : "Chờ duyệt"}</span></td>
+        <td><span class="pill ${it.has_script ? "ok" : "warn"}">${it.has_script ? (it.pure_chars || "Xong") : "Chưa"}</span></td>
+        <td><span class="pill ${it.has_seo ? "ok" : "warn"}">${it.has_seo ? "Xong" : "Chưa"}</span></td>
+        <td><span class="pill ${it.has_green ? "ok" : "warn"}">${it.has_green ? "9:16 OK" : "Chưa"}</span></td>
+        <td class="row">
+          ${!it.approved_for_script ? `<button class="btn-purple" onclick="window._appApprove('${it.ma_id}')">Duyệt</button>` : ""}
+          <button onclick="window._appDetail('${it.ma_id}')">Xem</button>
+          <button onclick="window._appOpen('${it.ma_id}')">Mở</button>
+          <button class="btn-red" onclick="window._appDel('${it.ma_id}')">Xóa</button>
+        </td>
+      </tr>
+    `).join("");
+  }
+
+  window._appApprove = async (mid) => { await api("/api/adas/approve-outline", "POST", { ma_id: mid, approved: true }); refreshIdeas(); };
+  window._appOpen = async (mid) => { await api("/api/cluster/open-dir", "POST", { ma_id: mid }); };
+  window._appDel = async (mid) => { if (confirm("Xóa dự án " + mid + "?")) { await api(`/api/adas/ideas/${mid}`, "DELETE"); refreshIdeas(); } };
+  window._appDetail = async (mid) => {
+    try {
+      const d = await api(`/api/adas/project-detail/${mid}`);
+      $("modal-title").textContent = `Chi tiết ${mid}`;
+      $("modal-outline").textContent = d.step3_output || "(Chưa có dàn ý)";
+      $("modal-script").textContent = (d.script_clean || "(Chưa có kịch bản)").slice(0, 12000);
+      $("modal-seo").textContent = d.seo_pack || "(Chưa có SEO)";
+      if (d.has_green && d.green_thumb_url) {
+        $("modal-green-wrap").style.display = "block";
+        $("modal-green-img").src = d.green_thumb_url + "?t=" + Date.now();
+      } else {
+        $("modal-green-wrap").style.display = "none";
+      }
+      $("detail-modal").classList.add("open");
+    } catch (e) { alert(e.message); }
+  };
+  $("modal-close").addEventListener("click", () => $("detail-modal").classList.remove("open"));
+  $("ideas-filter").addEventListener("change", renderIdeas);
+  $("chk-all-ideas").addEventListener("change", (e) => {
+    document.querySelectorAll(".idea-chk").forEach((c) => { c.checked = e.target.checked; });
+  });
+
+  $("btn-save-ideas").addEventListener("click", async () => {
+    const raw = $("input-raw-ideas").value.trim();
+    if (!raw) return alert("Chưa nhập tiêu đề.");
+    try {
+      const res = await api("/api/adas/save-idea", "POST", { raw_text: raw, require_approval: $("chk-manual-approval").checked });
+      $("input-raw-ideas").value = "";
+      refreshIdeas();
+      alert(`Đã lưu ${res.saved_count} dự án!`);
+    } catch (e) { alert(e.message); }
+  });
+
+  $("btn-clear-ideas").addEventListener("click", async () => {
+    if (confirm("Dọn sạch danh sách hiển thị?")) { await api("/api/adas/clear-all", "POST"); refreshIdeas(); }
+  });
+
+  $("btn-run-outlines").addEventListener("click", async () => {
+    try {
+      await api("/api/adas/run-outlines", "POST", {
+        ma_ids: selectedIdeaIds(),
+        ai_provider: $("sel-ai-provider").value,
+        only_outline: true,
+      });
+    } catch (e) { alert(e.message); }
+  });
+
+  $("btn-approve-selected").addEventListener("click", async () => {
+    const ids = selectedIdeaIds();
+    if (!ids.length) return alert("Hãy tích chọn các dự án cần duyệt.");
+    await api("/api/adas/approve-outline", "POST", { ma_ids: ids, approved: true });
+    refreshIdeas();
+  });
+
+  $("btn-run-clean").addEventListener("click", async () => {
+    try {
+      await api("/api/adas/run-clean-outlines", "POST", {
+        ma_ids: selectedIdeaIds(),
+        ai_provider: $("sel-ai-provider").value,
+        require_approval: $("chk-manual-approval").checked,
+        run_qa_step5: $("chk-qa-step5").checked,
+        generate_green_only: $("chk-green-only").checked,
+      });
+    } catch (e) { alert(e.message); }
+  });
+
+  $("btn-stop-adas").addEventListener("click", () => api("/api/adas/stop", "POST"));
+
+  // Helper chống XSS khi đổ HTML từ dữ liệu báo cáo
+  function escapeHtml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function openFolder(pathVal = "", kind = "", maId = "") {
+    return api("/api/cluster/open-dir", "POST", { path: pathVal, kind, ma_id: maId }).catch((e) => alert(e.message));
+  }
+
+  // Tab 2: 9router & Cluster (Đầy đủ 3 khung <=20%, 21-35%, >35% & Check Dàn Ý <=30%)
+  let latestClusterReport = null;
+  let latestOutlineReport = null;
+  let latestOutlineVsScript = null;
+  let activeClusterFilter = "all";
+  let outlineSplitDir = "";
+
+  function setActiveClusterFilter(filterKey) {
+    activeClusterFilter = filterKey || "all";
+    document.querySelectorAll("[data-cfilter]").forEach((btn) => {
+      btn.classList.toggle("btn-blue", btn.dataset.cfilter === activeClusterFilter);
+    });
+    document.querySelectorAll("[data-cfilter-card]").forEach((card) => {
+      card.classList.toggle("active", card.dataset.cfilterCard === activeClusterFilter);
+    });
+    renderClusterTable();
+  }
+
+  function _getActiveModelValue() {
+    const typed = ($("nr-model-input") && $("nr-model-input").value || "").trim();
+    return typed || ($("nr-model") && $("nr-model").value) || "";
+  }
+
+  async function loadNineRouter() {
+    try {
+      const cfg = await api("/api/nine-router/config");
+      $("nr-base-url").value = cfg.base_url || "http://localhost:20128/v1";
+      $("nr-api-key").value = cfg.api_key || "";
+      $("nr-workers").value = cfg.workers || 4;
+      if (cfg.model) {
+        $("nr-model").innerHTML = `<option value="${escapeHtml(cfg.model)}">${escapeHtml(cfg.model)}</option>`;
+        if ($("nr-model-input")) $("nr-model-input").value = cfg.model;
+      }
+    } catch (_) {}
+  }
+
+  $("btn-nr-models").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/nine-router/models", "POST", { base_url: $("nr-base-url").value, api_key: $("nr-api-key").value });
+      const models = res.models || [];
+      $("nr-model").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+      if (models.length && $("nr-model-input")) $("nr-model-input").value = models[0];
+    } catch (e) { alert(e.message); }
+  });
+  $("btn-nr-save").addEventListener("click", async () => {
+    await api("/api/nine-router/config", "POST", {
+      base_url: $("nr-base-url").value,
+      api_key: $("nr-api-key").value,
+      model: _getActiveModelValue(),
+      workers: Number($("nr-workers").value || 4),
+    });
+    alert("Đã lưu cấu hình 9router!");
+  });
+  $("btn-nr-test").addEventListener("click", async () => {
+    try {
+      const res = await api("/api/nine-router/test", "POST", {});
+      alert("9router phản hồi: " + res.reply);
+    } catch (e) { alert(e.message); }
+  });
+
+  $("btn-preset-tes").addEventListener("click", () => { $("import-ext-path").value = "C:\\Users\\hungp\\Downloads\\TES"; });
+  $("btn-preset-209").addEventListener("click", () => { $("import-ext-path").value = "D:\\20-9"; });
+  $("btn-preset-mxg").addEventListener("click", () => { $("import-ext-path").value = "D:\\Mexico ông già\\projects"; });
+  $("btn-import-browse").addEventListener("click", async () => {
+    const r = await api("/api/cluster/import-external", "POST", { source_dir: "" });
+    if (!r.cancelled) { refreshCluster(); alert(`Đã import ${r.imported_count} bài, bỏ qua trùng SHA ${r.skipped_count}.`); }
+  });
+  $("btn-import-run").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/cluster/import-external", "POST", { source_dir: $("import-ext-path").value });
+      refreshCluster();
+      alert(`Đã import ${r.imported_count} bài (trùng bỏ qua ${r.skipped_count}).`);
+    } catch (e) { alert(e.message); }
+  });
+
+  if ($("btn-browse-projects-dir")) {
+    $("btn-browse-projects-dir").addEventListener("click", async () => {
+      const res = await api("/api/cluster/set-dirs", "POST", { browse_target: "projects" });
+      if (!res.cancelled) { refreshCluster(); refreshIdeas(); }
+    });
+  }
+  if ($("btn-browse-classify-dir")) {
+    $("btn-browse-classify-dir").addEventListener("click", async () => {
+      const res = await api("/api/cluster/set-dirs", "POST", { browse_target: "classify" });
+      if (!res.cancelled) refreshCluster();
+    });
+  }
+  if ($("btn-cls-open-projects")) $("btn-cls-open-projects").addEventListener("click", () => openFolder("", "projects"));
+  if ($("lbl-projects-dir")) $("lbl-projects-dir").addEventListener("click", () => openFolder("", "projects"));
+  if ($("lbl-classify-dir")) $("lbl-classify-dir").addEventListener("click", () => openFolder("", "classify"));
+  if ($("btn-open-outline-split-dir")) $("btn-open-outline-split-dir").addEventListener("click", () => openFolder(outlineSplitDir || "", "outline_split"));
+  if ($("btn-cluster-refresh")) $("btn-cluster-refresh").addEventListener("click", refreshCluster);
+  if ($("btn-cluster-stop")) $("btn-cluster-stop").addEventListener("click", () => api("/api/cluster/stop", "POST"));
+
+  function _readClusterThresholdsFromUI() {
+    const low = Math.max(5, Math.min(35, parseFloat(($("inp-low-threshold") && $("inp-low-threshold").value) || "20") || 20));
+    const high = Math.max(low + 1, Math.min(60, parseFloat(($("inp-cluster-threshold") && $("inp-cluster-threshold").value) || "35") || 35));
+    const recheck = Math.max(15, Math.min(60, parseFloat(($("inp-recheck-from") && $("inp-recheck-from").value) || "25") || 25));
+    return { low, high, recheck };
+  }
+
+  function _updateTierCardsAndBadges() {
+    const { low, high } = _readClusterThresholdsFromUI();
+    document.querySelectorAll(".lbl-low-pct").forEach((el) => { el.textContent = String(Math.round(low)); });
+    document.querySelectorAll(".lbl-low-pct-plus").forEach((el) => { el.textContent = String(Math.round(low) + 1); });
+    document.querySelectorAll(".lbl-high-pct").forEach((el) => { el.textContent = String(Math.round(high)); });
+
+    const rep = latestClusterReport;
+    const gCnt = rep ? (rep.so_hat_giong_doc_lap || 0) : 0;
+    const yCnt = rep ? (rep.so_trung_nhe ?? rep.so_bai_trung_nhe ?? 0) : 0;
+    const rCls = rep ? (rep.so_cum_trung || 0) : 0;
+    const rBai = rep ? (rep.tong_bai_trong_cum_trung || 0) : 0;
+
+    if ($("cnt-tier-green")) $("cnt-tier-green").textContent = String(gCnt);
+    if ($("cnt-tier-yellow")) $("cnt-tier-yellow").textContent = String(yCnt);
+    if ($("cnt-tier-red")) $("cnt-tier-red").textContent = String(rCls);
+    if ($("badge-tier-green")) $("badge-tier-green").textContent = `${gCnt} bài`;
+    if ($("badge-tier-yellow")) $("badge-tier-yellow").textContent = `${yCnt} bài`;
+    if ($("badge-tier-red")) $("badge-tier-red").textContent = `${rCls} cụm (${rBai} bài)`;
+  }
+
+  async function startCluster(reclassifyOnly) {
+    try {
+      const { low, high, recheck } = _readClusterThresholdsFromUI();
+      const forceRescore = !reclassifyOnly && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
+      if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu bằng 9router (bỏ cache cũ)?")) return;
+      await api("/api/cluster/run", "POST", {
+        low_threshold: low,
+        cluster_threshold: high,
+        recheck_from: recheck,
+        mode: "full",
+        reclassify_only: !!reclassifyOnly,
+        force_rescore_all: forceRescore,
+      });
+    } catch (e) { alert(e.message); }
+  }
+
+  $("btn-cluster-run").addEventListener("click", () => startCluster(false));
+  if ($("btn-cluster-reclassify")) $("btn-cluster-reclassify").addEventListener("click", () => startCluster(true));
+  $("btn-check-outlines").addEventListener("click", async () => {
+    try {
+      const forceRescore = !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
+      const maxKb = Math.min(50, Math.max(1, parseInt(($("inp-max-scripts") && $("inp-max-scripts").value) || "50", 10) || 50));
+      await api("/api/cluster/check-outlines", "POST", {
+        cluster_threshold: 30,
+        max_scripts: maxKb,
+        force_rescore_all: forceRescore,
+      });
+      setActiveClusterFilter("outline_report");
+    } catch (e) { alert(e.message); }
+  });
+
+  document.querySelectorAll("[data-cfilter]").forEach((b) => {
+    b.addEventListener("click", () => setActiveClusterFilter(b.dataset.cfilter));
+  });
+  document.querySelectorAll("[data-cfilter-card]").forEach((c) => {
+    c.addEventListener("click", () => setActiveClusterFilter(c.dataset.cfilterCard));
+  });
+
+  function renderClusterTable() {
+    const thead = $("cluster-thead");
+    const tbody = $("cluster-tbody");
+    if (!thead || !tbody) return;
+    _updateTierCardsAndBadges();
+
+    if (activeClusterFilter === "outline_report") {
+      thead.innerHTML = '<tr><th style="width:90px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:130px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
+      const outRep = latestOutlineReport;
+      if (!outRep) {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo Check Trùng Dàn Ý. Bấm "🧩 Check Trùng Dàn Ý (&le; 30%)" để chạy.</td></tr>';
+        return;
+      }
+      const items = outRep.chi_tiet_bai || outRep.items || [];
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong></td></tr>`;
+      if (!items.length) {
+        tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = bannerRow + items.map((it) => {
+        const passed = it.outline_pass !== undefined ? !!it.outline_pass : !!it.pass;
+        const cls = passed ? "ok" : "bad";
+        const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : "🔴 Trùng (>30%)");
+        const fpath = it.folder_path || it.folder || "";
+        const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
+        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span></td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
+      }).join("");
+      tbody.querySelectorAll(".btn-open-sub-folder").forEach((b) => {
+        b.addEventListener("click", () => openFolder(b.dataset.fpath || "", "", b.dataset.mid || ""));
+      });
+      return;
+    }
+
+    if (activeClusterFilter === "outline_vs_script") {
+      thead.innerHTML = '<tr><th>Hạng Mục / Cặp So Sánh</th><th style="width:170px;">Lúc Check Dàn Ý</th><th style="width:170px;">Sau Khi Viết KB</th><th>Chênh Lệch</th></tr>';
+      const cmp = latestOutlineVsScript;
+      if (!cmp || (!cmp.co_bao_cao_dan_y && !cmp.co_bao_cao_kich_ban)) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">Chưa có đủ dữ liệu Dàn Ý hoặc Kịch Bản để đối chiếu.</td></tr>';
+        return;
+      }
+      const d = cmp.dan_y || {}, k = cmp.kich_ban || {};
+      const fmtV = (v, s = "") => (v === undefined || v === null ? "—" : `${v}${s}`);
+      const rows = [
+        ["Số lượng bài kiểm tra", fmtV(d.tong_dan_y_moi), fmtV(k.tong_kich_ban), "Dàn ý mới vs Tổng KB kho"],
+        ["Tỷ lệ bài trùng (%)", fmtV(d.ty_le_bai_trung_pct, "%"), fmtV(k.ty_le_bai_trung_pct, "%"), "Đo sai lệch sau viết"],
+        ["Số bài trùng / cụm trùng", fmtV(d.so_dan_y_trung), fmtV(k.so_bai_trong_cum_trung), ""],
+        ["Mức trùng cao nhất (%)", fmtV(d.trung_cao_nhat_pct, "%"), fmtV(k.trung_cao_nhat_pct, "%"), ""],
+      ].map((r) => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td>${r[2]}</td><td class="muted">${r[3]}</td></tr>`).join("");
+      tbody.innerHTML = rows;
+      return;
+    }
+
+    const rep = latestClusterReport;
+    if (!rep) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo phân loại kịch bản. Bấm "Check Trùng Kịch Bản &amp; Phân Loại Kho" để chạy.</td></tr>';
+      return;
+    }
+
+    if (activeClusterFilter === "top_pairs") {
+      thead.innerHTML = "<tr><th>Bài 1</th><th>Bài 2</th><th>Mức trùng (%)</th><th>Khung Đánh Giá</th></tr>";
+      const pairs = rep.top_pairs || [];
+      if (!pairs.length) {
+        tbody.innerHTML = '<tr><td colspan="4" class="muted">Chưa có dữ liệu cặp nào.</td></tr>';
+        return;
+      }
+      const lowT = Number(rep.low_threshold_pct ?? 20);
+      const highT = Number(rep.cluster_threshold_pct ?? 35);
+      tbody.innerHTML = pairs.map((p) => {
+        const a = p.a || (p.cap && p.cap[0]) || "";
+        const b = p.b || (p.cap && p.cap[1]) || "";
+        const pct = Number(p.pct || 0);
+        const cls = pct > highT ? "bad" : (pct > lowT ? "warn" : "ok");
+        const label = pct > highT ? `🔴 Cụm trùng (> ${highT}%)` : (pct > lowT ? `🟡 Trùng nhẹ (${lowT + 1}–${highT}%)` : `🟢 Sạch độc lập (<= ${lowT}%)`);
+        return `<tr><td class="mono">${escapeHtml(a)}</td><td class="mono">${escapeHtml(b)}</td><td><strong>${pct}%</strong></td><td><span class="pill ${cls}">${label}</span></td></tr>`;
+      }).join("");
+      return;
+    }
+
+    const lowLbl = Math.round(Number(rep.low_threshold_pct ?? 20));
+    const highLbl = Math.round(Number(rep.cluster_threshold_pct ?? 35));
+    thead.innerHTML = '<tr><th>Nhóm / Folder Đầu Ra</th><th style="width:150px;">Khung / Tầng</th><th style="width:70px;">Số bài</th><th style="width:90px;">Trùng Max</th><th>Thành viên &amp; Gợi ý chọn</th><th style="width:120px;">Thao tác</th></tr>';
+    const groups = (rep.groups || []).filter((g) => activeClusterFilter === "all" || g.tier === activeClusterFilter);
+    if (!groups.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">Không có bài/nhóm nào thuộc khung đang chọn.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = groups.map((g) => {
+      const cls = g.tier === "03_CUM_TRUNG" ? "bad" : (g.tier === "02_TRUNG_NHE" ? "warn" : "ok");
+      const tierTxt = g.tier === "03_CUM_TRUNG"
+        ? `🔴 Cụm (> ${highLbl}%)`
+        : (g.tier === "02_TRUNG_NHE" ? `🟡 Nhẹ (${lowLbl + 1}–${highLbl}%)` : `🟢 Sạch (<= ${lowLbl}%)`);
+      const extra = g.type === "cluster"
+        ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${escapeHtml(g.best_pick || "")}</span></div><div class="muted">Thành viên: ${escapeHtml((g.members || []).join(", "))}</div>`
+        : `<div class="mono"><strong>${escapeHtml((g.members && g.members[0]) || "")}</strong></div><div class="muted">${escapeHtml((g.top_matches || []).map((m) => `${m.ma_id} (${m.pct}%)`).join(", ") || "Độc lập hoàn toàn")}</div>`;
+      return `<tr><td class="mono"><strong>${escapeHtml(g.group_id || "")}</strong></td><td><span class="pill ${cls}">${tierTxt}</span></td><td>${g.count || 1}</td><td><strong>${g.max_pct ?? 0}%</strong></td><td>${extra}</td><td><button class="btn-blue" data-open-group="${escapeHtml(g.folder || "")}" type="button">📂 Mở Folder</button></td></tr>`;
+    }).join("");
+    tbody.querySelectorAll("[data-open-group]").forEach((b) => {
+      b.addEventListener("click", () => openFolder(b.dataset.openGroup || "", "classify"));
+    });
+  }
+
+  let _clusterInitThreshApplied = false;
+  async function refreshCluster() {
+    try {
+      const sum = await api("/api/cluster/summary");
+      if ($("lbl-projects-dir")) $("lbl-projects-dir").textContent = sum.projects_dir || "—";
+      if ($("lbl-classify-dir")) $("lbl-classify-dir").textContent = sum.classify_output_dir || "—";
+      outlineSplitDir = sum.outline_split_dir || "";
+      if ($("st-total-scripts")) $("st-total-scripts").textContent = String(sum.total_scripts ?? 0);
+      if ($("st-new-outlines")) $("st-new-outlines").textContent = String(sum.new_outlines_count ?? 0);
+      if ($("st-with-fp")) $("st-with-fp").textContent = `${sum.with_fingerprint ?? 0} / ${sum.total_scripts ?? 0}`;
+      if ($("st-cached-9r")) $("st-cached-9r").textContent = String(sum.cached_9router_pairs ?? sum.cached_pairs ?? 0);
+      if ($("st-cached-pairs")) $("st-cached-pairs").textContent = String(sum.cached_pairs ?? 0);
+      if ($("st-missing-pairs")) $("st-missing-pairs").textContent = String(sum.missing_pairs ?? 0);
+
+      if (!_clusterInitThreshApplied) {
+        if ($("inp-low-threshold") && sum.low_threshold_pct) $("inp-low-threshold").value = sum.low_threshold_pct;
+        if ($("inp-cluster-threshold") && sum.cluster_threshold_pct) $("inp-cluster-threshold").value = sum.cluster_threshold_pct;
+        _clusterInitThreshApplied = true;
+      }
+
+      latestClusterReport = sum.latest_report || null;
+      latestOutlineReport = sum.latest_outline_report || null;
+      latestOutlineVsScript = sum.outline_vs_script || null;
+
+      const parts = [];
+      if (latestOutlineReport) {
+        parts.push(`DY: ${latestOutlineReport.so_dan_y_dat} Đạt / ${latestOutlineReport.so_dan_y_trung} Trùng`);
+      }
+      if (latestClusterReport) {
+        const midN = latestClusterReport.so_trung_nhe ?? latestClusterReport.so_bai_trung_nhe ?? 0;
+        parts.push(`🟢 ${latestClusterReport.so_hat_giong_doc_lap} Sạch | 🟡 ${midN} Nhẹ | 🔴 ${latestClusterReport.so_cum_trung} Cụm`);
+      }
+      if ($("st-last-summary")) $("st-last-summary").textContent = parts.length ? parts.join(" · ") : "Chưa phân loại";
+      renderClusterTable();
+    } catch (_) {}
+  }
+
+  // Tab 3: Title Engine V5.2
+  $("btn-te-shuffle").addEventListener("click", async () => {
+    const res = await api("/api/title-engine/seeds/shuffle", "POST", {});
+    alert(`Đã xáo ${res.count} từ khóa ngách Mexico mới!`);
+  });
+  $("btn-te-preview-v52").addEventListener("click", async () => {
+    const res = await api("/api/title-engine/seeds/preview-cards?count=8");
+    alert(res.cards.map((c) => `${c.seed_card_id}: ${c.seed_summary}`).join("\n\n"));
+  });
+  $("btn-te-research").addEventListener("click", () => api("/api/title-engine/research", "POST", {}).catch((e) => alert(e.message)));
+  $("btn-te-generate").addEventListener("click", () => api("/api/title-engine/generate", "POST", {
+    count: Number($("te-count").value || 50),
+    score_min: Number($("te-score-min").value || 90),
+    dup_max: Number($("te-dup-max").value || 50),
+  }).catch((e) => alert(e.message)));
+  $("btn-te-stop").addEventListener("click", () => api("/api/title-engine/stop", "POST"));
+  $("btn-te-sync").addEventListener("click", async () => { await api("/api/title-engine/sync-kho", "POST"); refreshTitleArchive(); });
+  $("te-filter-status").addEventListener("change", refreshTitleArchive);
+  $("te-chk-all").addEventListener("change", (e) => { document.querySelectorAll(".te-chk").forEach((c) => { c.checked = e.target.checked; }); });
+
+  $("btn-te-push").addEventListener("click", async () => {
+    const ids = Array.from(document.querySelectorAll(".te-chk:checked")).map((c) => c.value);
+    if (!ids.length) return alert("Hãy chọn các tiêu đề Đạt cần đẩy sang Tab 1.");
+    const res = await api("/api/title-engine/push-to-outlines", "POST", { story_ids: ids });
+    refreshIdeas();
+    refreshTitleArchive();
+    alert(`Đã đẩy ${res.pushed_count} tiêu đề sang Tab 1 (${res.ma_ids.join(", ")})!`);
+  });
+
+  async function refreshTitleArchive() {
+    try {
+      const st = $("te-filter-status").value;
+      const res = await api(`/api/title-engine/archive?status=${encodeURIComponent(st)}`);
+      $("te-arch-stats").textContent = `${res.stats.qualified || 0} Đạt / ${res.stats.total || 0} Tổng`;
+      $("te-tbody").innerHTML = (res.items || []).map((it) => `
+        <tr>
+          <td><input type="checkbox" class="te-chk" value="${it.story_id}" /></td>
+          <td>${it.story_id}</td>
+          <td>${it.title_es || it.title_ja || ""}</td>
+          <td>${(it.candidate_v52 && it.candidate_v52.branch) || it.pillar || ""}</td>
+          <td><strong>${it.quality_score || 0}</strong>/100</td>
+          <td>${it.max_story_sim || 0}%</td>
+          <td><span class="pill ${it.status === "ACCEPTED" || it.status === "PROVISIONAL" ? "ok" : "warn"}">${it.status}</span></td>
+        </tr>
+      `).join("");
+    } catch (_) {}
+  }
+
+  // Polling live states & logs
+  let _wasClusterRunning = false;
+  let _wasAdasRunning = false;
+  async function poll() {
+    try {
+      const [ad, cl, te, lg] = await Promise.all([
+        api("/api/adas/status"),
+        api("/api/cluster/status"),
+        api("/api/title-engine/status"),
+        api("/api/system/logs?limit=40"),
+      ]);
+      $("adas-progress").style.width = `${ad.progress || 0}%`;
+      $("adas-status-msg").textContent = ad.message || "";
+      if (_wasAdasRunning && !ad.running) refreshIdeas();
+      _wasAdasRunning = !!ad.running;
+
+      $("cls-progress").style.width = `${Math.min(100, Math.max(0, cl.progress || 0))}%`;
+      if ($("cls-pct")) $("cls-pct").textContent = `${Math.round(cl.progress || 0)}%`;
+      $("cls-status-msg").textContent = cl.message || "Sẵn sàng kiểm tra trùng kho.";
+      if ($("btn-cluster-run")) $("btn-cluster-run").disabled = !!cl.running;
+      if ($("btn-cluster-reclassify")) $("btn-cluster-reclassify").disabled = !!cl.running;
+      if ($("btn-check-outlines")) $("btn-check-outlines").disabled = !!cl.running;
+      if ($("btn-cluster-stop")) $("btn-cluster-stop").classList.toggle("hidden", !cl.running);
+      if (_wasClusterRunning && !cl.running) {
+        refreshCluster();
+        refreshIdeas();
+      }
+      _wasClusterRunning = !!cl.running;
+
+      $("te-progress").style.width = `${te.progress || 0}%`;
+      $("te-status-msg").textContent = te.message || "";
+      $("sys-logs").innerHTML = (lg.logs || []).map((l) => `<div>[${escapeHtml(l.ts || "")}] [${escapeHtml(l.category || "")}] ${escapeHtml(l.message || l.msg || "")}</div>`).join("");
+    } catch (_) {}
+  }
+
+  loadWfConfig();
+  loadNineRouter();
+  refreshAccounts();
+  refreshIdeas();
+  refreshCluster();
+  refreshTitleArchive();
+  setInterval(poll, 2200);
+  setInterval(refreshAccounts, 12000);
+})();

@@ -1,0 +1,15 @@
+{
+  "tests": {
+    "axes_count_80": true,
+    "options_count_545": true,
+    "rows_count_100": true,
+    "branch_quota": true,
+    "no_hard_triple_collision": true,
+    "all_seed_only": true,
+    "all_26_axes": true,
+    "seed_reproducible": true,
+    "no_auto_full_audit": true
+  },
+  "result": "PASS_STRUCTURE_ONLY",
+  "notes": "Không kiểm tra tính mới thực chất hoặc khả năng pháp lý. Tệp gợi ý không phải outline/READY."
+}
