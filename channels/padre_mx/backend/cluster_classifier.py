@@ -1105,6 +1105,12 @@ Chỉ trả về JSON: {{{keys}}}
         with self._lock:
             if self.state["running"]:
                 return {"ok": False, "message": f"Đang chạy: {self.state['task']}."}
+            all_items = scan_kho_outlines(self.engine.projects_dir)
+            if not any(x.get("kind") == "new_outline" for x in all_items):
+                return {
+                    "ok": False,
+                    "message": "Không có Dàn Ý mới nào chưa viết kịch bản để kiểm tra.",
+                }
             self.should_stop = False
             self.state = {"running": True, "task": "Check trùng Dàn Ý <= 30%", "progress": 2, "message": "Đang quét Dàn Ý mới...", "result": None}
 

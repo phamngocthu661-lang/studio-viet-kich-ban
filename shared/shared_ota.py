@@ -912,6 +912,32 @@ def _hot_reload_backend_modules() -> None:
                 pass
 
 
+def is_chromium_ui_window_alive(
+    port: int = 8899,
+    ui_profile_hint: str = "Studio_Render_Tong_Hop_UI",
+) -> bool:
+    """Kiểm tra cửa sổ Chrome/Edge ứng dụng desktop chính còn đang mở trên Windows hay không."""
+    if os.name != "nt":
+        return False
+    try:
+        ps_chk = (
+            "$p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { "
+            "$_.Name -in @('chrome.exe','msedge.exe') -and "
+            f"($_.CommandLine -like '*--app=http://127.0.0.1:{int(port)}*' -or $_.CommandLine -like '*{ui_profile_hint}*') "
+            "}; if ($p) { Write-Output 'ALIVE' }"
+        )
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_chk],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            creationflags=0x08000000,
+        )
+        return "ALIVE" in (r.stdout or "")
+    except Exception:
+        return True
+
+
 def _schedule_app_restart(root_dir: Path, port: int, ui_profile_name: str) -> None:
     if os.name != "nt":
         return

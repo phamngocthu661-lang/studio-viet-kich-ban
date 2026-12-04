@@ -779,6 +779,11 @@ class ClusterClassifierService:
         with self._lock:
             if self.state["running"]:
                 return {"ok": False, "message": f"Đang chạy: {self.state['task']}. Vui lòng đợi xong."}
+            if not scan_kho_scripts(self.engine.projects_dir):
+                return {
+                    "ok": False,
+                    "message": "Kho kịch bản đang trống (chưa có kịch bản đủ dài để check trùng). Hãy viết kịch bản trước hoặc chọn thư mục kho khác.",
+                }
             self.should_stop = False
             self.story_service.should_stop = False
             if reclassify_only:
@@ -1342,6 +1347,12 @@ Tiêu đề tham khảo: {title_ja}
         with self._lock:
             if self.state["running"]:
                 return {"ok": False, "message": f"Đang chạy: {self.state['task']}. Vui lòng đợi xong."}
+            items_all = scan_kho_outlines(self.engine.projects_dir)
+            if not any(it.get("kind") == "new_outline" for it in items_all):
+                return {
+                    "ok": False,
+                    "message": "Chưa có Dàn Ý mới nào (đã xong Step 3 nhưng chưa viết kịch bản) trong kho để kiểm tra.",
+                }
             self.should_stop = False
             self.story_service.should_stop = False
             if reclassify_only:

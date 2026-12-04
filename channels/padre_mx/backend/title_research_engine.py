@@ -689,9 +689,12 @@ class TitleResearchService:
         cfg = self.get_config()
         cat_info = get_seed_catalog_info()
         v52_cfg = v52.load_v52_axes_config(self.root_dir)
-        axes = v52_cfg.get("axes") or {}
-        cat_info["v52_axis_count"] = len(axes)
-        cat_info["v52_option_count"] = sum(len(ax.get("options") or []) for ax in axes.values() if isinstance(ax, dict))
+        axes = v52_cfg.get("axes") or []
+        axes_list = list(axes.values()) if isinstance(axes, dict) else (axes if isinstance(axes, list) else [])
+        cat_info["v52_axis_count"] = len(axes_list)
+        cat_info["v52_option_count"] = sum(
+            len(ax.get("options") or []) for ax in axes_list if isinstance(ax, dict)
+        )
         cat_info["v52_branches"] = v52_cfg.get("branches") or {}
         cat_info["v52_version"] = v52_cfg.get("version", "5.2.0")
         cat_info["active_seed_categories"] = cfg.get("seed_categories", [])

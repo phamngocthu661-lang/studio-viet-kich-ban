@@ -484,3 +484,24 @@ def test_signed_ota_verification_install_protection_and_api(tmp_path, monkeypatc
     assert chk.status_code == 200
     assert chk.json()["update_available"] is True
     assert chk.json()["latest_build"] == 219
+
+
+def test_padre_mx_v52_seeds_and_both_channels_empty_cluster_guards(isolated_writer_env):
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    _, client, _ = isolated_writer_env
+    hw = get_machine_hwids()
+    k = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k}).status_code == 200
+
+    # V5.2 DIVERSITY_AXES_80.json lưu axes dưới dạng list -> /api/title-engine/seeds phải xử lý chuẩn không lỗi values()
+    r_seeds = client.get("/api/title-engine/seeds", headers={"X-Studio-Channel": "padre_mx"})
+    assert r_seeds.status_code == 200
+    assert r_seeds.json()["v52_axis_count"] == 80
+    assert r_seeds.json()["v52_option_count"] > 0
+
+    # Cả 2 kênh đều chặn 400 sạch khi kho kịch bản hoặc dàn ý trống
+    for ck in ("nhat_drama", "padre_mx"):
+        hdr = {"X-Studio-Channel": ck}
+        assert client.post("/api/cluster/run", headers=hdr, json={}).status_code == 400
+        assert client.post("/api/cluster/check-outlines", headers=hdr, json={}).status_code == 400

@@ -61,3 +61,10 @@
 - **Tự Động Cập Nhật & Bảo Mật GitHub ([`.gitignore`](file:///D:/STUDIO_VIET_KICH_BAN/.gitignore), [`Cap_Nhat_Nhanh.bat`](file:///D:/STUDIO_VIET_KICH_BAN/Cap_Nhat_Nhanh.bat), [`Cap_Nhat_Ca_2_App.bat`](file:///D:/STUDIO_VIET_KICH_BAN/Cap_Nhat_Ca_2_App.bat)):**
   - Tải & xác thực chữ ký cả 2 app trước khi dừng tiến trình (`8900`/`8899`), cài đặt an toàn và tự mở lại đồng thời cả 2 ứng dụng.
   - `.gitignore` & `ADMIN_KEYGEN/push_update_github.py` chặn tuyệt đối khóa ký `.pem`, API keys (`sk-`), `.local_api_token`, `ADMIN_KEYGEN/`, `config.json`, `projects_kho/`, `logs/` và profiles.
+
+## Cập nhật V2.1.3-UNIFIED — 04/12/2026: Sửa Lỗi Kho Hạt Giống V5.2, Guard Kho Trống Nhật & Favicon Console
+- **Sửa lỗi `AttributeError: 'list' object has no attribute 'values'` tại [`channels/padre_mx/backend/title_research_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/title_research_engine.py):**
+  - `get_seed_catalog()` hỗ trợ chuẩn danh sách 80 trục V5.2 dạng `list` lẫn `dict`, khôi phục 200 OK cho `GET /api/title-engine/seeds` trên kênh Mexico.
+- **Đồng bộ Guard Kho Trống tại [`channels/nhat_drama/backend/cluster_classifier.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/cluster_classifier.py) & [`channels/padre_mx/backend/cluster_classifier.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/cluster_classifier.py):**
+  - Chặn ngay `start_check_and_classify_async()` và `start_check_outlines_async()` trả HTTP 400 sạch nếu kho kịch bản hoặc dàn ý trống.
+- **Khắc phục 404 `/favicon.ico` tại [`frontend/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/index.html):** giúp trình duyệt đạt 0 console errors.
