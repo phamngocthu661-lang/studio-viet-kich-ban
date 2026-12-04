@@ -22,17 +22,26 @@ if /i "%~3"=="--auto" set "AUTO_MODE=1"
 set "PY_EXE=python"
 if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
     set "PY_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
-) else if exist "C:\Program Files\Python311\python.exe" (
-    set "PY_EXE=C:\Program Files\Python311\python.exe"
-) else if exist "%ORIG_DIR%\python_path.txt" (
-    set /p CUSTOM_PY=<"%ORIG_DIR%\python_path.txt"
-    if exist "%CUSTOM_PY%" set "PY_EXE=%CUSTOM_PY%"
+    goto :INIT_STAGE
 )
+if exist "C:\Program Files\Python311\python.exe" (
+    set "PY_EXE=C:\Program Files\Python311\python.exe"
+    goto :INIT_STAGE
+)
+if exist "%ORIG_DIR%\python_path.txt" (
+    set /p CUSTOM_PY=<"%ORIG_DIR%\python_path.txt"
+    goto :CHECK_CUSTOM_PY
+)
+goto :INIT_STAGE
 
+:CHECK_CUSTOM_PY
+if exist "%CUSTOM_PY%" set "PY_EXE=%CUSTOM_PY%"
+
+:INIT_STAGE
 set "STAGE_DIR=%TEMP%\studio_ota_one_%RANDOM%"
 mkdir "%STAGE_DIR%" >nul 2>&1
 
-echo [1/4] Dang tai & xac thuc Ed25519 cho Studio Viet Kich Ban...
+echo [1/4] Dang tai va xac thuc Ed25519 cho Studio Viet Kich Ban...
 curl.exe -fSL --noproxy * --connect-timeout 20 --max-time 300 -o "%STAGE_DIR%\app.zip" "https://codeload.github.com/phamngocthu661-lang/studio-viet-kich-ban/zip/refs/heads/main"
 if errorlevel 1 goto :ERR_FAIL
 "%PY_EXE%" -B -I "%ORIG_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app.zip" --dest "%STAGE_DIR%\ext" > "%STAGE_DIR%\src.txt"
@@ -56,7 +65,7 @@ if "%AUTO_MODE%"=="0" timeout /t 3 /nobreak >nul
 exit /b 0
 
 :ERR_FAIL
-echo [LOI] Cap nhat that bai. Ung dung & du lieu duoc giu nguyen.
+echo [LOI] Cap nhat that bai. Ung dung va du lieu duoc giu nguyen.
 rmdir /s /q "%STAGE_DIR%" >nul 2>&1
 if "%AUTO_MODE%"=="0" pause
 exit /b 1

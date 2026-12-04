@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-04 18:51",
-  "changelog": "Gộp 2 kênh Viết Kịch Bản Nhật Drama & Ông Già Mexico + Khóa bản quyền dùng chung + Cập nhật OTA ký Ed25519."
+  "released_at": "2026-12-04 18:53",
+  "changelog": "Fix Windows Batch delayed expansion va escape dau & trong Cap_Nhat_Ca_2_App.bat va Cap_Nhat_Nhanh.bat"
 }
