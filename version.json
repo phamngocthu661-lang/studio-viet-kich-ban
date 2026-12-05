@@ -1,6 +1,6 @@
 {
-  "version": "V2.1.9-UNIFIED",
-  "build_number": 219,
+  "version": "V2.2.0-UNIFIED",
+  "build_number": 220,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 13:14",
-  "changelog": "Sua loi Day & Chay Luon Dan Y tu chay nhung khong hien thi trong Kho Kich Ban Dan Y"
+  "released_at": "2026-12-05 19:14",
+  "changelog": "Nang cap Pheu chong trung da tang ONNX+TF-IDF+8gram (300-3000+ bai), Khoa Loi 50%, Fast-Fail 429, bo cat 50 dan y va chuyen nhanh 5 Nick ChatGPT Web ca 2 kenh"
 }

@@ -247,10 +247,13 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         low_threshold: float = 20.0
         cluster_threshold: float = 30.0
         recheck_from: float = 25.0
-        mode: str = "full"
+        mode: Optional[str] = None
         reclassify_only: bool = False
         force_rescore_all: bool = False
-        max_scripts: int = 50
+        max_scripts: int = 0
+        top_k: Optional[int] = None
+        core_lock_pct: Optional[float] = None
+        provider_mode: Optional[str] = None
 
     class NineRouterConfigReq(BaseModel):
         base_url: str = "http://localhost:20128/v1"
@@ -258,6 +261,11 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         model: Optional[str] = None
         workers: Optional[int] = None
         timeout_sec: Optional[int] = None
+        provider_mode: Optional[str] = None
+        prefilter_mode: Optional[str] = None
+        top_k: Optional[int] = None
+        batch_size: Optional[int] = None
+        core_lock_pct: Optional[float] = None
 
     class ImportDirReq(BaseModel):
         source_dir: Optional[str] = None
@@ -942,6 +950,9 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             mode=req.mode,
             reclassify_only=req.reclassify_only,
             force_rescore_all=req.force_rescore_all,
+            top_k=req.top_k,
+            core_lock_pct=req.core_lock_pct,
+            provider_mode=req.provider_mode,
         )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])
@@ -949,6 +960,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
 
     @app.post("/api/cluster/check-outlines")
     def api_cluster_check_outlines(req: ClusterRunReq):
+        eff_max = max(0, min(5000, int(req.max_scripts or 0)))
         res = cluster_service.start_check_outlines_async(
             low_threshold=req.low_threshold,
             cluster_threshold=min(float(req.cluster_threshold or 30.0), 30.0),
@@ -956,7 +968,10 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             mode=req.mode,
             reclassify_only=req.reclassify_only,
             force_rescore_all=req.force_rescore_all,
-            max_scripts=min(max(1, int(req.max_scripts or 50)), 50),
+            max_scripts=eff_max,
+            top_k=req.top_k,
+            core_lock_pct=req.core_lock_pct,
+            provider_mode=req.provider_mode,
         )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])

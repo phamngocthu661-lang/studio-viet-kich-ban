@@ -393,19 +393,24 @@
 
         <div class="subcard" style="margin-bottom:10px; border-color:#1e3a5f;">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-            <strong>⚡ AI Check Trùng — API 9router (Model Antigravity)</strong>
+            <strong>⚡ AI Check Trùng — 9router hoặc 5 Nick ChatGPT Web</strong>
             <span class="pill" id="nr-status-badge">Chưa cấu hình model</span>
           </div>
           <div class="row">
+            <label>Nguồn AI:</label>
+            <select id="nr-provider-mode" style="min-width:175px;">
+              <option value="9router" selected>⚡ API 9router (Khuyên dùng)</option>
+              <option value="chatgpt_web">🌐 5 Nick ChatGPT Web ($0)</option>
+            </select>
             <label>Base URL:</label>
-            <input id="nr-base-url" type="text" value="http://localhost:20128/v1" style="width:215px;" />
+            <input id="nr-base-url" type="text" value="http://localhost:20128/v1" style="width:205px;" />
             <label>API Key:</label>
-            <input id="nr-api-key" type="password" placeholder="Key 9router (nếu có)" style="width:165px;" />
+            <input id="nr-api-key" type="password" placeholder="Key 9router (nếu có)" style="width:155px;" />
             <label>Model:</label>
-            <select id="nr-model-select" style="min-width:210px;">
+            <select id="nr-model-select" style="min-width:200px;">
               <option value="">-- Bấm Tải Model --</option>
             </select>
-            <input id="nr-model-input" type="text" placeholder="Hoặc gõ ID (VD: ag/gemini-2.5-pro)" style="width:215px;" />
+            <input id="nr-model-input" type="text" placeholder="Hoặc gõ ID (VD: oc/deepseek-v4.1-flash-free)" style="width:215px;" />
             <label>Luồng AI:</label>
             <input id="nr-workers" type="number" min="1" max="16" step="1" value="4" style="width:58px;" />
           </div>
@@ -413,33 +418,43 @@
             <button class="btn btn-sm btn-blue" id="btn-nr-fetch-models" type="button">🔄 Tải Model 9router</button>
             <button class="btn btn-sm" id="btn-nr-test" type="button">🧪 Test Kết Nối</button>
             <button class="btn btn-sm btn-primary" id="btn-nr-save" type="button">💾 Lưu Cấu Hình</button>
-            <span class="muted">9router chỉ dùng cho Check Trùng (Dàn Ý, Kịch Bản, Cổng 1 Tóm tắt) — 100% AI, không lọc TF-IDF Python.</span>
+            <span class="muted">Phễu Kép rút gọn 10 trục + Xương sống rồi lọc Embedding Offline &amp; TF-IDF trên toàn kho trước khi AI chấm.</span>
           </div>
         </div>
 
         <div class="subcard">
           <div class="row">
             <label>Hạt giống sạch tối đa (%):</label>
-            <input id="inp-low-threshold" type="number" min="5" max="30" step="1" value="20" style="width:65px;" />
+            <input id="inp-low-threshold" type="number" min="5" max="30" step="1" value="20" style="width:60px;" />
             <label>Dàn Ý / Cụm Trùng trên (%):</label>
-            <input id="inp-cluster-threshold" type="number" min="15" max="50" step="1" value="30" style="width:65px;" />
-            <label>Tối đa KB đối chiếu:</label>
-            <input id="inp-max-scripts" type="number" min="5" max="50" step="1" value="50" style="width:65px;" />
+            <input id="inp-cluster-threshold" type="number" min="15" max="50" step="1" value="30" style="width:60px;" />
+            <label title="Khóa riêng 3 trục cốt lõi: Động cơ (D1) + Bí mật (D2) + Chuỗi diễn biến (D3). Nếu >= ngưỡng này vẫn chặn trùng dù đổi bối cảnh.">Khóa Lõi D1..D3 (%):</label>
+            <input id="inp-core-lock" type="number" min="20" max="95" step="1" value="50" style="width:60px;" />
+            <label title="0 = đối chiếu 100% kho kịch bản cũ (khuyên dùng).">Giới hạn KB (0=100% kho):</label>
+            <input id="inp-max-scripts" type="number" min="0" max="5000" step="1" value="0" style="width:65px;" />
             <label>Chấm lại từ (%):</label>
-            <input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" style="width:65px;" />
-            <label>Chế độ AI:</label>
-            <select id="sel-cluster-mode">
-              <option value="full" selected>100% AI 9router (Không lọc Python TF-IDF)</option>
+            <input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" style="width:58px;" />
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <label>Chế độ lọc Tầng 2:</label>
+            <select id="sel-cluster-mode" style="min-width:295px;">
+              <option value="hybrid" selected>🧠 Phễu Kép: Embedding Offline + D1..D10 + 8-gram (300–3.000 bài)</option>
+              <option value="tfidf">⚡ TF-IDF đa trục + 8-gram (Không tải model ngoài)</option>
+              <option value="full">🐢 Vét cạn 100% không lọc (chỉ kho nhỏ &lt; 30 bài)</option>
             </select>
+            <label title="Số đối thủ nguy hiểm nhất kéo ra cho mỗi bài trên toàn kho.">Top-K:</label>
+            <input id="inp-top-k" type="number" min="4" max="40" step="1" value="16" style="width:56px;" />
+            <label title="Số đối thủ gom vào 1 lượt hỏi AI.">Batch:</label>
+            <input id="inp-batch-size" type="number" min="2" max="16" step="1" value="8" style="width:52px;" />
           </div>
           <div class="row" style="margin-top:8px;">
             <label class="row" style="gap:6px; cursor:pointer;">
               <input id="chk-force-rescore-all" type="checkbox" />
-              <span>♻️ Chấm lại toàn bộ từ đầu bằng 9router (bỏ qua cache điểm ChatGPT cũ) · Riêng Dàn Ý luôn khóa &le; 30% &amp; tự chia Folder riêng</span>
+              <span>♻️ Chấm lại toàn bộ từ đầu (bỏ qua cache cũ) · Dàn Ý khóa &le; 30% &amp; Khóa Lõi D1..D3 &ge; 50%</span>
             </label>
           </div>
           <div class="row" style="margin-top:10px;">
-            <button class="btn btn-warn" id="btn-cluster-check-outlines" type="button">🧩 Check Trùng &amp; Chia Folder Dàn Ý (&le; 30% · Tối đa 50 KB)</button>
+            <button class="btn btn-warn" id="btn-cluster-check-outlines" type="button">🧩 Check Trùng &amp; Chia Folder Dàn Ý (100% Kho)</button>
             <button class="btn btn-sm" id="btn-open-outline-split-dir" type="button">📂 Mở Thư Mục Chia Dàn Ý</button>
             <button class="btn btn-sm" id="btn-open-outline-sent-dir" type="button">🎬 Mở Đã Đưa Đi Viết KB</button>
             <button class="btn btn-primary" id="btn-cluster-run" type="button">🔍 Check Trùng Kịch Bản &amp; Phân Loại Kho</button>

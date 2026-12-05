@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -17,6 +18,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+_STUDIO_ROOT = Path(__file__).resolve().parents[3]
+if str(_STUDIO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_STUDIO_ROOT))
+
+from shared.shared_dedup_funnel import (
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_CORE_LOCK_PCT,
+    DEFAULT_TOP_K,
+    clamp_nine_router_extensions,
+    parse_429_reset_seconds,
+    resolve_retry_wait_or_fatal,
+)
 from .logger_service import log_info, log_warn
 
 DEFAULT_NINE_ROUTER_CONFIG: Dict[str, Any] = {
@@ -25,6 +38,11 @@ DEFAULT_NINE_ROUTER_CONFIG: Dict[str, Any] = {
     "model": "",
     "workers": 4,
     "timeout_sec": 180,
+    "provider_mode": "9router",
+    "prefilter_mode": "hybrid",
+    "top_k": DEFAULT_TOP_K,
+    "batch_size": DEFAULT_BATCH_SIZE,
+    "core_lock_pct": DEFAULT_CORE_LOCK_PCT,
 }
 
 _CONFIG_LOCK = threading.Lock()
@@ -74,6 +92,7 @@ def load_nine_router_config(root_dir: Path) -> Dict[str, Any]:
                     out["timeout_sec"] = max(30, min(600, int(nr["timeout_sec"])))
                 except (TypeError, ValueError):
                     pass
+            clamp_nine_router_extensions(out, nr)
     except Exception:
         pass
     return out
@@ -109,6 +128,7 @@ def save_nine_router_config(root_dir: Path, updates: Dict[str, Any]) -> Dict[str
                 cur["timeout_sec"] = max(30, min(600, int(updates["timeout_sec"])))
             except (TypeError, ValueError):
                 pass
+        clamp_nine_router_extensions(cur, updates)
         data["nine_router"] = cur
         tmp = cfg_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -344,11 +364,14 @@ def chat_completion(
                 ) from exc
             if "HTTP 401" in msg or "HTTP 403" in msg:
                 raise
+            is_fatal, _, fatal_msg = resolve_retry_wait_or_fatal(msg, model, attempt)
+            if is_fatal:
+                raise NineRouterError(fatal_msg) from exc
         except Exception as exc:
             last_exc = exc
         log_warn("CLUSTER", f"[9router:{model}] Lần {attempt}/{max_retries} gặp lỗi: {last_exc}")
         if attempt < max_retries:
-            wait_s = min(15, 2 * attempt)
+            _, wait_s, _ = resolve_retry_wait_or_fatal(str(last_exc or ""), model, attempt)
             for _ in range(wait_s * 2):
                 if should_stop_cb and should_stop_cb():
                     raise RuntimeError("Đã dừng theo yêu cầu người dùng.")

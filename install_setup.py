@@ -78,14 +78,14 @@ def main() -> int:
     _run_pip(["install", "--upgrade", "pip", "setuptools", "wheel"], "Đang nâng cấp pip, setuptools, wheel...")
 
     ok_req = _run_pip(
-        ["install", "--prefer-binary", "-r", str(req_file)],
+        ["install", "--prefer-binary", "--upgrade-strategy", "only-if-needed", "-r", str(req_file)],
         "Đang cài đặt các gói từ requirements.txt...",
     )
     if not ok_req:
         for line in req_file.read_text(encoding="utf-8").splitlines():
             pkg = line.strip()
             if pkg and not pkg.startswith("#"):
-                _run_pip(["install", "--prefer-binary", pkg])
+                _run_pip(["install", "--prefer-binary", "--upgrade-strategy", "only-if-needed", pkg])
 
     print("\n[BƯỚC 2/2] Kiểm tra lại thư viện lõi...")
     pkg_map = {

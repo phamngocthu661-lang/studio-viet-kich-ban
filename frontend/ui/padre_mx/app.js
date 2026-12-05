@@ -305,12 +305,31 @@
     return typed || ($("nr-model") && $("nr-model").value) || "";
   }
 
+  function _readNineRouterPayloadFromUI() {
+    return {
+      base_url: $("nr-base-url").value,
+      api_key: $("nr-api-key").value,
+      model: _getActiveModelValue(),
+      workers: Number($("nr-workers").value || 4),
+      provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
+      prefilter_mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
+      top_k: Math.max(4, Math.min(50, parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16)),
+      batch_size: Math.max(2, Math.min(16, parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8)),
+      core_lock_pct: Math.max(35, Math.min(80, parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50)),
+    };
+  }
+
   async function loadNineRouter() {
     try {
       const cfg = await api("/api/nine-router/config");
       $("nr-base-url").value = cfg.base_url || "http://localhost:20128/v1";
       $("nr-api-key").value = cfg.api_key || "";
       $("nr-workers").value = cfg.workers || 4;
+      if ($("nr-provider-mode")) $("nr-provider-mode").value = cfg.provider_mode || "9router";
+      if ($("sel-cluster-mode")) $("sel-cluster-mode").value = cfg.prefilter_mode || "hybrid";
+      if ($("inp-top-k")) $("inp-top-k").value = cfg.top_k || 16;
+      if ($("inp-batch-size")) $("inp-batch-size").value = cfg.batch_size || 8;
+      if ($("inp-core-lock")) $("inp-core-lock").value = cfg.core_lock_pct ?? 50;
       if (cfg.model) {
         $("nr-model").innerHTML = `<option value="${escapeHtml(cfg.model)}">${escapeHtml(cfg.model)}</option>`;
         if ($("nr-model-input")) $("nr-model-input").value = cfg.model;
@@ -327,16 +346,16 @@
     } catch (e) { alert(e.message); }
   });
   $("btn-nr-save").addEventListener("click", async () => {
-    await api("/api/nine-router/config", "POST", {
-      base_url: $("nr-base-url").value,
-      api_key: $("nr-api-key").value,
-      model: _getActiveModelValue(),
-      workers: Number($("nr-workers").value || 4),
-    });
-    alert("Đã lưu cấu hình 9router!");
+    await api("/api/nine-router/config", "POST", _readNineRouterPayloadFromUI());
+    alert("Đã lưu cấu hình AI & Phễu check trùng!");
   });
   $("btn-nr-test").addEventListener("click", async () => {
     try {
+      const pMode = ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router";
+      if (pMode === "chatgpt_web") {
+        alert("Đang chọn chế độ 5 Nick ChatGPT Web (ổn định không 429). Hãy bấm Test ở Tab 1 nếu muốn kiểm tra từng nick trình duyệt.");
+        return;
+      }
       const res = await api("/api/nine-router/test", "POST", {});
       alert("9router phản hồi: " + res.reply);
     } catch (e) { alert(e.message); }
@@ -380,7 +399,12 @@
     const low = Math.max(5, Math.min(35, parseFloat(($("inp-low-threshold") && $("inp-low-threshold").value) || "20") || 20));
     const high = Math.max(low + 1, Math.min(60, parseFloat(($("inp-cluster-threshold") && $("inp-cluster-threshold").value) || "35") || 35));
     const recheck = Math.max(15, Math.min(60, parseFloat(($("inp-recheck-from") && $("inp-recheck-from").value) || "25") || 25));
-    return { low, high, recheck };
+    const prefilterMode = ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid";
+    const topK = Math.max(4, Math.min(50, parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16));
+    const batchSize = Math.max(2, Math.min(16, parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8));
+    const coreLockPct = Math.max(35, Math.min(80, parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50));
+    const providerMode = ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router";
+    return { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode };
   }
 
   function _updateTierCardsAndBadges() {
@@ -405,14 +429,18 @@
 
   async function startCluster(reclassifyOnly) {
     try {
-      const { low, high, recheck } = _readClusterThresholdsFromUI();
+      const { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
       const forceRescore = !reclassifyOnly && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
-      if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu bằng 9router (bỏ cache cũ)?")) return;
+      if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu bằng AI (bỏ cache cũ)?")) return;
       await api("/api/cluster/run", "POST", {
         low_threshold: low,
         cluster_threshold: high,
         recheck_from: recheck,
-        mode: "full",
+        mode: prefilterMode,
+        top_k: topK,
+        batch_size: batchSize,
+        core_lock_pct: coreLockPct,
+        provider_mode: providerMode,
         reclassify_only: !!reclassifyOnly,
         force_rescore_all: forceRescore,
       });
@@ -424,10 +452,18 @@
   $("btn-check-outlines").addEventListener("click", async () => {
     try {
       const forceRescore = !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
-      const maxKb = Math.min(50, Math.max(1, parseInt(($("inp-max-scripts") && $("inp-max-scripts").value) || "50", 10) || 50));
+      const rawMax = $("inp-max-scripts") ? $("inp-max-scripts").value : "0";
+      const parsedMax = parseInt(rawMax === "" || rawMax === undefined ? "0" : rawMax, 10);
+      const maxKb = Number.isFinite(parsedMax) ? Math.max(0, Math.min(5000, parsedMax)) : 0;
+      const { prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
       await api("/api/cluster/check-outlines", "POST", {
         cluster_threshold: 30,
         max_scripts: maxKb,
+        mode: prefilterMode,
+        top_k: topK,
+        batch_size: batchSize,
+        core_lock_pct: coreLockPct,
+        provider_mode: providerMode,
         force_rescore_all: forceRescore,
       });
       setActiveClusterFilter("outline_report");
@@ -448,7 +484,7 @@
         <td colspan="4">
           <div class="row" style="justify-content:space-between;">
             <span>${bannerText}</span>
-            <button class="btn-amber" id="btn-inline-check-outlines-mx" type="button">🧩 Chạy Check Trùng ${Math.min(50, latestOutlineItemsInKho.length)} Dàn Ý Ngay</button>
+            <button class="btn-amber" id="btn-inline-check-outlines-mx" type="button">🧩 Chạy Check Trùng ${latestOutlineItemsInKho.length} Dàn Ý Ngay</button>
           </div>
         </td>
       </tr>`;
@@ -506,7 +542,12 @@
       const unchkNote = latestOutlineItemsInKho.length > items.length
         ? ` · <span class="pill warn">Kho có ${latestOutlineItemsInKho.length} DY (cần bấm Check lại)</span>`
         : "";
-      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${unchkNote}</td></tr>`;
+      const pf = outRep.prefilter_stats || {};
+      const pfNote = pf.total_possible_pairs
+        ? ` · <span class="pill ok">Phễu ${escapeHtml((pf.mode || "hybrid").toUpperCase())}: chấm ${pf.selected_pairs || 0}/${pf.total_possible_pairs} cặp (tiết kiệm ${pf.savings_pct || 0}%)</span>`
+        : "";
+      const coreNote = ` · Khóa lõi D1-D3: <strong>&ge; ${outRep.core_lock_pct ?? 50}%</strong>`;
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
       if (!items.length) {
         tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
         return;
@@ -514,10 +555,11 @@
       tbody.innerHTML = bannerRow + items.map((it) => {
         const passed = it.outline_pass !== undefined ? !!it.outline_pass : !!it.pass;
         const cls = passed ? "ok" : "bad";
-        const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : "🔴 Trùng (>30%)");
+        const coreTag = it.core_blocked ? " (Khóa Lõi)" : (it.core_max_pct > 0 ? ` · Lõi ${it.core_max_pct}%` : "");
+        const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : `🔴 Trùng${coreTag}`);
         const fpath = it.folder_path || it.folder || "";
         const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
-        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span></td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
+        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span></td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
       }).join("");
       tbody.querySelectorAll(".btn-open-sub-folder").forEach((b) => {
         b.addEventListener("click", () => openFolder(b.dataset.fpath || "", "", b.dataset.mid || ""));

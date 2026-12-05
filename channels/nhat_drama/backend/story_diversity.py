@@ -25,6 +25,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import nine_router_client as nr
 from .logger_service import log_error, log_info, log_warn
 
+_STUDIO_ROOT = Path(__file__).resolve().parents[3]
+if str(_STUDIO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_STUDIO_ROOT))
+from shared import shared_dedup_funnel as df
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if ROOT_DIR.name.lower() == "app":
     ROOT_DIR = ROOT_DIR.parent
@@ -54,7 +59,7 @@ TITLE_BATCH_SIZE = 4
 MAX_TITLE_REWRITES = 2
 RECHECK_FROM_PCT = 35.0  # Cặp kịch bản từ 35% trở lên được chấm lần 2, lấy kết quả CAO hơn
 SYNOPSIS_RECHECK_FROM_PCT = 25.0  # Cặp tóm tắt từ 25% trở lên được chấm lần 2 để kiểm tra ngưỡng 35%
-PAIR_BATCH_SIZE = 4  # Giới hạn 4 truyện/lượt chấm để giảm dao động điểm giữa lần 1 và lần 2
+PAIR_BATCH_SIZE = 8  # Mặc định 8 truyện rút gọn/lượt chấm để giảm một nửa số lượt gọi AI mà vẫn giữ ổn định điểm
 
 # Giới hạn từ của khuôn điều tra cũ cho TOÀN kịch bản
 WORD_LIMITS = {"確認": 20, "記録": 12, "確かめ": 10}
@@ -781,7 +786,8 @@ class StoryDiversityService:
                 return parse(out)
             except nr.NineRouterError as exc:
                 last = exc
-                if "Chưa chọn Model" in str(exc) or "Chưa cấu hình Model" in str(exc) or "HTTP 401" in str(exc):
+                msg = str(exc)
+                if any(tok in msg for tok in ("Chưa chọn Model", "Chưa cấu hình Model", "HTTP 401", "HTTP 403", "đang tạm hết hạn mức")):
                     raise
             except Exception as exc:  # noqa: BLE001
                 if self.should_stop:
@@ -1226,10 +1232,12 @@ Mảng so_sanh phải có đủ {len(near)} truyện."""
         keys = ", ".join(f'"{c}": "..."' for c, _, _ in sc.CONTENT_DIMS)
         prompt = f"""Đọc TOÀN BỘ kịch bản tiếng Nhật dưới đây và mô tả nội dung thật sự có trong truyện bằng tiếng Việt.
 Không dùng Python hoặc công cụ. Không đánh giá hay hay dở. Không dùng tên riêng; gọi nhân vật theo vai trò.
-Mỗi mục viết 1–3 câu thật cụ thể (riêng D3 viết 8–12 bước nhân quả ngắn, từ đầu đến cuối truyện):
+TUYỆT ĐỐI CẤM tóm tắt chung chung sáo rỗng (phải ghi rõ hành động thật, âm mưu thật, cơ chế lật kèo, vật chứng và kết cục cụ thể).
+Mỗi mục viết 1–3 câu thật cụ thể (riêng D3 viết 8–12 bước nhân quả ngắn, từ đầu đến cuối truyện) và bổ sung thêm mục "XƯƠNG_SỐNG" (~100–120 chữ tóm tắt xuyên suốt cốt lõi):
 {_dims_text()}
+- XƯƠNG_SỐNG: Hoàn cảnh thật -> âm mưu/xung đột -> bước ngoặt -> chứng cứ lật kèo -> hậu quả kẻ xấu.
 
-Chỉ trả về JSON: {{{keys}}}
+Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
 
 ========== KỊCH BẢN
 {text}"""
@@ -1243,6 +1251,8 @@ Chỉ trả về JSON: {{{keys}}}
             short = [c for c, v in res.items() if len(v) < 5]
             if short:
                 raise ValueError(f"Mô tả quá ngắn: {short}")
+            spine = _flat(obj.get("XƯƠNG_SỐNG") or obj.get("core_spine") or "").strip()
+            res["XƯƠNG_SỐNG"] = spine or df.extract_core_spine(res)
             return res
 
         res = self._ask(f"DOCMU_{ma_id}", prompt, _parse, use_nine_router=use_nine_router)
@@ -1265,6 +1275,7 @@ Chỉ trả về JSON: {{{keys}}}
         out_dir: Path,
         kind_label: str = "TRUYỆN",
         use_nine_router: bool = True,
+        details_out: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
     ) -> Dict[Tuple[str, str], float]:
         blocks = "\n\n".join(f"[{kind_label} {i + 1}]\n{blocks_by_id[m]}" for i, m in enumerate(others))
         prompt = f"""Bạn là người chấm mức trùng nội dung giữa các câu chuyện. Không dùng Python hoặc công cụ.
@@ -1289,7 +1300,16 @@ Chỉ trả về JSON là mảng có đúng {len(others)} phần tử, "so" từ
             for i, m in enumerate(others, 1):
                 if i not in got:
                     raise ValueError(f"Thiếu điểm {kind_label.lower()} {i}")
-                res[tuple(sorted((anchor, m)))] = sc.content_overlap_pct(got[i])
+                row_scores = got[i]
+                pct = sc.content_overlap_pct(row_scores)
+                pair = tuple(sorted((anchor, m)))
+                res[pair] = pct
+                if details_out is not None:
+                    details_out[pair] = {
+                        "pct": pct,
+                        "core_pct": df.compute_core_overlap_pct(row_scores, sc.CONTENT_DIMS),
+                        "dims": {c: row_scores.get(c) for c, _, _ in sc.CONTENT_DIMS},
+                    }
             return res
 
         job = f"SOCAP_{anchor}_{tag}"
@@ -1305,7 +1325,10 @@ Chỉ trả về JSON là mảng có đúng {len(others)} phần tử, "so" từ
         use_nine_router: bool = True,
     ) -> Dict[Tuple[str, str], float]:
         formatted = {
-            m: "\n".join(f"  {c}: {fps[m][c]}" for c, _, _ in sc.CONTENT_DIMS)
+            m: (
+                (f"  XƯƠNG_SỐNG: {df.extract_core_spine(fps[m])}\n" if df.extract_core_spine(fps[m]) else "")
+                + "\n".join(f"  {c}: {fps[m].get(c, '')}" for c, _, _ in sc.CONTENT_DIMS)
+            )
             for m in [anchor, *others]
         }
         return self._judge_blocks(
@@ -1320,14 +1343,17 @@ Chỉ trả về JSON là mảng có đúng {len(others)} phần tử, "so" từ
         recheck_from: float,
         kind_label: str = "TRUYỆN",
         use_nine_router: bool = True,
+        batch_size: Optional[int] = None,
     ) -> Tuple[Dict[Tuple[str, str], float], Dict[Tuple[str, str], float], Dict[Tuple[str, str], float]]:
         """Hàm dùng chung cho cả đo cặp Tóm tắt (Cổng 1) và đo cặp Kịch bản (Cổng 2)."""
-        workers = nr.load_nine_router_config(self.root_dir)["workers"] if use_nine_router else 6
+        cfg_nr = nr.load_nine_router_config(self.root_dir)
+        workers = int(cfg_nr.get("workers") or 4) if use_nine_router else 5
+        eff_batch = max(2, int(batch_size or cfg_nr.get("batch_size") or PAIR_BATCH_SIZE))
         jobs = []
         for i, anchor in enumerate(ids):
             rest = ids[i + 1 :]
-            for k in range(0, len(rest), PAIR_BATCH_SIZE):
-                chunk = rest[k : k + PAIR_BATCH_SIZE]
+            for k in range(0, len(rest), eff_batch):
+                chunk = rest[k : k + eff_batch]
                 jobs.append(
                     lambda a=anchor, c=chunk, t=f"1_{k}": self._judge_blocks(
                         a, c, blocks_by_id, t, out_dir, kind_label=kind_label, use_nine_router=use_nine_router

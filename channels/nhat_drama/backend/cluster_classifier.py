@@ -21,12 +21,18 @@ import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+_STUDIO_ROOT = Path(__file__).resolve().parents[3]
+if str(_STUDIO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_STUDIO_ROOT))
+
+from shared import shared_dedup_funnel as df
 from . import nine_router_client as nr
 from . import story_diversity as sd
 from .adas_script_engine import pure_char_count
@@ -36,7 +42,7 @@ sc = sd.sc
 
 OUTLINE_FINGERPRINT_FILE = "dau_van_tay_dan_y.json"
 OUTLINE_DEFAULT_THRESHOLD = 30.0
-OUTLINE_MAX_COMPARE_SCRIPTS = 50
+OUTLINE_MAX_COMPARE_SCRIPTS = 5000  # Bỏ cắt cụt 50 bài; 0 = đối chiếu 100% kho nhờ Phễu Embedding + TF-IDF
 OUTLINE_SPLIT_DIRNAME = "DAN_Y_CHIA_FOLDER"
 OUTLINE_SENT_DIRNAME = "03_DA_DUA_DI_TAO_KICH_BAN"
 
@@ -792,15 +798,58 @@ class ClusterClassifierService:
         }
 
     # ------------------------------------------------------- Thực thi Check & Phân loại
+    def _resolve_cluster_runtime(
+        self,
+        *,
+        mode: Optional[str] = None,
+        top_k: Optional[int] = None,
+        batch_size: Optional[int] = None,
+        core_lock_pct: Optional[float] = None,
+        provider_mode: Optional[str] = None,
+    ) -> Tuple[bool, str, int, int, float, Dict[str, Any]]:
+        cfg = nr.load_nine_router_config(self.root_dir)
+        eff_prov = str(provider_mode or cfg.get("provider_mode") or "9router").strip().lower()
+        if eff_prov not in ("9router", "chatgpt_web"):
+            eff_prov = "9router"
+        use_nine_router = eff_prov != "chatgpt_web"
+        eff_mode = str(mode or cfg.get("prefilter_mode") or "hybrid").strip().lower()
+        if eff_mode not in ("hybrid", "tfidf", "full"):
+            eff_mode = "hybrid"
+        eff_top_k = max(4, min(40, int(top_k if top_k is not None else cfg.get("top_k", df.DEFAULT_TOP_K))))
+        eff_batch = max(2, min(16, int(batch_size if batch_size is not None else cfg.get("batch_size", df.DEFAULT_BATCH_SIZE))))
+        eff_core = max(20.0, min(95.0, float(core_lock_pct if core_lock_pct is not None else cfg.get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))))
+        return use_nine_router, eff_mode, eff_top_k, eff_batch, eff_core, cfg
+
+    def _ensure_ai_provider_ready(self, use_nine_router: bool) -> None:
+        if use_nine_router:
+            nr.validate_nine_router_ready(self.root_dir)
+            return
+        from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
+
+        if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            time.sleep(5)
+            if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+                raise RuntimeError(
+                    "Chưa có cửa sổ Chrome ChatGPT Web nào đăng nhập sẵn. Hãy mở/đăng nhập 5 nick ChatGPT ở Tab 1 hoặc chuyển lại sang 9router."
+                )
+
     def start_check_and_classify_async(
         self,
         low_threshold: float = 20.0,
         cluster_threshold: float = 35.0,
         recheck_from: float = 25.0,
-        mode: str = "full",
+        mode: Optional[str] = None,
         reclassify_only: bool = False,
         force_rescore_all: bool = False,
+        top_k: Optional[int] = None,
+        core_lock_pct: Optional[float] = None,
+        provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
+        use_nr, eff_mode, _, _, _, _ = self._resolve_cluster_runtime(
+            mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
+        )
+        engine_lbl = "9router" if use_nr else "5 Nick ChatGPT Web"
+        mode_lbl = "Phễu Embedding+D1..D10" if eff_mode == "hybrid" else ("TF-IDF đa trục" if eff_mode == "tfidf" else "100% Vét cạn")
         with self._lock:
             if self.state["running"]:
                 return {"ok": False, "message": f"Đang chạy: {self.state['task']}. Vui lòng đợi xong."}
@@ -812,11 +861,11 @@ class ClusterClassifierService:
             self.should_stop = False
             self.story_service.should_stop = False
             if reclassify_only:
-                task_name = "Phân loại lại theo ngưỡng mới"
+                task_name = "Phân loại lại theo ngưỡng mới & Khóa Lõi (0 tốn lượt AI)"
             elif force_rescore_all:
-                task_name = "Chấm lại toàn bộ kho 100% bằng 9router Antigravity"
+                task_name = f"Chấm lại kho ({mode_lbl} · {engine_lbl})"
             else:
-                task_name = "Check trùng kho 100% AI (9router Antigravity) & Phân loại"
+                task_name = f"Check trùng kho ({mode_lbl} · {engine_lbl}) & Phân loại"
             self.state = {"running": True, "task": task_name, "progress": 0, "message": f"Bắt đầu: {task_name}", "result": None}
 
         def _worker() -> None:
@@ -825,9 +874,12 @@ class ClusterClassifierService:
                     low_threshold=low_threshold,
                     cluster_threshold=cluster_threshold,
                     recheck_from=recheck_from,
-                    mode=mode,
+                    mode=eff_mode,
                     reclassify_only=reclassify_only,
                     force_rescore_all=force_rescore_all,
+                    top_k=top_k,
+                    core_lock_pct=core_lock_pct,
+                    provider_mode=provider_mode,
                 )
                 self._set(
                     running=False,
@@ -851,6 +903,8 @@ class ClusterClassifierService:
         self,
         items: List[Dict[str, Any]],
         force_rescore_all: bool = False,
+        *,
+        use_nine_router: bool = True,
     ) -> Dict[str, Dict[str, str]]:
         fps: Dict[str, Dict[str, str]] = {}
         todo: List[Dict[str, Any]] = []
@@ -862,11 +916,11 @@ class ClusterClassifierService:
             else:
                 todo.append(it)
         if todo:
-            nr.validate_nine_router_ready(self.root_dir)
-            workers = nr.load_nine_router_config(self.root_dir)["workers"]
+            workers = nr.load_nine_router_config(self.root_dir)["workers"] if use_nine_router else 5
+            eng_lbl = "9router" if use_nine_router else "5 Nick ChatGPT Web"
             self._set(
                 message=(
-                    f"Đang dùng 9router Antigravity đọc mù & rút trích 10 tiêu chí cho {len(todo)} kịch bản "
+                    f"Đang dùng {eng_lbl} đọc mù & rút trích 10 tiêu chí + Xương sống cho {len(todo)} kịch bản "
                     f"(bỏ qua {len(fps)} bài đã có vân tay)..."
                 ),
                 progress=10,
@@ -875,7 +929,7 @@ class ClusterClassifierService:
             def _extract_one(it: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
                 mid = it["ma_id"]
                 text = Path(it["script_path"]).read_text(encoding="utf-8", errors="ignore")
-                fp = self.story_service._fingerprint(mid, text, use_nine_router=True, force=force_rescore_all)
+                fp = self.story_service._fingerprint(mid, text, use_nine_router=use_nine_router, force=force_rescore_all)
                 return mid, fp
 
             for mid, fp in self.story_service._parallel([lambda x=x: _extract_one(x) for x in todo], workers=workers):
@@ -890,14 +944,36 @@ class ClusterClassifierService:
         mode: str,
         cluster_threshold: float,
         force_rescore_all: bool = False,
+        *,
+        top_k: int = df.DEFAULT_TOP_K,
+        stats_out: Optional[Dict[str, Any]] = None,
+        verbatim_out: Optional[Dict[Tuple[str, str], float]] = None,
     ) -> List[Tuple[str, str]]:
-        """Trả về 100% danh sách cặp (mid_a, mid_b) cần AI 9router chấm (bỏ hoàn toàn lọc TF-IDF Python)."""
-        missing: List[Tuple[str, str]] = []
-        for i, a in enumerate(items):
-            for b in items[i + 1 :]:
-                if force_rescore_all or _pair_key(a["sha256"], b["sha256"]) not in cache:
-                    missing.append((a["ma_id"], b["ma_id"]))
-        return missing
+        """Lọc ứng viên Top-K trên toàn kho qua Embedding ONNX + TF-IDF đa trục + 8-gram (hoặc vét cạn nếu mode=='full')."""
+        script_texts: Dict[str, str] = {}
+        if str(mode or "").lower() != "full":
+            for it in items:
+                sp = Path(it.get("script_path") or "")
+                if sp.is_file():
+                    try:
+                        script_texts[str(it["ma_id"])] = sp.read_text(encoding="utf-8", errors="ignore")
+                    except Exception:
+                        pass
+        pairs, st = df.select_candidate_pairs(
+            query_items=items,
+            pool_items=items,
+            fps=fps,
+            existing_cache=cache,
+            top_k=top_k,
+            prefilter_mode=mode or "hybrid",
+            force_rescore_all=force_rescore_all,
+            embed_cache_path=self.root_dir / "lich_su_truyen" / "embedding_cache.npz",
+            script_texts=script_texts or None,
+            verbatim_out=verbatim_out,
+        )
+        if stats_out is not None:
+            stats_out.update(st)
+        return pairs
 
     def _score_missing_pairs(
         self,
@@ -909,80 +985,94 @@ class ClusterClassifierService:
         cache_saver: Optional[Callable[[Dict[str, Dict[str, Any]]], None]] = None,
         report_prefix: str = "kho",
         kind_label: str = "TRUYỆN",
+        use_nine_router: bool = True,
+        batch_size: Optional[int] = None,
     ) -> None:
         if not missing_pairs:
             return
-        cfg = nr.validate_nine_router_ready(self.root_dir)
-        model_id = str(cfg.get("model") or "")
-        workers = int(cfg.get("workers") or 4)
+        cfg = nr.load_nine_router_config(self.root_dir)
+        model_id = str(cfg.get("model") or "") if use_nine_router else "chatgpt_web"
+        prov_lbl = "9router" if use_nine_router else "chatgpt_web"
+        workers = int(cfg.get("workers") or 4) if use_nine_router else 5
+        eff_batch = max(2, min(16, int(batch_size or cfg.get("batch_size") or sd.PAIR_BATCH_SIZE)))
 
         saver = cache_saver or self.save_pair_cache
         out_dir = self.root_dir / "lich_su_truyen" / "bao_cao_trung" / f"{report_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
         out_dir.mkdir(parents=True, exist_ok=True)
         by_id = {it["ma_id"]: it for it in items}
-        formatted = {
-            m: "\n".join(f"  {c}: {fps[m][c]}" for c, _, _ in sc.CONTENT_DIMS)
-            for m in by_id
-        }
+        formatted = {m: df.format_fingerprint_block(fps.get(m, {}), sc.CONTENT_DIMS) for m in by_id}
 
-        # Gom theo anchor để tận dụng PAIR_BATCH_SIZE = 4
         by_anchor: Dict[str, List[str]] = defaultdict(list)
         for a, b in missing_pairs:
             by_anchor[a].append(b)
 
         jobs = []
+        details_all: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        details_lock = threading.Lock()
         for anchor, others in by_anchor.items():
-            for k in range(0, len(others), sd.PAIR_BATCH_SIZE):
-                chunk = others[k : k + sd.PAIR_BATCH_SIZE]
-                jobs.append(
-                    lambda an=anchor, ch=chunk, tg=f"1_{k}": self.story_service._judge_blocks(
-                        an, ch, formatted, tg, out_dir, kind_label=kind_label, use_nine_router=True
+            for k in range(0, len(others), eff_batch):
+                chunk = others[k : k + eff_batch]
+                def _run_batch(an=anchor, ch=chunk, tg=f"1_{k}"):
+                    local_det: Dict[Tuple[str, str], Dict[str, Any]] = {}
+                    res = self.story_service._judge_blocks(
+                        an, ch, formatted, tg, out_dir,
+                        kind_label=kind_label,
+                        use_nine_router=use_nine_router,
+                        details_out=local_det,
                     )
-                )
+                    with details_lock:
+                        details_all.update(local_det)
+                    return res
+                jobs.append(_run_batch)
 
-        self._set(message=f"Đang so {len(missing_pairs)} cặp bằng 9router ({model_id})...", progress=40)
+        eng_name = f"9router ({model_id})" if use_nine_router else "5 Nick ChatGPT Web"
+        self._set(message=f"Đang so {len(missing_pairs)} cặp ({len(jobs)} lượt, batch={eff_batch}) bằng {eng_name}...", progress=40)
         first: Dict[Tuple[str, str], float] = {}
         for res in self.story_service._parallel(jobs, workers=workers):
             first.update(res)
-            # Lưu tiến độ cache dần để lỡ ngắt giữa chừng không mất điểm đã chấm
             for (ma, mb), pct in res.items():
                 pk = _pair_key(by_id[ma]["sha256"], by_id[mb]["sha256"])
-                cache[pk] = {
-                    "pct": pct,
-                    "lan_1": pct,
-                    "lan_2": None,
-                    "provider": "9router",
-                    "model": model_id,
-                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                }
+                det = details_all.get(tuple(sorted((ma, mb))))
+                cache[pk] = df.build_pair_cache_record(pct, provider=prov_lbl, model_id=model_id, detail=det, lan_1=pct)
             saver(cache)
 
         high = [p for p, v in first.items() if v >= recheck_from]
         if high and not self.should_stop:
-            self._set(message=f"9router chấm lại lần 2 cho {len(high)} cặp >= {recheck_from:.0f}%...", progress=75)
+            self._set(message=f"Chấm lại lần 2 cho {len(high)} cặp >= {recheck_from:.0f}% bằng {eng_name}...", progress=75)
             second: Dict[Tuple[str, str], float] = {}
-            for res in self.story_service._parallel(
-                [
-                    lambda p=p: self.story_service._judge_blocks(
-                        p[1], [p[0]], formatted, f"2_{p[0]}", out_dir, kind_label=kind_label, use_nine_router=True
+            details_re: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+            def _make_recheck(p):
+                def _run_re():
+                    local_det: Dict[Tuple[str, str], Dict[str, Any]] = {}
+                    res = self.story_service._judge_blocks(
+                        p[1], [p[0]], formatted, f"2_{p[0]}", out_dir,
+                        kind_label=kind_label,
+                        use_nine_router=use_nine_router,
+                        details_out=local_det,
                     )
-                    for p in high
-                ],
-                workers=workers,
-            ):
+                    with details_lock:
+                        details_re.update(local_det)
+                    return res
+                return _run_re
+
+            for res in self.story_service._parallel([_make_recheck(p) for p in high], workers=workers):
                 second.update(res)
+            first_sorted = {tuple(sorted(k)): v for k, v in first.items()}
             for p, v2 in second.items():
-                v1 = first[p]
+                sp = tuple(sorted(p))
+                v1 = first_sorted.get(sp, v2)
                 final_v = max(v1, v2)
-                pk = _pair_key(by_id[p[0]]["sha256"], by_id[p[1]]["sha256"])
-                cache[pk] = {
-                    "pct": final_v,
-                    "lan_1": v1,
-                    "lan_2": v2,
-                    "provider": "9router",
-                    "model": model_id,
-                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                }
+                pk = _pair_key(by_id[sp[0]]["sha256"], by_id[sp[1]]["sha256"])
+                det1 = details_all.get(sp) or {}
+                det2 = details_re.get(sp) or {}
+                c1, c2 = det1.get("core_pct"), det2.get("core_pct")
+                best_det = det2 if (c2 or 0) >= (c1 or 0) and v2 >= v1 else det1
+                if c1 is not None and c2 is not None:
+                    best_det = dict(best_det, core_pct=max(float(c1), float(c2)))
+                cache[pk] = df.build_pair_cache_record(
+                    final_v, provider=prov_lbl, model_id=model_id, detail=best_det, lan_1=v1, lan_2=v2
+                )
             saver(cache)
 
     def run_check_and_classify_sync(
@@ -990,36 +1080,68 @@ class ClusterClassifierService:
         low_threshold: float = 20.0,
         cluster_threshold: float = 35.0,
         recheck_from: float = 25.0,
-        mode: str = "full",
+        mode: Optional[str] = None,
         reclassify_only: bool = False,
         force_rescore_all: bool = False,
+        top_k: Optional[int] = None,
+        core_lock_pct: Optional[float] = None,
+        provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         items = scan_kho_scripts(self.engine.projects_dir)
         if not items:
             raise RuntimeError(f"Kho {self.engine.projects_dir} chưa có kịch bản nào hợp lệ.")
+        use_nr, eff_mode, eff_top_k, eff_batch, eff_core, _ = self._resolve_cluster_runtime(
+            mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
+        )
         cache = self.load_pair_cache()
+        prefilter_stats: Dict[str, Any] = {}
+        verbatim_hits: Dict[Tuple[str, str], float] = {}
 
         if not reclassify_only:
             need_fp = force_rescore_all or any(not it["has_fingerprint"] for it in items)
-            has_missing_pair = force_rescore_all or any(
-                _pair_key(a["sha256"], b["sha256"]) not in cache
-                for i, a in enumerate(items)
-                for b in items[i + 1 :]
-            )
-            if need_fp or has_missing_pair:
-                nr.validate_nine_router_ready(self.root_dir)
-            fps = self._ensure_fingerprints(items, force_rescore_all=force_rescore_all)
+            if need_fp:
+                self._ensure_ai_provider_ready(use_nr)
+            fps = self._ensure_fingerprints(items, force_rescore_all=force_rescore_all, use_nine_router=use_nr)
             missing_pairs = self._select_candidate_pairs(
-                items, fps, cache, mode, cluster_threshold, force_rescore_all=force_rescore_all
+                items,
+                fps,
+                cache,
+                eff_mode,
+                cluster_threshold,
+                force_rescore_all=force_rescore_all,
+                top_k=eff_top_k,
+                stats_out=prefilter_stats,
+                verbatim_out=verbatim_hits,
             )
-            self._score_missing_pairs(items, fps, missing_pairs, cache, recheck_from)
+            if prefilter_stats and eff_mode != "full":
+                self._set(
+                    message=(
+                        f"Phễu {prefilter_stats.get('method_used')}: lọc {prefilter_stats.get('raw_possible_pairs')} -> "
+                        f"{prefilter_stats.get('selected_pairs')} cặp (-{prefilter_stats.get('savings_pct')}%), cần chấm {len(missing_pairs)} cặp mới..."
+                    ),
+                    progress=30,
+                )
+            if missing_pairs:
+                self._ensure_ai_provider_ready(use_nr)
+                self._score_missing_pairs(
+                    items,
+                    fps,
+                    missing_pairs,
+                    cache,
+                    recheck_from,
+                    use_nine_router=use_nr,
+                    batch_size=eff_batch,
+                )
 
-        self._set(message="Đang gom Cụm & Hạt giống và Copy ra thư mục phân loại...", progress=90)
+        self._set(message="Đang gom Cụm & Hạt giống (gồm Khóa Lõi D1..D3) và Copy ra thư mục phân loại...", progress=90)
         return self.classify_and_export_from_cache(
             items=items,
             cache=cache,
             low_threshold=low_threshold,
             cluster_threshold=cluster_threshold,
+            core_lock_pct=eff_core,
+            verbatim_hits=verbatim_hits,
+            prefilter_stats=prefilter_stats,
         )
 
     def classify_and_export_from_cache(
@@ -1028,13 +1150,20 @@ class ClusterClassifierService:
         cache: Dict[str, Dict[str, Any]],
         low_threshold: float = 20.0,
         cluster_threshold: float = 35.0,
+        core_lock_pct: Optional[float] = None,
+        verbatim_hits: Optional[Dict[Tuple[str, str], float]] = None,
+        prefilter_stats: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Phân cụm đồ thị tăng tiến từ ma trận điểm trong cache và xuất ra `KHO_PHAN_LOAI/`."""
+        """Phân cụm đồ thị tăng tiến (kết hợp Khóa Lõi D1..D3) từ ma trận điểm trong cache và xuất ra `KHO_PHAN_LOAI/`."""
+        eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
         by_id = {it["ma_id"]: it for it in items}
         ids = [it["ma_id"] for it in items]
         pair_scores: Dict[Tuple[str, str], float] = {}
+        core_scores: Dict[Tuple[str, str], Optional[float]] = {}
+        core_lock_hits: List[Dict[str, Any]] = []
         adj: Dict[str, List[str]] = defaultdict(list)
         max_pct_of: Dict[str, float] = {m: 0.0 for m in ids}
+        max_core_of: Dict[str, float] = {m: 0.0 for m in ids}
         matches_of: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
 
         for i, a in enumerate(items):
@@ -1043,16 +1172,26 @@ class ClusterClassifierService:
                 rec = cache.get(_pair_key(a["sha256"], b["sha256"]))
                 if rec is None:
                     continue
-                pct = float(rec.get("pct", 0.0))
+                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
                 pair_scores[(ma, mb)] = pct
                 pair_scores[(mb, ma)] = pct
+                core_scores[(ma, mb)] = core_pct
+                core_scores[(mb, ma)] = core_pct
                 max_pct_of[ma] = max(max_pct_of[ma], pct)
                 max_pct_of[mb] = max(max_pct_of[mb], pct)
+                if core_pct is not None:
+                    max_core_of[ma] = max(max_core_of[ma], core_pct)
+                    max_core_of[mb] = max(max_core_of[mb], core_pct)
                 matches_of[ma].append((mb, pct))
                 matches_of[mb].append((ma, pct))
-                if pct > cluster_threshold:
+                is_dup, dup_reason = df.pair_is_duplicate(
+                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
+                )
+                if is_dup:
                     adj[ma].append(mb)
                     adj[mb].append(ma)
+                    if dup_reason == "core_lock":
+                        core_lock_hits.append({"cap": sorted([ma, mb]), "pct": pct, "core_pct": core_pct})
 
         # Connected Components trên các cạnh > cluster_threshold
         seen: Set[str] = set()
@@ -1228,11 +1367,18 @@ class ClusterClassifierService:
             "output_dir": str(out_root),
             "low_threshold_pct": low_threshold,
             "cluster_threshold_pct": cluster_threshold,
+            "core_lock_pct": eff_core,
             "tong_kich_ban": len(items),
             "so_hat_giong_doc_lap": seed_count,
             "so_trung_nhe": mid_count,
             "so_cum_trung": len(clusters),
             "tong_bai_trong_cum_trung": sum(len(c) for c in clusters),
+            "core_lock_hits": core_lock_hits[:50],
+            "prefilter_stats": prefilter_stats or {},
+            "verbatim_overlaps": [
+                {"cap": list(k), "pct": v}
+                for k, v in sorted((verbatim_hits or {}).items(), key=lambda x: -x[1])[:50]
+            ],
             "groups": groups_report,
             "top_pairs": [
                 {"cap": [a, b], "pct": pct}
@@ -1264,8 +1410,10 @@ class ClusterClassifierService:
         outline_text: str,
         title_ja: str = "",
         force: bool = False,
+        *,
+        use_nine_router: bool = True,
     ) -> Dict[str, str]:
-        """Rút trích 10 tiêu chí D1–D10 từ Dàn Ý Step 3 qua 9router Antigravity (lưu vào dau_van_tay_dan_y.json)."""
+        """Rút trích 10 tiêu chí D1–D10 + Xương sống 120 chữ từ Dàn Ý Step 3 (lưu vào dau_van_tay_dan_y.json)."""
         proj_dir = self.engine.projects_dir / ma_id
         fp_path = proj_dir / OUTLINE_FINGERPRINT_FILE
         sha = _sha256_text(outline_text)
@@ -1277,12 +1425,14 @@ class ClusterClassifierService:
             except Exception:
                 pass
         keys = ", ".join(f'"{c}": "..."' for c, _, _ in sc.CONTENT_DIMS)
-        prompt = f"""Đọc TOÀN BỘ Dàn Ý (Story Architecture Step 3) dưới đây và mô tả nội dung cốt truyện thật sự bằng tiếng Việt theo đúng 10 tiêu chí.
+        prompt = f"""Đọc TOÀN BỘ Dàn Ý (Story Architecture Step 3) dưới đây và mô tả nội dung cốt truyện thật sự bằng tiếng Việt theo đúng 10 tiêu chí + mục XƯƠNG_SỐNG (~100–120 chữ).
 Không dùng Python hoặc công cụ. Không dùng tên riêng; gọi nhân vật theo vai trò.
+TUYỆT ĐỐI CẤM tóm tắt chung chung sáo rỗng; phải nêu rõ âm mưu, hành động thật, cơ chế lật kèo, vật chứng và hậu quả kẻ xấu.
 Mỗi mục viết 1–3 câu thật cụ thể (riêng D3 viết 8–12 bước nhân quả ngắn từ mở đầu đến kết cục):
 {sd._dims_text()}
+- XƯƠNG_SỐNG: Hoàn cảnh thật -> âm mưu/xung đột -> bước ngoặt -> chứng cứ lật kèo -> kết cục.
 
-Chỉ trả về JSON: {{{keys}}}
+Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
 
 Tiêu đề tham khảo: {title_ja}
 ========== DÀN Ý STEP 3
@@ -1297,13 +1447,20 @@ Tiêu đề tham khảo: {title_ja}
             short = [c for c, v in res.items() if len(v) < 5]
             if short:
                 raise ValueError(f"Mô tả dàn ý quá ngắn: {short}")
+            spine = _flat(obj.get("XƯƠNG_SỐNG") or obj.get("core_spine") or "").strip()
+            res["XƯƠNG_SỐNG"] = spine or df.extract_core_spine(res)
             return res
 
-        res = self.story_service._ask(f"DOCMU_DY_{ma_id}", prompt, _parse, use_nine_router=True)
+        res = self.story_service._ask(f"DOCMU_DY_{ma_id}", prompt, _parse, use_nine_router=use_nine_router)
         cfg = nr.load_nine_router_config(self.root_dir)
         _atomic_write_json(
             fp_path,
-            {"sha256": sha, "provider": "9router", "model": cfg.get("model", ""), "noi_dung": res},
+            {
+                "sha256": sha,
+                "provider": "9router" if use_nine_router else "chatgpt_web",
+                "model": cfg.get("model", "") if use_nine_router else "chatgpt_web",
+                "noi_dung": res,
+            },
         )
         return res
 
@@ -1311,6 +1468,8 @@ Tiêu đề tham khảo: {title_ja}
         self,
         items: List[Dict[str, Any]],
         force_rescore_all: bool = False,
+        *,
+        use_nine_router: bool = True,
     ) -> Dict[str, Dict[str, str]]:
         fps: Dict[str, Dict[str, str]] = {}
         todo_scripts: List[Dict[str, Any]] = []
@@ -1330,26 +1489,27 @@ Tiêu đề tham khảo: {title_ja}
                 else:
                     todo_outlines.append(it)
 
-        workers = nr.load_nine_router_config(self.root_dir)["workers"]
+        workers = nr.load_nine_router_config(self.root_dir)["workers"] if use_nine_router else 5
+        eng_lbl = "9router" if use_nine_router else "5 Nick ChatGPT Web"
         if todo_scripts:
-            self._set(message=f"Đang dùng 9router Antigravity rút trích vân tay cho {len(todo_scripts)} kịch bản kho cũ...", progress=10)
+            self._set(message=f"Đang dùng {eng_lbl} rút trích vân tay cho {len(todo_scripts)} kịch bản kho cũ...", progress=10)
 
             def _one_sc(it: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
                 txt = Path(it["script_path"]).read_text(encoding="utf-8", errors="ignore")
                 return it["ma_id"], self.story_service._fingerprint(
-                    it["ma_id"], txt, use_nine_router=True, force=force_rescore_all
+                    it["ma_id"], txt, use_nine_router=use_nine_router, force=force_rescore_all
                 )
 
             for mid, fp in self.story_service._parallel([lambda x=x: _one_sc(x) for x in todo_scripts], workers=workers):
                 fps[mid] = fp
 
         if todo_outlines:
-            self._set(message=f"Đang dùng 9router Antigravity đọc mù & rút trích vân tay cho {len(todo_outlines)} Dàn Ý mới...", progress=22)
+            self._set(message=f"Đang dùng {eng_lbl} đọc mù & rút trích vân tay + Xương sống cho {len(todo_outlines)} Dàn Ý...", progress=22)
 
             def _one_ol(it: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
                 txt = Path(it["source_path"]).read_text(encoding="utf-8", errors="ignore")
                 return it["ma_id"], self._extract_outline_fingerprint(
-                    it["ma_id"], txt, it.get("title_ja", ""), force=force_rescore_all
+                    it["ma_id"], txt, it.get("title_ja", ""), force=force_rescore_all, use_nine_router=use_nine_router
                 )
 
             for mid, fp in self.story_service._parallel([lambda x=x: _one_ol(x) for x in todo_outlines], workers=workers):
@@ -1361,14 +1521,21 @@ Tiêu đề tham khảo: {title_ja}
         low_threshold: float = 20.0,
         cluster_threshold: float = OUTLINE_DEFAULT_THRESHOLD,
         recheck_from: float = 25.0,
-        mode: str = "full",
+        mode: Optional[str] = None,
         reclassify_only: bool = False,
         force_rescore_all: bool = False,
-        max_scripts: int = OUTLINE_MAX_COMPARE_SCRIPTS,
+        max_scripts: int = 0,
+        top_k: Optional[int] = None,
+        core_lock_pct: Optional[float] = None,
+        provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
-        # Dàn ý luôn khóa trần tối đa <= 30% (không được nới lên 50% như tiêu đề) & đối chiếu tối đa 50 kịch bản
         eff_thresh = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
-        eff_max_kb = max(1, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or OUTLINE_MAX_COMPARE_SCRIPTS)))
+        eff_max_kb = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
+        use_nr, eff_mode, _, _, _, _ = self._resolve_cluster_runtime(
+            mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
+        )
+        eng_lbl = "9router" if use_nr else "5 Nick ChatGPT Web"
+        scope_lbl = "100% kho" if eff_max_kb == 0 else f"tối đa {eff_max_kb} KB"
         with self._lock:
             if self.state["running"]:
                 return {"ok": False, "message": f"Đang chạy: {self.state['task']}. Vui lòng đợi xong."}
@@ -1381,11 +1548,11 @@ Tiêu đề tham khảo: {title_ja}
             self.should_stop = False
             self.story_service.should_stop = False
             if reclassify_only:
-                task_name = f"Chia lại thư mục Dàn Ý (ngưỡng <={eff_thresh:.0f}% · tối đa {eff_max_kb} KB)"
+                task_name = f"Chia lại thư mục Dàn Ý (ngưỡng <={eff_thresh:.0f}% · {scope_lbl})"
             elif force_rescore_all:
-                task_name = f"Chấm lại 100% Dàn Ý bằng 9router (<={eff_thresh:.0f}% · tối đa {eff_max_kb} KB)"
+                task_name = f"Chấm lại 100% Dàn Ý ({eff_mode} · {eng_lbl} · <={eff_thresh:.0f}%)"
             else:
-                task_name = f"Check trùng & Chia Folder Dàn Ý (ngưỡng <={eff_thresh:.0f}% · tối đa {eff_max_kb} KB)"
+                task_name = f"Check trùng & Chia Folder Dàn Ý ({eff_mode} · {eng_lbl} · {scope_lbl})"
             self.state = {"running": True, "task": task_name, "progress": 0, "message": f"Bắt đầu: {task_name}", "result": None}
 
         def _worker() -> None:
@@ -1394,18 +1561,21 @@ Tiêu đề tham khảo: {title_ja}
                     low_threshold=low_threshold,
                     cluster_threshold=eff_thresh,
                     recheck_from=recheck_from,
-                    mode=mode,
+                    mode=eff_mode,
                     reclassify_only=reclassify_only,
                     force_rescore_all=force_rescore_all,
                     max_scripts=eff_max_kb,
+                    top_k=top_k,
+                    core_lock_pct=core_lock_pct,
+                    provider_mode=provider_mode,
                 )
                 self._set(
                     running=False,
                     progress=100,
                     result=res,
                     message=(
-                        f"Check & Chia Folder Dàn Ý xong ({res['tong_dan_y_moi']} Dàn Ý vs {res['so_kho_cu_doi_chieu']}/{eff_max_kb} KB): "
-                        f"{res['so_dan_y_dat']} ĐẠT (<={eff_thresh:.0f}%), {res['so_dan_y_trung']} TRÙNG (> {eff_thresh:.0f}% · {res['ty_le_trung_dan_y_pct']}%)."
+                        f"Check & Chia Folder Dàn Ý xong ({res['tong_dan_y_moi']} Dàn Ý vs {res['so_kho_cu_doi_chieu']} KB): "
+                        f"{res['so_dan_y_dat']} ĐẠT (<={eff_thresh:.0f}%), {res['so_dan_y_trung']} TRÙNG ({res['ty_le_trung_dan_y_pct']}%)."
                     ),
                 )
             except Exception as exc:
@@ -1420,14 +1590,20 @@ Tiêu đề tham khảo: {title_ja}
         low_threshold: float = 20.0,
         cluster_threshold: float = OUTLINE_DEFAULT_THRESHOLD,
         recheck_from: float = 25.0,
-        mode: str = "full",
+        mode: Optional[str] = None,
         reclassify_only: bool = False,
         force_rescore_all: bool = False,
-        max_scripts: int = OUTLINE_MAX_COMPARE_SCRIPTS,
+        max_scripts: int = 0,
+        top_k: Optional[int] = None,
+        core_lock_pct: Optional[float] = None,
+        provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
-        # Ngưỡng Dàn Ý luôn khóa tối đa 30%; quy mô tối đa 50 kịch bản (50kb)
+        # Ngưỡng Dàn Ý luôn khóa tối đa 30%; quét 100% toàn bộ new_outlines (không còn cắt cụt 50 bài!)
         eff_thresh = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
-        eff_max_kb = max(1, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or OUTLINE_MAX_COMPARE_SCRIPTS)))
+        eff_max_kb = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
+        use_nr, eff_mode, eff_top_k, eff_batch, eff_core, _ = self._resolve_cluster_runtime(
+            mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
+        )
 
         items_all = scan_kho_outlines(self.engine.projects_dir)
         new_outlines = [it for it in items_all if it["kind"] == "new_outline"]
@@ -1443,49 +1619,60 @@ Tiêu đề tham khảo: {title_ja}
                 mt = 0.0
             return (mt, str(it.get("ma_id") or ""))
 
-        # Sắp xếp mới nhất trước và giới hạn tối đa `eff_max_kb` (50 kịch bản)
         existing_scripts.sort(key=_mtime_key, reverse=True)
-        existing_scripts = existing_scripts[:eff_max_kb]
-        if len(new_outlines) > eff_max_kb:
-            new_outlines = new_outlines[:eff_max_kb]
+        if eff_max_kb > 0:
+            existing_scripts = existing_scripts[:eff_max_kb]
         items = existing_scripts + new_outlines
 
         cache = self.load_outline_cache()
+        prefilter_stats: Dict[str, Any] = {}
         if not reclassify_only:
-            # Chấm 100% toàn bộ cặp: (Dàn Ý mới - Dàn Ý mới) + (Dàn Ý mới - tối đa 50 KB kho cũ), bỏ lọc TF-IDF Python
-            missing_pairs: List[Tuple[str, str]] = []
-            for i, a in enumerate(new_outlines):
-                for b in new_outlines[i + 1 :]:
-                    if force_rescore_all or _pair_key(a["sha256"], b["sha256"]) not in cache:
-                        missing_pairs.append(tuple(sorted((a["ma_id"], b["ma_id"]))))
-                for ref in existing_scripts:
-                    if force_rescore_all or _pair_key(a["sha256"], ref["sha256"]) not in cache:
-                        missing_pairs.append(tuple(sorted((a["ma_id"], ref["ma_id"]))))
-            missing_pairs = sorted(set(missing_pairs))
-
             need_any_fp = force_rescore_all or any(not it["has_fingerprint"] for it in items)
-            if need_any_fp or missing_pairs:
-                nr.validate_nine_router_ready(self.root_dir)
-
-            fps = self._ensure_outline_and_ref_fingerprints(items, force_rescore_all=force_rescore_all)
-            self._score_missing_pairs(
-                items,
-                fps,
-                missing_pairs,
-                cache,
-                recheck_from,
-                cache_saver=self.save_outline_cache,
-                report_prefix="dany",
-                kind_label="DÀN Ý",
+            if need_any_fp:
+                self._ensure_ai_provider_ready(use_nr)
+            fps = self._ensure_outline_and_ref_fingerprints(items, force_rescore_all=force_rescore_all, use_nine_router=use_nr)
+            missing_pairs, prefilter_stats = df.select_candidate_pairs(
+                query_items=new_outlines,
+                pool_items=items,
+                fps=fps,
+                existing_cache=cache,
+                top_k=eff_top_k,
+                prefilter_mode=eff_mode,
+                force_rescore_all=force_rescore_all,
+                embed_cache_path=self.root_dir / "lich_su_truyen" / "embedding_cache.npz",
             )
+            if prefilter_stats and eff_mode != "full":
+                self._set(
+                    message=(
+                        f"Phễu Dàn Ý ({prefilter_stats.get('method_used')}): lọc {prefilter_stats.get('raw_possible_pairs')} -> "
+                        f"{prefilter_stats.get('selected_pairs')} cặp (-{prefilter_stats.get('savings_pct')}%), cần chấm {len(missing_pairs)} cặp mới..."
+                    ),
+                    progress=32,
+                )
+            if missing_pairs:
+                self._ensure_ai_provider_ready(use_nr)
+                self._score_missing_pairs(
+                    items,
+                    fps,
+                    missing_pairs,
+                    cache,
+                    recheck_from,
+                    cache_saver=self.save_outline_cache,
+                    report_prefix="dany",
+                    kind_label="DÀN Ý",
+                    use_nine_router=use_nr,
+                    batch_size=eff_batch,
+                )
 
-        self._set(message="Đang phân loại & Chia Dàn Ý ra từng Folder riêng...", progress=92)
+        self._set(message="Đang phân loại & Chia Dàn Ý ra từng Folder riêng (gồm Khóa Lõi D1..D3)...", progress=92)
         return self.evaluate_outlines_from_cache(
             items=items,
             cache=cache,
             low_threshold=low_threshold,
             cluster_threshold=eff_thresh,
             max_scripts=eff_max_kb,
+            core_lock_pct=eff_core,
+            prefilter_stats=prefilter_stats,
         )
 
     def _export_outlines_to_folders(
@@ -1645,42 +1832,57 @@ Tiêu đề tham khảo: {title_ja}
         cache: Dict[str, Dict[str, Any]],
         low_threshold: float = 20.0,
         cluster_threshold: float = OUTLINE_DEFAULT_THRESHOLD,
-        max_scripts: int = OUTLINE_MAX_COMPARE_SCRIPTS,
+        max_scripts: int = 0,
+        core_lock_pct: Optional[float] = None,
+        prefilter_stats: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Phân loại Dàn Ý mới thành ĐẠT (<= 30%) / TRÙNG (> 30%), tự chia thành Folder riêng và lưu kết quả."""
+        """Phân loại toàn bộ Dàn Ý mới thành ĐẠT (<= 30% & lõi < 50%) / TRÙNG, tự chia Folder và lưu kết quả."""
         cluster_threshold = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
-        max_scripts = max(1, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or OUTLINE_MAX_COMPARE_SCRIPTS)))
+        eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
+        eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
         new_outlines = [it for it in items if it["kind"] == "new_outline"]
-        existing_scripts = [it for it in items if it["kind"] == "existing_script"][:max_scripts]
+        existing_scripts = [it for it in items if it["kind"] == "existing_script"]
+        if eff_max > 0:
+            existing_scripts = existing_scripts[:eff_max]
         new_ids = sorted(it["ma_id"] for it in new_outlines)
         by_id = {it["ma_id"]: it for it in items}
 
         all_pairs_map: Dict[str, float] = {}
         max_pct_of: Dict[str, float] = {m: 0.0 for m in new_ids}
+        max_core_of: Dict[str, float] = {m: 0.0 for m in new_ids}
         best_match_of: Dict[str, str] = {m: "" for m in new_ids}
-        hit_old_of: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
+        hit_old_of: Dict[str, List[Tuple[str, float, str]]] = defaultdict(list)
         adj_new: Dict[str, List[str]] = defaultdict(list)
+        core_lock_pairs: List[Dict[str, Any]] = []
 
-        # 1) So Dàn Ý mới với nhau
+        # 1) So Dàn Ý mới với nhau (Tổng > threshold HOẶC Khóa Lõi D1..D3 >= 50%)
         for i, a in enumerate(new_outlines):
             for b in new_outlines[i + 1 :]:
                 ma, mb = sorted((a["ma_id"], b["ma_id"]))
                 rec = cache.get(_pair_key(a["sha256"], b["sha256"]))
                 if rec is None:
                     continue
-                pct = float(rec.get("pct", 0.0))
+                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
                 all_pairs_map[f"{ma}|{mb}"] = pct
-                if pct > max_pct_of[ma]:
-                    max_pct_of[ma] = pct
+                is_dup, dup_reason = df.pair_is_duplicate(
+                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
+                )
+                if core_pct is not None:
+                    max_core_of[ma] = max(max_core_of[ma], core_pct)
+                    max_core_of[mb] = max(max_core_of[mb], core_pct)
+                if pct > max_pct_of[ma] or (dup_reason == "core_lock" and not best_match_of[ma]):
+                    max_pct_of[ma] = max(max_pct_of[ma], pct)
                     best_match_of[ma] = mb
-                if pct > max_pct_of[mb]:
-                    max_pct_of[mb] = pct
+                if pct > max_pct_of[mb] or (dup_reason == "core_lock" and not best_match_of[mb]):
+                    max_pct_of[mb] = max(max_pct_of[mb], pct)
                     best_match_of[mb] = ma
-                if pct > cluster_threshold:
+                if is_dup:
                     adj_new[ma].append(mb)
                     adj_new[mb].append(ma)
+                    if dup_reason == "core_lock":
+                        core_lock_pairs.append({"cap": [ma, mb], "pct": pct, "core_pct": core_pct})
 
-        # 2) So Dàn Ý mới với tối đa 50 Kịch Bản gần nhất trong kho
+        # 2) So Dàn Ý mới với toàn bộ Kịch Bản kho cũ (hoặc giới hạn nếu eff_max > 0)
         for ol in new_outlines:
             mid = ol["ma_id"]
             for ref in existing_scripts:
@@ -1688,16 +1890,24 @@ Tiêu đề tham khảo: {title_ja}
                 rec = cache.get(_pair_key(ol["sha256"], ref["sha256"]))
                 if rec is None:
                     continue
-                pct = float(rec.get("pct", 0.0))
+                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
                 p_sorted = sorted((mid, rid))
                 all_pairs_map[f"{p_sorted[0]}|{p_sorted[1]}"] = pct
-                if pct > max_pct_of[mid]:
-                    max_pct_of[mid] = pct
+                is_dup, dup_reason = df.pair_is_duplicate(
+                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
+                )
+                if core_pct is not None:
+                    max_core_of[mid] = max(max_core_of[mid], core_pct)
+                if pct > max_pct_of[mid] or (dup_reason == "core_lock" and not best_match_of[mid]):
+                    max_pct_of[mid] = max(max_pct_of[mid], pct)
                     best_match_of[mid] = rid
-                if pct > cluster_threshold:
-                    hit_old_of[mid].append((rid, pct))
+                if is_dup:
+                    tag = f"Khóa Lõi {core_pct:.0f}%" if dup_reason == "core_lock" and core_pct is not None else f"{pct:.0f}%"
+                    hit_old_of[mid].append((rid, pct, tag))
+                    if dup_reason == "core_lock":
+                        core_lock_pairs.append({"cap": list(p_sorted), "pct": pct, "core_pct": core_pct})
 
-        # 3) Quyết định bài Đạt (<= 30%) vs Trùng (> 30%):
+        # 3) Quyết định bài Đạt vs Trùng:
         outline_pass: Dict[str, bool] = {}
         outline_reason: Dict[str, str] = {}
         seen_n: Set[str] = set()
@@ -1718,9 +1928,9 @@ Tiêu đề tham khảo: {title_ja}
             clean_cands = [m for m in comp if not hit_old_of[m]]
             for m in comp:
                 if hit_old_of[m]:
-                    old_str = ", ".join(f"{r} ({p:.0f}%)" for r, p in sorted(hit_old_of[m], key=lambda x: -x[1])[:3])
+                    old_str = ", ".join(f"{r} ({tg})" for r, _, tg in sorted(hit_old_of[m], key=lambda x: -x[1])[:3])
                     outline_pass[m] = False
-                    outline_reason[m] = f"Trùng cốt truyện kho cũ >{cluster_threshold:.0f}%: {old_str}"
+                    outline_reason[m] = f"Trùng cốt truyện kho cũ (>{cluster_threshold:.0f}% hoặc Lõi D1..D3 >= {eff_core:.0f}%): {old_str}"
             if len(clean_cands) == 1:
                 m = clean_cands[0]
                 outline_pass[m] = True
@@ -1729,10 +1939,11 @@ Tiêu đề tham khảo: {title_ja}
                 clean_cands.sort(key=lambda m: (0 if by_id[m].get("approved_for_script") else 1, max_pct_of[m], m))
                 keep = clean_cands[0]
                 outline_pass[keep] = True
-                outline_reason[keep] = f"Giữ đại diện nhóm ({len(clean_cands)} dàn ý giống >{cluster_threshold:.0f}%)"
+                outline_reason[keep] = f"Giữ đại diện nhóm ({len(clean_cands)} dàn ý giống ngưỡng/Lõi D1..D3)"
                 for drop in clean_cands[1:]:
                     outline_pass[drop] = False
-                    outline_reason[drop] = f"Trùng dàn ý trong đợt với {keep} ({max_pct_of[drop]:.0f}% > {cluster_threshold:.0f}%)"
+                    c_note = f", Lõi {max_core_of[drop]:.0f}%" if max_core_of[drop] >= eff_core else ""
+                    outline_reason[drop] = f"Trùng dàn ý trong đợt với {keep} ({max_pct_of[drop]:.0f}%{c_note})"
 
         # 4) Tự động chia toàn bộ Dàn Ý thành các Folder riêng
         split_root, folder_by_id = self._export_outlines_to_folders(
@@ -1743,7 +1954,7 @@ Tiêu đề tham khảo: {title_ja}
             max_pct_of=max_pct_of,
             best_match_of=best_match_of,
             adj_new=adj_new,
-            hit_old_of=hit_old_of,
+            hit_old_of=defaultdict(list, {k: [(r, p) for r, p, _ in v] for k, v in hit_old_of.items()}),
             cluster_threshold=cluster_threshold,
             existing_scripts=existing_scripts,
         )
@@ -1755,6 +1966,7 @@ Tiêu đề tham khảo: {title_ja}
         for mid in new_ids:
             ok = bool(outline_pass.get(mid, False))
             pct = round(max_pct_of[mid], 1)
+            cpct = round(max_core_of[mid], 1)
             m_with = best_match_of[mid]
             reason = outline_reason.get(mid, "")
             fpath = folder_by_id.get(mid, "")
@@ -1784,6 +1996,8 @@ Tiêu đề tham khảo: {title_ja}
                     "outline_pass": ok,
                     "approved_for_script": bool(by_id[mid].get("approved_for_script")),
                     "max_pct": pct,
+                    "core_max_pct": cpct,
+                    "core_blocked": bool((not ok) and float(cpct) >= eff_core),
                     "match_with": m_with,
                     "reason": reason,
                     "folder_path": fpath,
@@ -1797,13 +2011,16 @@ Tiêu đề tham khảo: {title_ja}
             "loai": "check_dan_y",
             "low_threshold_pct": low_threshold,
             "cluster_threshold_pct": cluster_threshold,
-            "max_compare_scripts": max_scripts,
+            "core_lock_pct": eff_core,
+            "max_compare_scripts": eff_max,
             "tong_dan_y_moi": len(new_ids),
             "so_kho_cu_doi_chieu": len(existing_scripts),
             "so_dan_y_dat": len(ds_dat),
             "so_dan_y_trung": len(ds_trung),
             "ty_le_trung_dan_y_pct": round(100.0 * len(ds_trung) / len(new_ids), 1) if new_ids else 0.0,
             "so_cap_vuot_nguong": pair_vals_over,
+            "core_lock_hits": core_lock_pairs[:50],
+            "prefilter_stats": prefilter_stats or {},
             "trung_cao_nhat_pct": round(max(vals_of_new, default=0.0), 1),
             "trung_trung_binh_pct": round(sum(vals_of_new) / len(vals_of_new), 1) if vals_of_new else 0.0,
             "outline_split_dir": str(split_root),
@@ -1818,4 +2035,41 @@ Tiêu đề tham khảo: {title_ja}
         }
         _atomic_write_json(self.outline_report_path, report)
         return report
+
+    def run_backtest_prefilter(
+        self,
+        *,
+        kind: str = "outlines",
+        min_positive_pct: float = 25.0,
+        top_k: int = df.DEFAULT_TOP_K,
+        prefilter_mode: str = "hybrid",
+    ) -> Dict[str, Any]:
+        """Kiểm chứng Recall của Phễu Lọc trên dữ liệu đã chấm trong cache hiện tại."""
+        if kind == "scripts":
+            items = scan_kho_scripts(self.engine.projects_dir)
+            cache = self.load_pair_cache()
+            fp_fname = sd.FINGERPRINT_FILE
+        else:
+            items = scan_kho_outlines(self.engine.projects_dir)
+            cache = self.load_outline_cache()
+            fp_fname = OUTLINE_FINGERPRINT_FILE
+        fps: Dict[str, Dict[str, Any]] = {}
+        for it in items:
+            mid = str(it["ma_id"])
+            p = Path(it["dir"]) / (sd.FINGERPRINT_FILE if it.get("kind") == "existing_script" else fp_fname)
+            if p.is_file():
+                try:
+                    fps[mid] = json.loads(p.read_text(encoding="utf-8-sig")).get("noi_dung") or {}
+                except Exception:
+                    pass
+        return df.backtest_prefilter_recall(
+            items=items,
+            fps=fps,
+            full_cache=cache,
+            min_positive_pct=min_positive_pct,
+            top_k=top_k,
+            prefilter_mode=prefilter_mode,
+            embed_cache_path=self.root_dir / "lich_su_truyen" / "embedding_cache.npz",
+            allow_embed_download=False,
+        )
 

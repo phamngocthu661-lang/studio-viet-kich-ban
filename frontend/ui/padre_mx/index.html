@@ -303,20 +303,27 @@
 
       <div class="row" style="align-items:stretch;">
         <div class="card col">
-          <h3>🤖 AI Check Trùng — 9router Antigravity</h3>
+          <h3>🤖 AI Check Trùng — 9router Antigravity &amp; ChatGPT Web</h3>
           <div class="row">
-            <div style="flex:2;"><label>Base URL:</label><input id="nr-base-url" value="http://localhost:20128/v1" /></div>
+            <div style="flex:1.4;"><label>Nguồn AI:</label>
+              <select id="nr-provider-mode">
+                <option value="9router">9router Antigravity (mặc định)</option>
+                <option value="chatgpt_web">5 Nick ChatGPT Web (không 429)</option>
+              </select>
+            </div>
+            <div style="flex:1.6;"><label>Base URL (9router):</label><input id="nr-base-url" value="http://localhost:20128/v1" /></div>
             <div style="flex:1;"><label>API Key:</label><input id="nr-api-key" type="password" placeholder="(tùy chọn)" /></div>
           </div>
           <div class="row" style="margin-top:8px;">
             <div style="flex:2;"><label>Model đã tải:</label><select id="nr-model"></select></div>
-            <div style="flex:2;"><label>Hoặc gõ Model ID:</label><input id="nr-model-input" placeholder="VD: ag/gemini-4-hydrogen-medium" /></div>
-            <div style="flex:1;"><label>Luồng AI:</label><input type="number" id="nr-workers" min="1" max="12" value="4" /></div>
+            <div style="flex:2;"><label>Hoặc gõ Model ID:</label><input id="nr-model-input" placeholder="VD: oc/deepseek-v4.1-flash-free" /></div>
+            <div style="flex:0.8;"><label>Luồng AI:</label><input type="number" id="nr-workers" min="1" max="12" value="4" /></div>
+            <div style="flex:0.8;"><label>Batch cặp:</label><input type="number" id="inp-batch-size" min="2" max="16" value="8" /></div>
           </div>
           <div class="row" style="margin-top:8px;">
             <button class="btn-blue" id="btn-nr-models">🔄 Lấy Model</button>
-            <button class="btn-amber" id="btn-nr-test">🧪 Test 9router</button>
-            <button class="btn-green" id="btn-nr-save">💾 Lưu 9router</button>
+            <button class="btn-amber" id="btn-nr-test">🧪 Test AI Check</button>
+            <button class="btn-green" id="btn-nr-save">💾 Lưu Cấu Hình</button>
           </div>
         </div>
 
@@ -337,21 +344,30 @@
       </div>
 
       <div class="card">
-        <h3>⚙️ Ngưỡng Chia Khung &amp; Thực Thi Check Trùng</h3>
+        <h3>⚙️ Phễu Lọc Kép &amp; Ngưỡng Thực Thi Check Trùng</h3>
         <div class="row" style="margin-bottom:8px;">
-          <div style="width:170px;"><label>🟢 Hạt giống sạch &le; (%):</label><input id="inp-low-threshold" type="number" min="5" max="35" step="1" value="20" /></div>
-          <div style="width:185px;"><label>🔴 Cụm trùng KB trên (%):</label><input id="inp-cluster-threshold" type="number" min="20" max="60" step="1" value="35" /></div>
-          <div style="width:160px;"><label>Tối đa KB đối chiếu (DY):</label><input id="inp-max-scripts" type="number" min="5" max="50" step="1" value="50" /></div>
-          <div style="width:155px;"><label>Chấm lại từ (%):</label><input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" /></div>
+          <div style="width:195px;"><label>🔍 Chế độ lọc:</label>
+            <select id="sel-cluster-mode">
+              <option value="hybrid">Phễu Kép (ONNX + TF-IDF + AI)</option>
+              <option value="tfidf">TF-IDF + AI (Siêu nhẹ)</option>
+              <option value="full">Full AI (Toàn bộ N×N)</option>
+            </select>
+          </div>
+          <div style="width:140px;"><label>Top-K ứng viên:</label><input id="inp-top-k" type="number" min="4" max="50" step="1" value="16" /></div>
+          <div style="width:155px;"><label>🔒 Khóa lõi D1-D3 (%):</label><input id="inp-core-lock" type="number" min="35" max="80" step="1" value="50" /></div>
+          <div style="width:165px;"><label>🟢 Hạt giống sạch &le; (%):</label><input id="inp-low-threshold" type="number" min="5" max="35" step="1" value="20" /></div>
+          <div style="width:175px;"><label>🔴 Cụm trùng KB trên (%):</label><input id="inp-cluster-threshold" type="number" min="20" max="60" step="1" value="35" /></div>
+          <div style="width:155px;"><label>KB đối chiếu (0=100%):</label><input id="inp-max-scripts" type="number" min="0" max="5000" step="1" value="0" /></div>
+          <div style="width:145px;"><label>Chấm lại từ (%):</label><input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" /></div>
           <div style="flex:1; min-width:220px; padding-top:16px;">
             <label class="row" style="gap:6px; cursor:pointer;">
               <input id="chk-force-rescore-all" type="checkbox" />
-              <span>♻️ Chấm lại toàn bộ từ đầu bằng 9router (bỏ cache cũ)</span>
+              <span>♻️ Chấm lại toàn bộ từ đầu bằng AI (bỏ cache cũ)</span>
             </label>
           </div>
         </div>
         <div class="row">
-          <button class="btn-amber" id="btn-check-outlines">🧩 Check Trùng Dàn Ý (&le; 30% + DAN_Y_CHIA_FOLDER)</button>
+          <button class="btn-amber" id="btn-check-outlines">🧩 Check Trùng Toàn Bộ Dàn Ý (&le; 30% + Lõi &lt; 50% + DAN_Y_CHIA_FOLDER)</button>
           <button id="btn-open-outline-split-dir">📂 Mở Folder Dàn Ý</button>
           <button class="btn-green" id="btn-cluster-run">🔍 Check Trùng Kịch Bản &amp; Phân Loại Kho (&le;20% | 21–35% | &gt;35%)</button>
           <button class="btn-blue" id="btn-cluster-reclassify">⚡ Chia Lại Thư Mục Theo Ngưỡng Mới (0 tốn lượt AI)</button>

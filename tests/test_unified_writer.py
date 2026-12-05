@@ -471,9 +471,10 @@ def test_signed_ota_verification_install_protection_and_api(tmp_path, monkeypatc
         shared_ota.verify_update_package(pkg, expected_repo="phamngocthu661-lang/studio-viet-kich-ban")
 
     # Kiểm tra API /api/update/status & /api/update/check trên FastAPI app
+    next_build = max(220, int(shared_ota.get_local_version_info(root_dir).get("build_number", 0)) + 1)
     monkeypatch.setattr(shared_ota, "_fetch_remote_version_json", lambda repo, branch="main": {
-        "version": "V2.1.9-UNIFIED",
-        "build_number": 219,
+        "version": f"V2.{next_build}-UNIFIED",
+        "build_number": next_build,
         "changelog": "Test release",
     })
     app = create_app(root_dir)
@@ -484,7 +485,7 @@ def test_signed_ota_verification_install_protection_and_api(tmp_path, monkeypatc
     chk = c.get("/api/update/check?force=true")
     assert chk.status_code == 200
     assert chk.json()["update_available"] is True
-    assert chk.json()["latest_build"] == 219
+    assert chk.json()["latest_build"] == next_build
 
 
 def test_padre_mx_v52_seeds_and_both_channels_empty_cluster_guards(isolated_writer_env):
@@ -1088,5 +1089,340 @@ def test_push_and_run_outlines_visibility_and_sync_across_both_channels(isolated
     mx1_done = next(x for x in ideas_mx_done if x["ma_id"] == "MX0001")
     assert mx1_done["has_outline"] is True
     assert mx1_done["status"] == "OUTLINE_READY"
+
+
+def test_shared_dedup_funnel_hybrid_core_lock_verbatim_and_429(tmp_path: Path):
+    import importlib
+
+    sc_jp = importlib.import_module("channels.nhat_drama.adas_skills.01_story_title_history.scripts.story_cards")
+    from channels.padre_mx.backend import story_cards_mx as sc_mx
+    from shared import shared_dedup_funnel as df
+
+    items = []
+    fps = {}
+    script_texts = {}
+    topics = [
+        ("nurse hospital night shift", "pension bank card audit", "rural clinic emergency"),
+        ("retired carpenter workshop", "bridge blueprint scandal", "mountain village landslide"),
+        ("ramen shop apprentice", "secret broth recipe ledger", "downtown eviction notice"),
+        ("high school janitor", "lost scholarship envelope", "graduation auditorium speech"),
+        ("lighthouse keeper retirement", "harbor storm rescue boat", "coast guard medal"),
+    ]
+    for i in range(1, 66):
+        mid = f"N{i:04d}"
+        t = topics[i % len(topics)]
+        fp = {
+            "XƯƠNG_SỐNG": f"Nhân vật chính thứ {i} làm nghề {t[0]} phát hiện {t[1]} trong vụ {t[2]}.",
+            "D1": f"Nhân vật chính làm {t[0]} số {i}",
+            "D2": f"Biến cố {t[1]} ở vùng số {i % 7}",
+            "D3": f"Động lực điều tra {t[2]} vào năm thứ {i % 9 + 1}",
+            "D6": f"Vật chứng hồ sơ số {i}A và băng ghi âm {i}B",
+            "D7": f"Bối cảnh khu phố {i}",
+        }
+        if i == 7:
+            fp = {
+                "XƯƠNG_SỐNG": "Ông lão giả vờ phá sản bán nhà để thử lòng ba đứa con ruột và phát hiện chỉ cô con dâu út lén trả viện phí.",
+                "D1": "Cha già từng làm chủ xưởng in giả vờ trắng tay ở tuổi bảy mươi hai",
+                "D2": "Các con ruột đòi chia tài sản rồi bỏ rơi cha ngày xuất viện",
+                "D3": "Thử lòng hiếu thảo bằng tin giả phá sản và sang tên sổ tiết kiệm cho người thật lòng",
+                "D6": "Hợp đồng thế chấp nhà máy in cũ",
+                "D7": "Bệnh viện thành phố Osaka",
+            }
+        elif i == 51:
+            fp = {
+                "XƯƠNG_SỐNG": "Người cha cao tuổi đóng kịch vỡ nợ mất hết tài sản nhằm kiểm tra tấm lòng đàn con, lộ mặt đứa con cả tham lam và con dâu nghèo cưu mang.",
+                "D1": "Bố già cựu giám đốc đồn điền đóng vai phá sản năm bảy mươi lăm tuổi",
+                "D2": "Đám con đẻ quay lưng không cho ở nhờ khi tưởng ông hết tiền",
+                "D3": "Thử thách lòng hiếu thảo bằng kịch bản vỡ nợ giả và trao gia sản cho người chăm sóc",
+                "D6": "Chứng thư đất vườn trà ở Kyoto",
+                "D7": "Nhà trọ cũ ngoại ô Sapporo",
+            }
+        sha = hashlib.sha256(mid.encode()).hexdigest()
+        items.append({"ma_id": mid, "sha256": sha, "title_ja": f"Titulo {mid}"})
+        fps[mid] = fp
+        script_texts[mid] = f"Bài {mid} kể chuyện {t[0]} {t[1]} " * 25
+
+    shared_copy = "Đúng vào đêm mưa tầm tã năm hai nghìn không trăm hai mươi hai khi bản di chúc được mở trước mặt cả họ hàng " * 8
+    script_texts["N0010"] = shared_copy + "phần kết của bài mười riêng biệt hoàn toàn."
+    script_texts["N0042"] = "Phần mở đầu hoàn toàn khác biệt. " + shared_copy
+
+    verbatim_hits = {}
+    selected, stats = df.select_candidate_pairs(
+        query_items=items,
+        pool_items=items,
+        fps=fps,
+        existing_cache={},
+        top_k=16,
+        prefilter_mode="hybrid",
+        embed_cache_path=tmp_path / "emb.npz",
+        allow_embed_download=False,
+        script_texts=script_texts,
+        verbatim_out=verbatim_hits,
+    )
+    sel_set = {tuple(sorted(p)) for p in selected}
+    assert stats["raw_possible_pairs"] == 65 * 64 // 2
+    assert stats["savings_pct"] > 30.0
+    assert ("N0007", "N0051") in sel_set
+    assert ("N0010", "N0042") in verbatim_hits
+    assert ("N0010", "N0042") in sel_set
+
+    # Khóa Lõi (D1 + D2 + D3 >= 50%) chặn ca đổi vỏ D6..D10 khiến tổng < 30%
+    dims_disguised = {f"D{k}": 0 for k in range(1, 11)}
+    dims_disguised["D1"] = 2
+    dims_disguised["D2"] = 1
+    dims_disguised["D3"] = 1
+    core_jp = df.compute_core_overlap_pct(dims_disguised, sc_jp.CONTENT_DIMS)
+    core_mx = df.compute_core_overlap_pct(dims_disguised, sc_mx.CONTENT_DIMS)
+    assert core_jp is not None and core_jp >= 50.0
+    assert core_mx is not None and core_mx >= 50.0
+    assert df.pair_is_duplicate(28.0, core_jp, cluster_threshold=30.0, core_lock_pct=50.0) == (True, "core_lock")
+    assert df.pair_is_duplicate(22.0, None, cluster_threshold=30.0, core_lock_pct=50.0) == (False, "")
+
+    # Kiểm chứng Backtest Recall trên cặp trùng giả lập
+    rec_cache = {
+        df.pair_key(items[6]["sha256"], items[50]["sha256"]): {"pct": 68.0, "core_pct": 85.0},
+    }
+    bt = df.backtest_prefilter_recall(
+        items=items,
+        fps=fps,
+        full_cache=rec_cache,
+        min_positive_pct=25.0,
+        top_k=16,
+        prefilter_mode="tfidf",
+        allow_embed_download=False,
+    )
+    assert bt["positives_count"] == 1
+    assert bt["recall_pct"] == 100.0
+
+    # Phân tích 429 reset & fast-fail
+    assert df.parse_429_reset_seconds("Quota exceeded (reset after 29m)") == 1740.0
+    assert df.parse_429_reset_seconds("Rate limit reset after 1m 59s") == 119.0
+    assert df.parse_429_reset_seconds("retry in 2s") == 2.0
+    fatal, wait_long, msg_long = df.resolve_retry_wait_or_fatal(
+        "HTTP 503 [codex/gpt-5.6-sol] [429] (reset after 29m)", "cx/gpt-5.6-sol", 1
+    )
+    assert fatal is True and wait_long == 0 and "ChatGPT Web" in msg_long
+    fatal_s, wait_s, _ = df.resolve_retry_wait_or_fatal("HTTP 503 [429] (reset after 2s)", "gemini", 1)
+    assert fatal_s is False and wait_s == 4
+
+
+def test_no_50_outline_limit_core_lock_provider_switch_and_api(isolated_writer_env, monkeypatch):
+    import time as _time
+    from channels.nhat_drama.backend import nine_router_client as nr_jp
+    from channels.nhat_drama.backend import story_diversity as sd_jp
+    from channels.padre_mx.backend import nine_router_client as nr_mx
+    from channels.padre_mx.backend import story_diversity as sd_mx
+    from shared import shared_dedup_funnel as df
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # 1) Test fast-fail 429 dài hạn (>120s) qua đường chat_completion() -> _ask_nine_router() và fallback ChatGPT Web ở cả 2 kênh
+    ss_jp = app.state.contexts["nhat_drama"]["story_service"]
+    ss_mx = app.state.contexts["padre_mx"]["story_service"]
+    nr_jp.save_nine_router_config(ss_jp.root_dir, {"model": "cx/gpt-5.6-sol"})
+    nr_mx.save_nine_router_config(ss_mx.root_dir, {"model": "cx/gpt-5.6-sol"})
+
+    jp_calls = {"n": 0}
+    mx_calls = {"n": 0}
+
+    def _http_429_jp(*_args, **_kwargs):
+        jp_calls["n"] += 1
+        raise nr_jp.NineRouterError('HTTP 503 từ 9router: [codex/gpt-5.6-sol] [429] (reset after 29m)')
+
+    def _http_429_mx(*_args, **_kwargs):
+        mx_calls["n"] += 1
+        raise nr_mx.NineRouterError('HTTP 503 từ 9router: [codex/gpt-5.6-sol] [429] (reset after 29m)')
+
+    monkeypatch.setattr(nr_jp, "_http_json", _http_429_jp)
+    monkeypatch.setattr(nr_mx, "_http_json", _http_429_mx)
+    with pytest.raises(nr_jp.NineRouterError, match="tạm hết hạn mức") as e_jp:
+        ss_jp._ask_nine_router("JOB_JP", "sys\nusr", lambda s: s)
+    assert "5 Nick ChatGPT Web" in str(e_jp.value) and jp_calls["n"] == 1
+    with pytest.raises(nr_mx.NineRouterError, match="tạm hết hạn mức") as e_mx:
+        ss_mx._ask_nine_router("JOB_MX", "sys\nusr", lambda s: s)
+    assert "5 Nick ChatGPT Web" in str(e_mx.value) and mx_calls["n"] == 1
+
+    from channels.nhat_drama.backend import chatgpt_web_client as cwc_jp
+    from channels.padre_mx.backend import chatgpt_web_client as cwc_mx
+
+    class _FakeWebSession:
+        def __init__(self, *args, **kwargs):
+            self.acc_id = "acc_1"
+            self.cfg = {"label": "Nick 1"}
+
+        def open_session_tab(self) -> bool:
+            return True
+
+        def close_session_tab(self, keep_open: bool = False):
+            return None
+
+    monkeypatch.setattr(cwc_jp, "ChatGPTWebSession", _FakeWebSession)
+    monkeypatch.setattr(cwc_mx, "ChatGPTWebSession", _FakeWebSession)
+    monkeypatch.setattr(sd_jp, "send_complete", lambda *_a, **_k: ('{"scores": []}', None))
+    monkeypatch.setattr(sd_mx, "send_complete", lambda *_a, **_k: ('{"scores": []}', None))
+    assert ss_jp._ask("JOB_JP", "prompt", json.loads, use_nine_router=False) == {"scores": []}
+    assert ss_mx._ask("JOB_MX", "prompt", json.loads, use_nine_router=False) == {"scores": []}
+
+    # 2) Test vượt mốc 50 dàn ý (60 dàn ý) + Khóa Lõi + Phễu Top-K + API /check-outlines & /backtest cho CẢ 2 KÊNH
+    emb_cleanup: list[Path] = []
+    try:
+        for ch_key, prefix in (("nhat_drama", "JP"), ("padre_mx", "MX")):
+            ctx = app.state.contexts[ch_key]
+            cs = ctx["cluster_service"]
+            sb = tmp_path / ch_key
+            emb_p = cs.root_dir / "lich_su_truyen" / "embedding_cache.npz"
+            if not emb_p.exists():
+                emb_cleanup.append(emb_p)
+            cs.cache_path = sb / "lich_su_truyen" / "pair_scores_cache.json"
+            cs.outline_cache_path = sb / "lich_su_truyen" / "pair_outline_cache.json"
+            cs.outline_report_path = sb / "lich_su_truyen" / "BAO_CAO_TRUNG_DAN_Y.json"
+            cs.registry_path = sb / "lich_su_truyen" / "cluster_registry.json"
+
+            # Lưu & kiểm tra config mở rộng qua HTTP API
+            r_cfg = client.post(
+                "/api/nine-router/config",
+                headers={"X-Studio-Channel": ch_key},
+                json={
+                    "base_url": "http://127.0.0.1:20128/v1",
+                    "model": "oc/deepseek-v4.1-flash-free",
+                    "workers": 4,
+                    "provider_mode": "chatgpt_web",
+                    "prefilter_mode": "tfidf",
+                    "top_k": 16,
+                    "batch_size": 8,
+                    "core_lock_pct": 50.0,
+                },
+            )
+            assert r_cfg.status_code == 200, r_cfg.text
+            got_raw = client.get("/api/nine-router/config", headers={"X-Studio-Channel": ch_key}).json()
+            got_cfg = got_raw.get("config") if isinstance(got_raw.get("config"), dict) else got_raw
+            assert got_cfg["provider_mode"] == "chatgpt_web"
+            assert got_cfg["top_k"] == 16 and got_cfg["batch_size"] == 8 and got_cfg["core_lock_pct"] == 50.0
+
+            # Tạo 60 Dàn Ý mới + 3 Kịch bản kho cũ
+            items_created = []
+            for idx in range(1, 61):
+                mid = f"{prefix}D{idx:04d}"
+                pdir = cs.projects_dir / mid
+                pdir.mkdir(parents=True, exist_ok=True)
+                s3_txt = (
+                    f"PART 1..7 outline {mid} about unique case #{idx} in district {idx % 11}. " * 18
+                )
+                if idx in (1, 58):
+                    s3_txt = (
+                        "PART 1..7 hidden will forged bank guarantee estranged son hospital betrayal test. " * 18
+                    )
+                (pdir / "step3_architecture.txt").write_text(s3_txt, encoding="utf-8")
+                (pdir / "idea_info.json").write_text(
+                    json.dumps({"ma_id": mid, "locked_title": f"Titulo {mid}"}), encoding="utf-8"
+                )
+                sha = hashlib.sha256(s3_txt.encode("utf-8")).hexdigest()
+                fp_body = {
+                    "XƯƠNG_SỐNG": (
+                        "Cha giả bệnh nặng thử lòng con trai với bản di chúc giấu trong tủ cũ"
+                        if idx in (1, 58)
+                        else f"Cốt truyện độc lập số {idx} nghề nghiệp {idx * 7}"
+                    ),
+                    "D1": "Cha già thử lòng con bằng tin phá sản" if idx in (1, 58) else f"Nhân vật {idx}",
+                    "D2": "Con trưởng đuổi cha ra khỏi cửa" if idx in (1, 58) else f"Biến cố {idx}",
+                    "D3": "Lật tẩy âm mưu thừa kế" if idx in (1, 58) else f"Động cơ {idx}",
+                    "D6": f"Vật chứng riêng số {idx}",
+                }
+                (pdir / "dau_van_tay_dan_y.json").write_text(
+                    json.dumps({"sha256": sha, "noi_dung": fp_body}, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                items_created.append((mid, sha))
+
+            # Cho mock ChatGPT Web sẵn sàng không cần Chrome thật & mock _judge_blocks trên story_service
+            monkeypatch.setattr(cs, "_ensure_ai_provider_ready", lambda *a, **k: (False, {}))
+            bct_dir = cs.root_dir / "lich_su_truyen" / "bao_cao_trung"
+            existing_bct = {p.name for p in bct_dir.iterdir()} if bct_dir.exists() else set()
+            seen_batch_flags = []
+
+            def _fake_judge_blocks(anchor, others, _formatted, _tag, _out_dir, **_kwargs):
+                assert _kwargs.get("use_nine_router") is False
+                assert len(others) <= 8
+                seen_batch_flags.append((len(others), _kwargs.get("use_nine_router")))
+                details_out = _kwargs.get("details_out")
+                res = {}
+                for b in others:
+                    key_sorted = tuple(sorted((anchor, b)))
+                    if set(key_sorted) == {f"{prefix}D0001", f"{prefix}D0058"}:
+                        pct = 26.0
+                        dims = {"D1": 2, "D2": 2, "D3": 0, **{f"D{k}": 0 for k in range(4, 11)}}
+                        core = 66.7
+                    else:
+                        pct = 8.0
+                        dims = {f"D{k}": 0 for k in range(1, 11)}
+                        core = 0.0
+                    res[key_sorted] = pct
+                    if isinstance(details_out, dict):
+                        details_out[key_sorted] = {"pct": pct, "core_pct": core, "dims": dims}
+                return res
+
+            monkeypatch.setattr(cs.story_service, "_judge_blocks", _fake_judge_blocks)
+
+            r_run = client.post(
+                "/api/cluster/check-outlines",
+                headers={"X-Studio-Channel": ch_key},
+                json={
+                    "cluster_threshold": 30.0,
+                    "max_scripts": 0,
+                    "mode": "tfidf",
+                    "top_k": 16,
+                    "batch_size": 8,
+                    "core_lock_pct": 50.0,
+                    "provider_mode": "chatgpt_web",
+                },
+            )
+            assert r_run.status_code == 200, r_run.text
+            for _ in range(400):
+                st = client.get("/api/cluster/status", headers={"X-Studio-Channel": ch_key}).json()
+                if not st.get("running"):
+                    break
+                _time.sleep(0.05)
+
+            assert not st.get("running"), f"{ch_key} vẫn đang chạy: {st}"
+            assert not (isinstance(st.get("result"), dict) and st["result"].get("error")), f"{ch_key} worker lỗi: {st}"
+            raw_rep = client.get("/api/cluster/outline-report", headers={"X-Studio-Channel": ch_key}).json()
+            rep = raw_rep.get("outline_report") if isinstance(raw_rep, dict) and "outline_report" in raw_rep else raw_rep
+            assert isinstance(rep, dict) and rep.get("tong_dan_y_moi") == 60, f"{ch_key} rep={raw_rep} st={st}"
+            assert rep.get("core_lock_pct") == 50.0
+            assert rep.get("prefilter_stats", {}).get("savings_pct", 0) > 20.0
+            by_mid = {x["ma_id"]: x for x in rep.get("chi_tiet_bai", [])}
+            assert by_mid[f"{prefix}D0058"]["outline_pass"] is False
+            assert by_mid[f"{prefix}D0058"].get("core_blocked") is True
+            if ch_key == "nhat_drama":
+                assert by_mid["JPD0001"]["outline_pass"] is True
+                assert rep.get("so_dan_y_dat") == 59
+                assert rep.get("so_dan_y_trung") == 1
+            else:
+                assert by_mid["MXD0001"]["outline_pass"] is False
+                assert rep.get("so_dan_y_dat") == 58
+                assert rep.get("so_dan_y_trung") == 2
+
+            # Kiểm chứng Backtest API trên chính cache vừa tạo
+            bt_res = client.post(
+                "/api/cluster/backtest?kind=outlines&min_positive_pct=20&prefilter_mode=tfidf",
+                headers={"X-Studio-Channel": ch_key},
+            )
+            assert bt_res.status_code == 200, bt_res.text
+            assert bt_res.json()["recall_pct"] == 100.0
+            assert len(seen_batch_flags) > 0
+            if bct_dir.exists():
+                import shutil as _shutil
+                for sub in bct_dir.iterdir():
+                    if sub.name not in existing_bct:
+                        _shutil.rmtree(sub, ignore_errors=True)
+    finally:
+        for p in emb_cleanup:
+            if p.exists():
+                p.unlink(missing_ok=True)
+
 
 

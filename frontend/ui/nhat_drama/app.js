@@ -532,6 +532,11 @@
     if ($("nr-base-url")) $("nr-base-url").value = cfg.base_url || "http://localhost:20128/v1";
     if ($("nr-api-key") && cfg.api_key !== undefined) $("nr-api-key").value = cfg.api_key || "";
     if ($("nr-workers")) $("nr-workers").value = cfg.workers || 4;
+    if ($("nr-provider-mode") && cfg.provider_mode) $("nr-provider-mode").value = cfg.provider_mode;
+    if ($("sel-cluster-mode") && cfg.prefilter_mode) $("sel-cluster-mode").value = cfg.prefilter_mode;
+    if ($("inp-top-k") && cfg.top_k !== undefined) $("inp-top-k").value = cfg.top_k;
+    if ($("inp-batch-size") && cfg.batch_size !== undefined) $("inp-batch-size").value = cfg.batch_size;
+    if ($("inp-core-lock") && cfg.core_lock_pct !== undefined) $("inp-core-lock").value = cfg.core_lock_pct;
     const model = (cfg.model || "").trim();
     if ($("nr-model-input")) $("nr-model-input").value = model;
     const sel = $("nr-model-select");
@@ -549,9 +554,15 @@
       sel.value = model;
     }
     const badge = $("nr-status-badge");
+    const prov = ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router";
     if (badge) {
-      badge.className = "pill " + (model ? "pill-green" : "pill-yellow");
-      badge.textContent = model ? `Model: ${model}` : "Chưa chọn Model Antigravity";
+      if (prov === "chatgpt_web") {
+        badge.className = "pill pill-green";
+        badge.textContent = "Nguồn: 5 Nick ChatGPT Web ($0)";
+      } else {
+        badge.className = "pill " + (model ? "pill-green" : "pill-yellow");
+        badge.textContent = model ? `9router: ${model}` : "Chưa chọn Model 9router";
+      }
     }
   }
 
@@ -563,7 +574,16 @@
       api_key: ($("nr-api-key") && $("nr-api-key").value || "").trim(),
       model: typed || picked,
       workers: parseInt(($("nr-workers") && $("nr-workers").value) || "4", 10) || 4,
+      provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
+      prefilter_mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
+      top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
+      batch_size: parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8,
+      core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
     };
+  }
+
+  if ($("nr-provider-mode")) {
+    $("nr-provider-mode").addEventListener("change", () => saveNineRouterFromUI(false).catch(() => {}));
   }
 
   async function saveNineRouterFromUI(silent = false) {
@@ -707,7 +727,7 @@
         <td colspan="4">
           <div class="row" style="justify-content:space-between;">
             <span>${bannerText}</span>
-            <button class="btn btn-sm btn-warn" id="btn-inline-check-outlines-jp" type="button">🧩 Chạy Check Trùng ${Math.min(50, latestOutlineItemsInKho.length)} Dàn Ý Ngay</button>
+            <button class="btn btn-sm btn-warn" id="btn-inline-check-outlines-jp" type="button">🧩 Chạy Check Trùng ${latestOutlineItemsInKho.length} Dàn Ý Ngay</button>
           </div>
         </td>
       </tr>`;
@@ -796,13 +816,19 @@
       const unchkNote = latestOutlineItemsInKho.length > items.length
         ? ` · <span class="pill pill-yellow">Kho đang có ${latestOutlineItemsInKho.length} DY — bấm Check Trùng để chấm lô mới nhất</span>`
         : "";
+      const pf = outRep.prefilter_stats && outRep.prefilter_stats.raw_possible_pairs
+        ? ` · <span class="pill pill-blue">Phễu: ${outRep.prefilter_stats.raw_possible_pairs} → ${outRep.prefilter_stats.selected_pairs} cặp (-${outRep.prefilter_stats.savings_pct}%)</span>`
+        : "";
+      const cmpLbl = (outRep.max_compare_scripts && outRep.max_compare_scripts > 0)
+        ? `${outRep.so_kho_cu_doi_chieu}/${outRep.max_compare_scripts}`
+        : `${outRep.so_kho_cu_doi_chieu} (100% kho)`;
       const bannerRow = `
         <tr style="background:#0f172a;">
           <td colspan="6">
-            <strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi} dàn ý mới (đối chiếu ${outRep.so_kho_cu_doi_chieu}/${outRep.max_compare_scripts ?? 50} kịch bản)
+            <strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? 30}% · Khóa Lõi &ge; ${outRep.core_lock_pct ?? 50}%):</strong> ${outRep.tong_dan_y_moi} dàn ý mới (đối chiếu ${cmpLbl} kịch bản)
             · <span class="pill pill-green">Đạt: ${outRep.so_dan_y_dat}</span>
             · <span class="pill pill-red">Trùng: ${outRep.so_dan_y_trung} (${outRep.ty_le_trung_dan_y_pct}%)</span>
-            · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>${unchkNote}
+            · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>${pf}${unchkNote}
           </td>
         </tr>`;
       if (!items.length) {
@@ -980,7 +1006,7 @@
   async function startCluster(reclassifyOnly) {
     try {
       const forceRescore = !reclassifyOnly && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
-      if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu bằng 9router sẽ trích lại dấu vân tay và đo lại 100% các cặp (kể cả cặp cũ đã chấm bằng ChatGPT). Tiếp tục?")) {
+      if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu sẽ trích lại dấu vân tay và chấm lại các cặp đã lọc. Tiếp tục?")) {
         return;
       }
       if (!reclassifyOnly) {
@@ -990,9 +1016,12 @@
         low_threshold: parseFloat($("inp-low-threshold").value) || 20,
         cluster_threshold: parseFloat($("inp-cluster-threshold").value) || 35,
         recheck_from: parseFloat($("inp-recheck-from").value) || 25,
-        mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "full",
+        mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
         reclassify_only: reclassifyOnly,
         force_rescore_all: forceRescore,
+        top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
+        core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
+        provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
       });
       pollClusterStatus();
     } catch (e) { alert(e.message); }
@@ -1001,21 +1030,25 @@
   async function startCheckOutlines() {
     try {
       const forceRescore = !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
-      if (forceRescore && !confirm("Chấm lại toàn bộ Dàn Ý từ đầu bằng 9router Antigravity (bỏ qua cache điểm cũ)?")) {
+      if (forceRescore && !confirm("Chấm lại toàn bộ Dàn Ý từ đầu (bỏ qua cache điểm cũ)?")) {
         return;
       }
       const rawThresh = parseFloat($("inp-cluster-threshold").value) || 30;
       const outlineThresh = Math.min(rawThresh, 30);
-      const maxKb = Math.min(50, Math.max(1, parseInt(($("inp-max-scripts") && $("inp-max-scripts").value) || "50", 10)));
+      const rawMax = parseInt(($("inp-max-scripts") && $("inp-max-scripts").value) || "0", 10);
+      const maxKb = Number.isFinite(rawMax) ? Math.max(0, Math.min(5000, rawMax)) : 0;
       await saveNineRouterFromUI(true);
       await api("/api/cluster/check-outlines", "POST", {
         low_threshold: parseFloat($("inp-low-threshold").value) || 20,
         cluster_threshold: outlineThresh,
         recheck_from: parseFloat($("inp-recheck-from").value) || 25,
-        mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "full",
+        mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
         reclassify_only: false,
         force_rescore_all: forceRescore,
         max_scripts: maxKb,
+        top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
+        core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
+        provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
       });
       setActiveClusterFilter("outline_report");
       pollClusterStatus();
