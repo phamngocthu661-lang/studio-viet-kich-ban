@@ -212,3 +212,15 @@ class SharedActiveTabMap(dict):
 
 def create_shared_active_jobs_map(accounts_cfg: Dict[str, Dict[str, Any]]) -> Dict[str, SharedActiveTabMap]:
     return {aid: SharedActiveTabMap(cfg["port"]) for aid, cfg in accounts_cfg.items()}
+
+
+def count_saved_chatgpt_profiles() -> int:
+    """Đếm số hồ sơ trình duyệt ChatGPT Web đã có dữ liệu đăng nhập/Chrome trên máy."""
+    cfg = build_shared_chatgpt_accounts_config()
+    ready = 0
+    for info in cfg.values():
+        pdir = Path(str(info.get("profile_dir") or ""))
+        if has_existing_chrome_data(pdir):
+            ready += 1
+    return ready
+

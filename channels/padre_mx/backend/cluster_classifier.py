@@ -33,6 +33,7 @@ if str(_STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(_STUDIO_ROOT))
 
 from shared import shared_dedup_funnel as df
+from shared import shared_model_rotator as mr
 from . import nine_router_client as nr
 from . import padre_v52_diversity as v52
 from . import script_quality_gate as sqg
@@ -754,6 +755,7 @@ class ClusterClassifierService:
             "cached_9router_pairs": cached_9router_pairs,
             "missing_pairs": max(0, total_pairs - cached_pairs),
             "nine_router": nr.load_nine_router_config(self.root_dir),
+            "nine_router_status": nr.get_rotator_status(self.root_dir),
             "items": [
                 {
                     "ma_id": x["ma_id"],
@@ -873,18 +875,27 @@ class ClusterClassifierService:
                         details_all.update(local_det)
                     return res
                 jobs.append(_run_b)
-        eng_name = f"9router ({model_id})" if use_nine_router else "5 Nick ChatGPT Web"
-        self._set(message=f"Đang so {len(missing_pairs)} cặp ({len(jobs)} lượt, batch={eff_batch}) bằng {eng_name}...", progress=45)
+        _, eng_name = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
+        total_jobs = len(jobs)
+        self._set(message=f"Đang so {len(missing_pairs)} cặp ({total_jobs} lượt, batch={eff_batch}) bằng {eng_name}...", progress=45)
         first: Dict[Tuple[str, str], float] = {}
+        done_jobs = 0
         for res in self.story_service._parallel(jobs, workers=workers):
+            done_jobs += 1
             first.update(res)
+            cur_prov, cur_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
+            cur_model = str(nr.get_rotator_status(self.root_dir).get("active_model") or model_id) if cur_prov == "9router" else "chatgpt_web"
             for (ma, mb), pct in res.items():
                 pk = _pair_key(by_id[ma]["sha256"], by_id[mb]["sha256"])
                 det = details_all.get(tuple(sorted((ma, mb))))
-                cache[pk] = df.build_pair_cache_record(pct, provider=prov_lbl, model_id=model_id, detail=det, lan_1=pct)
+                cache[pk] = df.build_pair_cache_record(pct, provider=cur_prov, model_id=cur_model, detail=det, lan_1=pct)
             saver(cache)
+            if done_jobs == total_jobs or done_jobs % max(1, total_jobs // 10) == 0:
+                pct_prog = 45 + int(30.0 * done_jobs / max(1, total_jobs))
+                self._set(message=f"Đang so {done_jobs}/{total_jobs} lượt ({len(first)}/{len(missing_pairs)} cặp) bằng {cur_eng}...", progress=pct_prog)
         high = [p for p, v in first.items() if v >= recheck_from]
         if high and not self.should_stop:
+            _, eng_name = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
             self._set(message=f"Chấm lại lần 2 cho {len(high)} cặp >= {recheck_from:.0f}% bằng {eng_name}...", progress=78)
             second: Dict[Tuple[str, str], float] = {}
             details_re: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -996,6 +1007,7 @@ class ClusterClassifierService:
         items = scan_kho_scripts(self.engine.projects_dir)
         if not items:
             raise RuntimeError("Kho kịch bản đang trống (chưa có kịch bản đủ dài để check trùng).")
+        self.story_service.reset_runtime_fallback()
         use_nr, eff_mode, eff_top_k, eff_batch, eff_core, _ = df.resolve_funnel_runtime(
             nr, self.root_dir, mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
         )
@@ -1287,6 +1299,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
+        self.story_service.reset_runtime_fallback()
         use_nr, eff_mode, _, _, _, _ = df.resolve_funnel_runtime(
             nr, self.root_dir, mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
         )
@@ -1347,6 +1360,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         provider_mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
+        self.story_service.reset_runtime_fallback()
         use_nr, eff_mode, eff_top_k, eff_batch, eff_core, _ = df.resolve_funnel_runtime(
             nr, self.root_dir, mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
         )
@@ -1442,6 +1456,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         cluster_threshold = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
         eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
+        self.story_service.reset_runtime_fallback()
         new_outlines = [it for it in items if it["kind"] == "new_outline"]
         existing_scripts = [it for it in items if it["kind"] == "existing_script"]
         if eff_max > 0:

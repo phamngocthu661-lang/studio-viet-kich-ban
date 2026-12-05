@@ -413,6 +413,8 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         top_k: Optional[int] = None
         batch_size: Optional[int] = None
         core_lock_pct: Optional[float] = None
+        auto_rotate: Optional[bool] = None
+        auto_fallback_web: Optional[bool] = None
 
     class ImportDirReq(BaseModel):
         source_dir: Optional[str] = None
@@ -1281,16 +1283,27 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.get("/api/nine-router/status")
+    def api_nr_status(channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        return ctx["nr"].get_rotator_status(ctx["base_dir"])
+
     @app.post("/api/nine-router/test")
     def api_nr_test(req: NineRouterConfigReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
         nr_mod = ctx["nr"]
         try:
-            if ctx["channel_key"] == "padre_mx":
-                nr_mod.validate_nine_router_ready(ctx["base_dir"])
-                reply = nr_mod.chat_completion(req.prompt or "OK", root_dir=ctx["base_dir"], max_retries=1)
-                return {"ok": True, "reply": reply}
-            return nr_mod.test_connection(req.base_url, api_key=req.api_key or "", model=req.model or "", timeout_sec=float(req.timeout_sec or 35))
+            cfg = nr_mod.load_nine_router_config(ctx["base_dir"])
+            fset = getattr(req, "model_fields_set", set())
+            eff_url = req.base_url if ("base_url" in fset and req.base_url) else cfg.get("base_url", req.base_url)
+            eff_key = req.api_key if ("api_key" in fset and req.api_key is not None) else cfg.get("api_key", "")
+            eff_model = req.model if ("model" in fset and req.model is not None) else cfg.get("model", "auto")
+            return nr_mod.test_connection(
+                eff_url,
+                api_key=eff_key,
+                model=eff_model,
+                timeout_sec=float(req.timeout_sec or cfg.get("timeout_sec") or 35),
+            )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

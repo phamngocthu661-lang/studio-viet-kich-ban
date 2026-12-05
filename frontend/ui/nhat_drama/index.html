@@ -393,8 +393,11 @@
 
         <div class="subcard" style="margin-bottom:10px; border-color:#1e3a5f;">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-            <strong>⚡ AI Check Trùng — 9router hoặc 5 Nick ChatGPT Web</strong>
-            <span class="pill" id="nr-status-badge">Chưa cấu hình model</span>
+            <strong>⚡ AI Check Trùng — Tự động chọn &amp; xoay vòng Model</strong>
+            <div class="row" style="gap:6px;">
+              <span class="pill" id="nr-status-badge">🤖 9router: Tự động (auto)</span>
+              <span class="pill hidden" id="nr-rotator-pill"></span>
+            </div>
           </div>
           <div class="row">
             <label>Nguồn AI:</label>
@@ -407,18 +410,28 @@
             <label>API Key:</label>
             <input id="nr-api-key" type="password" placeholder="Key 9router (nếu có)" style="width:155px;" />
             <label>Model:</label>
-            <select id="nr-model-select" style="min-width:200px;">
-              <option value="">-- Bấm Tải Model --</option>
+            <select id="nr-model-select" style="min-width:240px;">
+              <option value="auto" selected>🤖 Tự động chọn model sống &amp; xoay vòng (auto)</option>
             </select>
-            <input id="nr-model-input" type="text" placeholder="Hoặc gõ ID (VD: oc/deepseek-v4.1-flash-free)" style="width:215px;" />
+            <input id="nr-model-input" type="text" value="auto" placeholder="auto hoặc tên model/combo" style="width:200px;" />
             <label>Luồng AI:</label>
-            <input id="nr-workers" type="number" min="1" max="16" step="1" value="4" style="width:58px;" />
+            <input id="nr-workers" type="number" min="1" max="16" step="1" value="3" style="width:58px;" />
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <label class="row" style="gap:5px; cursor:pointer;">
+              <input id="chk-nr-auto-rotate" type="checkbox" checked />
+              <span>🔄 Tự xoay model khi hết quota / lỗi 403 / 429</span>
+            </label>
+            <label class="row" style="gap:5px; cursor:pointer; margin-left:10px;">
+              <input id="chk-nr-auto-fallback-web" type="checkbox" checked />
+              <span>🌐 Tự nối tiếp sang 5 Nick ChatGPT Web nếu 9router cạn</span>
+            </label>
           </div>
           <div class="row" style="margin-top:8px;">
             <button class="btn btn-sm btn-blue" id="btn-nr-fetch-models" type="button">🔄 Tải Model 9router</button>
-            <button class="btn btn-sm" id="btn-nr-test" type="button">🧪 Test Kết Nối</button>
+            <button class="btn btn-sm" id="btn-nr-test" type="button">🧪 Dò Model Sống &amp; Test</button>
             <button class="btn btn-sm btn-primary" id="btn-nr-save" type="button">💾 Lưu Cấu Hình</button>
-            <span class="muted">Phễu Kép rút gọn 10 trục + Xương sống rồi lọc Embedding Offline &amp; TF-IDF trên toàn kho trước khi AI chấm.</span>
+            <span class="muted">Để <code>auto</code>: app tự dò model đang sống trên 9router, né model lỗi và tự xoay sang model khác khi hết credit.</span>
           </div>
         </div>
 

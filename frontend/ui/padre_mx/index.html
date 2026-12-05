@@ -303,11 +303,14 @@
 
       <div class="row" style="align-items:stretch;">
         <div class="card col">
-          <h3>🤖 AI Check Trùng — 9router Antigravity &amp; ChatGPT Web</h3>
+          <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+            <h3>🤖 AI Check Trùng — Tự động chọn &amp; xoay Model</h3>
+            <span class="pill ok hidden" id="nr-rotator-pill"></span>
+          </div>
           <div class="row">
             <div style="flex:1.4;"><label>Nguồn AI:</label>
               <select id="nr-provider-mode">
-                <option value="9router">9router Antigravity (mặc định)</option>
+                <option value="9router">9router (Tự xoay Model)</option>
                 <option value="chatgpt_web">5 Nick ChatGPT Web (không 429)</option>
               </select>
             </div>
@@ -315,14 +318,28 @@
             <div style="flex:1;"><label>API Key:</label><input id="nr-api-key" type="password" placeholder="(tùy chọn)" /></div>
           </div>
           <div class="row" style="margin-top:8px;">
-            <div style="flex:2;"><label>Model đã tải:</label><select id="nr-model"></select></div>
-            <div style="flex:2;"><label>Hoặc gõ Model ID:</label><input id="nr-model-input" placeholder="VD: oc/deepseek-v4.1-flash-free" /></div>
-            <div style="flex:0.8;"><label>Luồng AI:</label><input type="number" id="nr-workers" min="1" max="12" value="4" /></div>
+            <div style="flex:2;"><label>Model đã tải:</label>
+              <select id="nr-model">
+                <option value="auto" selected>🤖 Tự động chọn model sống &amp; xoay vòng (auto)</option>
+              </select>
+            </div>
+            <div style="flex:2;"><label>Model đang dùng (hoặc auto):</label><input id="nr-model-input" value="auto" placeholder="auto hoặc tên model/combo" /></div>
+            <div style="flex:0.8;"><label>Luồng AI:</label><input type="number" id="nr-workers" min="1" max="12" value="3" /></div>
             <div style="flex:0.8;"><label>Batch cặp:</label><input type="number" id="inp-batch-size" min="2" max="16" value="8" /></div>
           </div>
           <div class="row" style="margin-top:8px;">
+            <label class="row" style="gap:5px; cursor:pointer; font-size:12px;">
+              <input id="chk-nr-auto-rotate" type="checkbox" checked />
+              <span>🔄 Tự xoay model khi hết quota / lỗi</span>
+            </label>
+            <label class="row" style="gap:5px; cursor:pointer; font-size:12px; margin-left:8px;">
+              <input id="chk-nr-auto-fallback-web" type="checkbox" checked />
+              <span>🌐 Tự nối 5 Nick ChatGPT Web khi 9router cạn</span>
+            </label>
+          </div>
+          <div class="row" style="margin-top:8px;">
             <button class="btn-blue" id="btn-nr-models">🔄 Lấy Model</button>
-            <button class="btn-amber" id="btn-nr-test">🧪 Test AI Check</button>
+            <button class="btn-amber" id="btn-nr-test">🧪 Dò Model Sống &amp; Test</button>
             <button class="btn-green" id="btn-nr-save">💾 Lưu Cấu Hình</button>
           </div>
         </div>

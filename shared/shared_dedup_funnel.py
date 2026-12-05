@@ -733,6 +733,10 @@ def clamp_nine_router_extensions(target: Dict[str, Any], src: Dict[str, Any]) ->
             target["core_lock_pct"] = max(20.0, min(95.0, float(src["core_lock_pct"])))
         except (TypeError, ValueError):
             pass
+    for bkey in ("auto_rotate", "auto_fallback_web"):
+        if src.get(bkey) is not None:
+            v = src[bkey]
+            target[bkey] = bool(v) if not isinstance(v, str) else v.strip().lower() in ("1", "true", "yes", "on")
 
 
 def format_fingerprint_block(fp: Dict[str, Any], content_dims: Sequence[Tuple[str, str, int]]) -> str:

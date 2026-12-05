@@ -22,26 +22,38 @@ _STUDIO_ROOT = Path(__file__).resolve().parents[3]
 if str(_STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(_STUDIO_ROOT))
 
+from shared.shared_chatgpt_profiles import count_saved_chatgpt_profiles
 from shared.shared_dedup_funnel import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CORE_LOCK_PCT,
     DEFAULT_TOP_K,
     clamp_nine_router_extensions,
-    resolve_retry_wait_or_fatal,
+)
+from shared.shared_model_rotator import (
+    AUTO_MODEL_ID,
+    AllNineRouterModelsExhaustedError,
+    _resolve_model_for_read,
+    execute_chat_completion_with_rotation,
+    get_model_rotator,
+    run_smart_connection_test,
+    sort_models_smart,
+    validate_smart_router_ready,
 )
 from .logger_service import log_info, log_warn
 
 DEFAULT_NINE_ROUTER_CONFIG: Dict[str, Any] = {
     "base_url": "http://localhost:20128/v1",
     "api_key": "",
-    "model": "",
-    "workers": 4,
+    "model": AUTO_MODEL_ID,
+    "workers": 3,
     "timeout_sec": 180,
     "provider_mode": "9router",
     "prefilter_mode": "hybrid",
     "top_k": DEFAULT_TOP_K,
     "batch_size": DEFAULT_BATCH_SIZE,
     "core_lock_pct": DEFAULT_CORE_LOCK_PCT,
+    "auto_rotate": True,
+    "auto_fallback_web": True,
 }
 
 _CONFIG_LOCK = threading.Lock()
@@ -49,6 +61,10 @@ _CONFIG_LOCK = threading.Lock()
 
 class NineRouterError(RuntimeError):
     """Lỗi cấu hình hoặc gọi API 9router."""
+
+
+class NineRouterExhaustedError(NineRouterError, AllNineRouterModelsExhaustedError):
+    """Phát ra khi tất cả model trên 9router tạm hết hạn mức/lỗi để tầng trên nối tiếp sang ChatGPT Web."""
 
 
 def normalize_base_url(url: str) -> str:
@@ -92,6 +108,7 @@ def load_nine_router_config(root_dir: Path) -> Dict[str, Any]:
                 except (TypeError, ValueError):
                     pass
             clamp_nine_router_extensions(out, nr)
+            out["model"] = _resolve_model_for_read(out.get("model", ""), nr)
     except Exception:
         pass
     return out
@@ -221,20 +238,8 @@ def _http_json(
 
 
 def _sort_models_priority(models: List[str]) -> List[str]:
-    """Ưu tiên đưa các model Antigravity / Gemini / Claude lên đầu danh sách."""
-    def _rank(m: str):
-        low = m.lower()
-        if low.startswith("ag/") or "antigravity" in low:
-            return (0, low)
-        if "gemini" in low:
-            return (1, low)
-        if "claude" in low:
-            return (2, low)
-        return (3, low)
-
-    dedup = list(dict.fromkeys(str(m).strip() for m in models if str(m).strip()))
-    dedup.sort(key=_rank)
-    return dedup
+    """Ưu tiên Combo -> Gemini Flash/Lite -> Codex GPT -> Gemini Pro/Antigravity -> Free OCs."""
+    return sort_models_smart(models)
 
 
 def list_models(base_url: str, api_key: str = "", timeout_sec: float = 15.0) -> List[str]:
@@ -285,18 +290,33 @@ def _extract_message_text(resp_obj: Dict[str, Any]) -> str:
     return text
 
 
+def get_rotator_status(root_dir: Path) -> Dict[str, Any]:
+    cfg = load_nine_router_config(root_dir)
+    rot = get_model_rotator(cfg.get("base_url", ""), str(cfg.get("api_key") or ""))
+    snap = rot.get_status_snapshot()
+    snap["configured_model"] = cfg.get("model", AUTO_MODEL_ID)
+    snap["auto_rotate"] = bool(cfg.get("auto_rotate", True))
+    snap["auto_fallback_web"] = bool(cfg.get("auto_fallback_web", True))
+    snap["saved_web_profiles"] = count_saved_chatgpt_profiles()
+    return snap
+
+
 def validate_nine_router_ready(root_dir: Path, override_cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     cfg = dict(load_nine_router_config(root_dir))
     if override_cfg:
         for k, v in override_cfg.items():
             if v is not None and v != "":
                 cfg[k] = v
-    cfg["base_url"] = normalize_base_url(cfg.get("base_url", ""))
-    if not str(cfg.get("model") or "").strip():
-        raise NineRouterError(
-            "Chưa chọn Model Antigravity trên 9router. Hãy vào Tab 2 → khung 'API 9router (Antigravity)' → bấm 'Tải Model' và 'Lưu Cấu Hình'."
-        )
-    return cfg
+    return validate_smart_router_ready(
+        cfg,
+        normalize_base_url_fn=normalize_base_url,
+        list_models_fn=list_models,
+        http_post_fn=_http_json,
+        extract_text_fn=_extract_message_text,
+        build_headers_fn=_build_headers,
+        error_cls=NineRouterError,
+        count_web_profiles_fn=count_saved_chatgpt_profiles,
+    )
 
 
 def chat_completion(
@@ -319,63 +339,23 @@ def chat_completion(
         for k, v in config.items():
             if v is not None and v != "":
                 cfg[k] = v
-    base_url = normalize_base_url(cfg.get("base_url", ""))
-    api_key = str(cfg.get("api_key") or "").strip()
-    model = str(cfg.get("model") or "").strip()
-    timeout_sec = float(cfg.get("timeout_sec") or 180)
-    if not model:
-        raise NineRouterError(
-            "Chưa cấu hình Model Antigravity cho 9router. Vui lòng mở Tab 2 → Tải Model 9router & Lưu trước khi chạy Check Trùng."
-        )
-
-    url = f"{base_url}/chat/completions"
-    headers = _build_headers(api_key)
-    messages: List[Dict[str, str]] = []
-    if system_prompt:
-        messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": prompt})
-
-    use_temp = True
-    last_exc: Optional[Exception] = None
-    for attempt in range(1, max(1, max_retries) + 1):
-        if should_stop_cb and should_stop_cb():
-            raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
-        payload: Dict[str, Any] = {"model": model, "messages": messages}
-        if use_temp:
-            payload["temperature"] = temperature
-        try:
-            resp = _http_json("POST", url, headers, payload=payload, timeout_sec=timeout_sec)
-            text = _extract_message_text(resp)
-            if not text.strip():
-                raise NineRouterError(f"Model {model} trả về nội dung rỗng.")
-            return text
-        except NineRouterError as exc:
-            last_exc = exc
-            msg = str(exc)
-            # Một số model reasoning trên router không nhận tham số temperature
-            if use_temp and "HTTP 400" in msg and "temperature" in msg.lower():
-                use_temp = False
-                continue
-            if "not allowed to use model" in msg.lower():
-                raise NineRouterError(
-                    f"API Key 9router chưa được cấp quyền dùng model '{model}' (HTTP 403). "
-                    f"Hãy vào Dashboard 9router → mục Keys → Sửa Key → cấp quyền Allowed Models (hoặc chọn đúng Model/Combo được phép)."
-                ) from exc
-            if "HTTP 401" in msg or "HTTP 403" in msg:
-                raise
-            is_fatal, _, fatal_msg = resolve_retry_wait_or_fatal(msg, model, attempt)
-            if is_fatal:
-                raise NineRouterError(fatal_msg) from exc
-        except Exception as exc:
-            last_exc = exc
-        log_warn("CLUSTER", f"[9router:{model}] Lần {attempt}/{max_retries} gặp lỗi: {last_exc}")
-        if attempt < max_retries:
-            _, wait_s, _ = resolve_retry_wait_or_fatal(str(last_exc or ""), model, attempt)
-            for _ in range(wait_s * 2):
-                if should_stop_cb and should_stop_cb():
-                    raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
-                time.sleep(0.5)
-    raise NineRouterError(f"Gọi 9router model '{model}' thất bại sau {max_retries} lần: {last_exc}")
+    return execute_chat_completion_with_rotation(
+        prompt,
+        cfg=cfg,
+        system_prompt=system_prompt,
+        temperature=temperature,
+        max_retries=max_retries,
+        should_stop_cb=should_stop_cb,
+        normalize_base_url_fn=normalize_base_url,
+        build_headers_fn=_build_headers,
+        http_json_fn=_http_json,
+        extract_text_fn=_extract_message_text,
+        list_models_fn=list_models,
+        log_info_fn=log_info,
+        log_warn_fn=log_warn,
+        error_cls=NineRouterError,
+        exhausted_cls=NineRouterExhaustedError,
+    )
 
 
 def test_connection(
@@ -384,31 +364,16 @@ def test_connection(
     model: str = "",
     timeout_sec: float = 35.0,
 ) -> Dict[str, Any]:
-    norm_url = normalize_base_url(base_url)
-    models = list_models(norm_url, api_key=api_key, timeout_sec=min(15.0, timeout_sec))
-    chosen = str(model or "").strip() or (models[0] if models else "")
-    reply = ""
-    if chosen:
-        reply = chat_completion(
-            "Chỉ trả lời đúng 1 chữ: OK",
-            config={"base_url": norm_url, "api_key": api_key, "model": chosen, "timeout_sec": timeout_sec},
-            system_prompt="",
-            temperature=0.0,
-            max_retries=1,
-        )
-        log_info("CLUSTER", f"Kiểm tra kết nối 9router ({norm_url}, model={chosen}) thành công: {reply[:40]}")
-    return {
-        "ok": True,
-        "base_url": norm_url,
-        "models": models,
-        "tested_model": chosen,
-        "reply": reply,
-        "message": (
-            f"Kết nối 9router thành công ({len(models)} model). Model '{chosen}' phản hồi: {reply[:60]}"
-            if chosen
-            else (
-                "Đã kết nối 9router (Key hợp lệ), nhưng API Key này đang có 0 model được phép dùng. "
-                "Vào Dashboard 9router (http://localhost:20128) → mục Keys → bật Allowed Models cho Key này và kiểm tra Providers."
-            )
-        ),
-    }
+    return run_smart_connection_test(
+        base_url,
+        api_key=api_key,
+        model=model or AUTO_MODEL_ID,
+        timeout_sec=timeout_sec,
+        normalize_base_url_fn=normalize_base_url,
+        list_models_fn=list_models,
+        http_json_fn=_http_json,
+        extract_text_fn=_extract_message_text,
+        build_headers_fn=_build_headers,
+        log_info_fn=log_info,
+        error_cls=NineRouterError,
+    )

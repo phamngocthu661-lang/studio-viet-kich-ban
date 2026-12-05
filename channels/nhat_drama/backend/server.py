@@ -266,6 +266,8 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         top_k: Optional[int] = None
         batch_size: Optional[int] = None
         core_lock_pct: Optional[float] = None
+        auto_rotate: Optional[bool] = None
+        auto_fallback_web: Optional[bool] = None
 
     class ImportDirReq(BaseModel):
         source_dir: Optional[str] = None
@@ -902,6 +904,10 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             }
         except nr.NineRouterError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/nine-router/status")
+    def api_nine_router_status():
+        return nr.get_rotator_status(base_dir)
 
     @app.post("/api/nine-router/test")
     def api_nine_router_test(req: NineRouterConfigReq):

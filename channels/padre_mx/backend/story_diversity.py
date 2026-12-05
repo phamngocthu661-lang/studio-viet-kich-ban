@@ -26,6 +26,7 @@ if str(_STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(_STUDIO_ROOT))
 
 from shared import shared_dedup_funnel as df
+from shared import shared_model_rotator as mr
 from . import nine_router_client as nr
 from . import story_cards_mx as sc
 from .logger_service import log_error, log_info, log_warn
@@ -174,6 +175,7 @@ class StoryDiversityService:
         self.history = sc.StoryHistory(self.root_dir / "lich_su_truyen" / "lich_su_truyen.db")
         self._lock = threading.Lock()
         self.should_stop = False
+        self._auto_switched_to_web = False
         self.state: Dict[str, Any] = {
             "running": False,
             "task": "",
@@ -181,6 +183,10 @@ class StoryDiversityService:
             "message": "Sẵn sàng kiểm tra trùng nội dung.",
             "result": None,
         }
+
+    def reset_runtime_fallback(self) -> None:
+        with self._lock:
+            self._auto_switched_to_web = False
 
     def get_state(self) -> Dict[str, Any]:
         with self._lock:
@@ -250,6 +256,8 @@ class StoryDiversityService:
                         out, encoding="utf-8"
                     )
                 return parse(out)
+            except nr.NineRouterExhaustedError:
+                raise
             except nr.NineRouterError as exc:
                 last = exc
                 msg = str(exc)
@@ -273,7 +281,27 @@ class StoryDiversityService:
         use_nine_router: bool = True,
     ) -> Any:
         if use_nine_router:
-            return self._ask_nine_router(job, prompt, parse, save_to=save_to)
+            if self._auto_switched_to_web:
+                use_nine_router = False
+            else:
+                try:
+                    return self._ask_nine_router(job, prompt, parse, save_to=save_to)
+                except Exception as exc:
+                    msg = str(exc)
+                    is_exhausted = isinstance(exc, (nr.NineRouterExhaustedError, mr.AllNineRouterModelsExhaustedError)) or (
+                        "hết hạn mức" in msg
+                    )
+                    if is_exhausted and mr.can_auto_fallback_to_chatgpt_web(nr.load_nine_router_config(self.root_dir)):
+                        with self._lock:
+                            if not self._auto_switched_to_web:
+                                self._auto_switched_to_web = True
+                                log_warn(
+                                    "CLUSTER",
+                                    "🔄 Toàn bộ model 9router MX tạm hết hạn mức -> Tự động nối tiếp sang 5 Nick ChatGPT Web!",
+                                )
+                        use_nine_router = False
+                    else:
+                        raise
         from .chatgpt_web_client import AccountRateLimitError, ChatGPTWebSession
 
         excluded: set = set()

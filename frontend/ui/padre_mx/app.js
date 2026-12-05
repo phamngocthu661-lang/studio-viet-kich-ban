@@ -302,7 +302,24 @@
 
   function _getActiveModelValue() {
     const typed = ($("nr-model-input") && $("nr-model-input").value || "").trim();
-    return typed || ($("nr-model") && $("nr-model").value) || "";
+    return typed || ($("nr-model") && $("nr-model").value) || "auto";
+  }
+
+  function _updateRotatorPillMX(st) {
+    const pill = $("nr-rotator-pill");
+    if (!pill) return;
+    if (!st) { pill.classList.add("hidden"); return; }
+    const healthy = Array.isArray(st.healthy_models) ? st.healthy_models : [];
+    const active = st.active_model || healthy[0] || "";
+    const cooled = st.cooled_count || 0;
+    if (!active && !cooled && !st.total_catalog) {
+      pill.classList.add("hidden");
+      return;
+    }
+    pill.classList.remove("hidden");
+    pill.textContent = active
+      ? `Chạy: ${active} (${healthy.length} sống${cooled ? ` · ${cooled} nghỉ` : ""})`
+      : `${st.total_catalog || 0} model (${cooled} tạm nghỉ)`;
   }
 
   function _readNineRouterPayloadFromUI() {
@@ -310,12 +327,14 @@
       base_url: $("nr-base-url").value,
       api_key: $("nr-api-key").value,
       model: _getActiveModelValue(),
-      workers: Number($("nr-workers").value || 4),
+      workers: Number($("nr-workers").value || 3),
       provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
       prefilter_mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
       top_k: Math.max(4, Math.min(50, parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16)),
       batch_size: Math.max(2, Math.min(16, parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8)),
       core_lock_pct: Math.max(35, Math.min(80, parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50)),
+      auto_rotate: $("chk-nr-auto-rotate") ? $("chk-nr-auto-rotate").checked : true,
+      auto_fallback_web: $("chk-nr-auto-fallback-web") ? $("chk-nr-auto-fallback-web").checked : true,
     };
   }
 
@@ -324,30 +343,44 @@
       const cfg = await api("/api/nine-router/config");
       $("nr-base-url").value = cfg.base_url || "http://localhost:20128/v1";
       $("nr-api-key").value = cfg.api_key || "";
-      $("nr-workers").value = cfg.workers || 4;
+      $("nr-workers").value = cfg.workers || 3;
       if ($("nr-provider-mode")) $("nr-provider-mode").value = cfg.provider_mode || "9router";
       if ($("sel-cluster-mode")) $("sel-cluster-mode").value = cfg.prefilter_mode || "hybrid";
       if ($("inp-top-k")) $("inp-top-k").value = cfg.top_k || 16;
       if ($("inp-batch-size")) $("inp-batch-size").value = cfg.batch_size || 8;
       if ($("inp-core-lock")) $("inp-core-lock").value = cfg.core_lock_pct ?? 50;
-      if (cfg.model) {
-        $("nr-model").innerHTML = `<option value="${escapeHtml(cfg.model)}">${escapeHtml(cfg.model)}</option>`;
-        if ($("nr-model-input")) $("nr-model-input").value = cfg.model;
-      }
+      if ($("chk-nr-auto-rotate")) $("chk-nr-auto-rotate").checked = cfg.auto_rotate !== false;
+      if ($("chk-nr-auto-fallback-web")) $("chk-nr-auto-fallback-web").checked = cfg.auto_fallback_web !== false;
+      const model = (cfg.model || "auto").trim() || "auto";
+      const opts = ['<option value="auto">🤖 Tự động chọn model sống &amp; xoay vòng (auto)</option>'];
+      if (model !== "auto") opts.push(`<option value="${escapeHtml(model)}">${escapeHtml(model)}</option>`);
+      $("nr-model").innerHTML = opts.join("");
+      $("nr-model").value = model;
+      if ($("nr-model-input")) $("nr-model-input").value = model;
     } catch (_) {}
+  }
+
+  if ($("nr-model")) {
+    $("nr-model").addEventListener("change", () => {
+      if ($("nr-model").value && $("nr-model-input")) $("nr-model-input").value = $("nr-model").value;
+    });
   }
 
   $("btn-nr-models").addEventListener("click", async () => {
     try {
       const res = await api("/api/nine-router/models", "POST", { base_url: $("nr-base-url").value, api_key: $("nr-api-key").value });
       const models = res.models || [];
-      $("nr-model").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
-      if (models.length && $("nr-model-input")) $("nr-model-input").value = models[0];
+      const curModel = ($("nr-model-input") && $("nr-model-input").value || "auto").trim() || "auto";
+      $("nr-model").innerHTML = '<option value="auto">🤖 Tự động chọn model sống &amp; xoay vòng (auto)</option>' +
+        models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
+      const chosen = (curModel === "auto" || models.includes(curModel)) ? curModel : "auto";
+      $("nr-model").value = chosen;
+      if ($("nr-model-input")) $("nr-model-input").value = chosen;
     } catch (e) { alert(e.message); }
   });
   $("btn-nr-save").addEventListener("click", async () => {
     await api("/api/nine-router/config", "POST", _readNineRouterPayloadFromUI());
-    alert("Đã lưu cấu hình AI & Phễu check trùng!");
+    alert("Đã lưu cấu hình AI Tự Xoay & Phễu check trùng!");
   });
   $("btn-nr-test").addEventListener("click", async () => {
     try {
@@ -356,8 +389,11 @@
         alert("Đang chọn chế độ 5 Nick ChatGPT Web (ổn định không 429). Hãy bấm Test ở Tab 1 nếu muốn kiểm tra từng nick trình duyệt.");
         return;
       }
-      const res = await api("/api/nine-router/test", "POST", {});
-      alert("9router phản hồi: " + res.reply);
+      const p = _readNineRouterPayloadFromUI();
+      await api("/api/nine-router/config", "POST", p);
+      const res = await api("/api/nine-router/test", "POST", p);
+      if (res.rotator_status) _updateRotatorPillMX(res.rotator_status);
+      alert(res.message || ("9router phản hồi: " + (res.reply || "OK")));
     } catch (e) { alert(e.message); }
   });
 
@@ -647,6 +683,7 @@
   async function refreshCluster() {
     try {
       const sum = await api("/api/cluster/summary");
+      if (sum.nine_router_status) _updateRotatorPillMX(sum.nine_router_status);
       if ($("lbl-projects-dir")) $("lbl-projects-dir").textContent = sum.projects_dir || "—";
       if ($("lbl-classify-dir")) $("lbl-classify-dir").textContent = sum.classify_output_dir || "—";
       outlineSplitDir = sum.outline_split_dir || "";

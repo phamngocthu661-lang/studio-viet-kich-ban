@@ -527,23 +527,51 @@
     renderClusterTable();
   }
 
+  function _updateRotatorPill(st) {
+    const pill = $("nr-rotator-pill");
+    if (!pill) return;
+    if (!st) { pill.classList.add("hidden"); return; }
+    const healthy = Array.isArray(st.healthy_models) ? st.healthy_models : [];
+    const active = st.active_model || healthy[0] || "";
+    const cooled = st.cooled_count || 0;
+    if (!active && !cooled && !st.total_catalog) {
+      pill.classList.add("hidden");
+      return;
+    }
+    pill.classList.remove("hidden");
+    pill.className = "pill " + (active ? "pill-green" : "pill-yellow");
+    pill.textContent = active
+      ? `Đang chạy: ${active} (${healthy.length} sống${cooled ? ` · ${cooled} nghỉ` : ""})`
+      : `Kho 9router: ${st.total_catalog || 0} model (${cooled} tạm nghỉ)`;
+  }
+
   function applyNineRouterConfigToUI(cfg) {
     if (!cfg) return;
     if ($("nr-base-url")) $("nr-base-url").value = cfg.base_url || "http://localhost:20128/v1";
     if ($("nr-api-key") && cfg.api_key !== undefined) $("nr-api-key").value = cfg.api_key || "";
-    if ($("nr-workers")) $("nr-workers").value = cfg.workers || 4;
+    if ($("nr-workers")) $("nr-workers").value = cfg.workers || 3;
     if ($("nr-provider-mode") && cfg.provider_mode) $("nr-provider-mode").value = cfg.provider_mode;
     if ($("sel-cluster-mode") && cfg.prefilter_mode) $("sel-cluster-mode").value = cfg.prefilter_mode;
     if ($("inp-top-k") && cfg.top_k !== undefined) $("inp-top-k").value = cfg.top_k;
     if ($("inp-batch-size") && cfg.batch_size !== undefined) $("inp-batch-size").value = cfg.batch_size;
     if ($("inp-core-lock") && cfg.core_lock_pct !== undefined) $("inp-core-lock").value = cfg.core_lock_pct;
-    const model = (cfg.model || "").trim();
+    if ($("chk-nr-auto-rotate")) $("chk-nr-auto-rotate").checked = cfg.auto_rotate !== false;
+    if ($("chk-nr-auto-fallback-web")) $("chk-nr-auto-fallback-web").checked = cfg.auto_fallback_web !== false;
+    const model = ((cfg.model || "auto").trim()) || "auto";
     if ($("nr-model-input")) $("nr-model-input").value = model;
     const sel = $("nr-model-select");
-    if (sel && model) {
+    if (sel) {
+      let hasAuto = false;
       let exists = false;
       for (const opt of sel.options) {
-        if (opt.value === model) { exists = true; break; }
+        if (opt.value === "auto") hasAuto = true;
+        if (opt.value === model) exists = true;
+      }
+      if (!hasAuto) {
+        const oa = document.createElement("option");
+        oa.value = "auto";
+        oa.textContent = "🤖 Tự động chọn model sống & xoay vòng (auto)";
+        sel.insertBefore(oa, sel.firstChild);
       }
       if (!exists) {
         const o = document.createElement("option");
@@ -559,9 +587,12 @@
       if (prov === "chatgpt_web") {
         badge.className = "pill pill-green";
         badge.textContent = "Nguồn: 5 Nick ChatGPT Web ($0)";
+      } else if (model === "auto") {
+        badge.className = "pill pill-green";
+        badge.textContent = "🤖 9router: Tự động chọn & xoay vòng (auto)";
       } else {
-        badge.className = "pill " + (model ? "pill-green" : "pill-yellow");
-        badge.textContent = model ? `9router: ${model}` : "Chưa chọn Model 9router";
+        badge.className = "pill pill-green";
+        badge.textContent = cfg.auto_rotate !== false ? `9router: ${model} (+ Tự xoay)` : `9router: ${model}`;
       }
     }
   }
@@ -572,13 +603,15 @@
     return {
       base_url: ($("nr-base-url") && $("nr-base-url").value || "http://localhost:20128/v1").trim(),
       api_key: ($("nr-api-key") && $("nr-api-key").value || "").trim(),
-      model: typed || picked,
-      workers: parseInt(($("nr-workers") && $("nr-workers").value) || "4", 10) || 4,
+      model: typed || picked || "auto",
+      workers: parseInt(($("nr-workers") && $("nr-workers").value) || "3", 10) || 3,
       provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
       prefilter_mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
       top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
       batch_size: parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8,
       core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
+      auto_rotate: $("chk-nr-auto-rotate") ? $("chk-nr-auto-rotate").checked : true,
+      auto_fallback_web: $("chk-nr-auto-fallback-web") ? $("chk-nr-auto-fallback-web").checked : true,
     };
   }
 
@@ -594,7 +627,9 @@
       const badge = $("nr-status-badge");
       if (badge) {
         badge.className = "pill pill-green";
-        badge.textContent = payload.model ? `Đã lưu: ${payload.model}` : "Đã lưu URL/Key (chưa chọn model)";
+        badge.textContent = payload.model === "auto"
+          ? "Đã lưu: Tự động chọn & xoay model (auto)"
+          : `Đã lưu: ${payload.model}`;
       }
     }
     return res.config;
@@ -616,18 +651,16 @@
         const p = readNineRouterPayloadFromUI();
         const res = await api("/api/nine-router/models", "POST", p);
         const sel = $("nr-model-select");
-        const curModel = ($("nr-model-input") && $("nr-model-input").value || "").trim();
-        sel.innerHTML = '<option value="">-- Chọn Model Antigravity --</option>' +
+        const curModel = ($("nr-model-input") && $("nr-model-input").value || "auto").trim() || "auto";
+        sel.innerHTML = '<option value="auto">🤖 Tự động chọn model sống &amp; xoay vòng (auto)</option>' +
           (res.models || []).map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join("");
-        const chosen = (curModel && res.models.includes(curModel)) ? curModel : ((res.models || [])[0] || curModel);
-        if (chosen) {
-          sel.value = chosen;
-          $("nr-model-input").value = chosen;
-          await saveNineRouterFromUI(true);
-        }
+        const chosen = (curModel === "auto" || (curModel && (res.models || []).includes(curModel))) ? curModel : "auto";
+        sel.value = chosen;
+        if ($("nr-model-input")) $("nr-model-input").value = chosen;
+        await saveNineRouterFromUI(true);
         if (badge) {
           badge.className = "pill " + ((res.models || []).length ? "pill-green" : "pill-yellow");
-          badge.textContent = `Đã tải ${(res.models || []).length} model${chosen ? ` · Chọn: ${chosen}` : ""}`;
+          badge.textContent = `Đã tải ${(res.models || []).length} model · Chế độ: ${chosen}`;
         }
         if (!(res.models || []).length) {
           alert("Đã kết nối 9router (API Key hợp lệ), nhưng Key này hiện đang có 0 model được cấp quyền.\n\nVào http://localhost:20128 → mục Keys → mở Sửa Key này và bật quyền Allowed Models = All (hoặc chọn Combo/Model Antigravity), đồng thời kiểm tra Providers đã Active.");
@@ -643,16 +676,16 @@
     $("btn-nr-test").addEventListener("click", async () => {
       const badge = $("nr-status-badge");
       try {
-        if (badge) { badge.className = "pill pill-blue"; badge.textContent = "Đang test 9router..."; }
+        if (badge) { badge.className = "pill pill-blue"; badge.textContent = "Đang dò model sống trên 9router..."; }
         const p = readNineRouterPayloadFromUI();
         const res = await api("/api/nine-router/test", "POST", p);
-        if (res.tested_model && $("nr-model-input") && !$("nr-model-input").value.trim()) {
-          $("nr-model-input").value = res.tested_model;
-        }
+        if (res.rotator_status) _updateRotatorPill(res.rotator_status);
         await saveNineRouterFromUI(true);
         if (badge) {
           badge.className = "pill " + (res.tested_model ? "pill-green" : "pill-yellow");
-          badge.textContent = res.tested_model ? `✅ OK (${res.tested_model})` : "Key hợp lệ · 0 model được cấp quyền";
+          badge.textContent = res.tested_model
+            ? `✅ Sống ${((res.healthy_models || []).length || 1)} model · Ưu tiên: ${res.tested_model}`
+            : "Key hợp lệ · Chưa dò được model sống";
         }
         alert(res.message || "Kết nối 9router thành công!");
       } catch (e) {
@@ -685,6 +718,7 @@
       $("st-cached-pairs").textContent = s.cached_pairs;
       $("st-missing-pairs").textContent = s.missing_pairs;
       if (s.nine_router) applyNineRouterConfigToUI(s.nine_router);
+      if (s.nine_router_status) _updateRotatorPill(s.nine_router_status);
       latestClusterReport = s.latest_report || null;
       latestOutlineReport = s.latest_outline_report || null;
       latestOutlineVsScript = s.outline_vs_script || null;

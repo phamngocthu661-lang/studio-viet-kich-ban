@@ -1223,8 +1223,8 @@ def test_no_50_outline_limit_core_lock_provider_switch_and_api(isolated_writer_e
     # 1) Test fast-fail 429 dài hạn (>120s) qua đường chat_completion() -> _ask_nine_router() và fallback ChatGPT Web ở cả 2 kênh
     ss_jp = app.state.contexts["nhat_drama"]["story_service"]
     ss_mx = app.state.contexts["padre_mx"]["story_service"]
-    nr_jp.save_nine_router_config(ss_jp.root_dir, {"model": "cx/gpt-5.6-sol"})
-    nr_mx.save_nine_router_config(ss_mx.root_dir, {"model": "cx/gpt-5.6-sol"})
+    nr_jp.save_nine_router_config(ss_jp.root_dir, {"model": "cx/gpt-5.6-sol", "auto_rotate": False})
+    nr_mx.save_nine_router_config(ss_mx.root_dir, {"model": "cx/gpt-5.6-sol", "auto_rotate": False})
 
     jp_calls = {"n": 0}
     mx_calls = {"n": 0}
@@ -1423,6 +1423,160 @@ def test_no_50_outline_limit_core_lock_provider_switch_and_api(isolated_writer_e
         for p in emb_cleanup:
             if p.exists():
                 p.unlink(missing_ok=True)
+
+
+def test_smart_model_auto_selection_rotation_and_web_fallback(isolated_writer_env, monkeypatch):
+    from channels.nhat_drama.backend import chatgpt_web_client as cwc_jp
+    from channels.nhat_drama.backend import nine_router_client as nr_jp
+    from channels.nhat_drama.backend import story_diversity as sd_jp
+    from channels.padre_mx.backend import chatgpt_web_client as cwc_mx
+    from channels.padre_mx.backend import nine_router_client as nr_mx
+    from channels.padre_mx.backend import story_diversity as sd_mx
+    from shared import shared_model_rotator as mr
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    mr.clear_all_model_rotators()
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # 1) Kiểm tra tự nâng cấp model lỗi thời & xếp hạng ưu tiên thông minh
+    assert mr._resolve_model_for_read("ag/gemini-4-hydrogen-medium", {"model": "ag/gemini-4-hydrogen-medium"}) == "auto"
+    assert mr._resolve_model_for_read("cx/gpt-6-luna", {"model": "cx/gpt-6-luna", "auto_rotate": True}) == "cx/gpt-6-luna"
+
+    ranked = mr.sort_models_smart([
+        "oc/deepseek-v4.1-flash-free",
+        "ag/gemini-4-hydrogen-medium",
+        "cx/gpt-6-luna",
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.6-flash",
+        "check-300",
+    ])
+    assert ranked[0] == "check-300"
+    assert ranked[1] == "gemini/gemini-3.6-flash"
+    assert ranked[2] == "gemini/gemini-3.5-flash-lite"
+    assert ranked.index("cx/gpt-6-luna") < ranked.index("ag/gemini-4-hydrogen-medium")
+    assert ranked.index("ag/gemini-4-hydrogen-medium") < ranked.index("oc/deepseek-v4.1-flash-free")
+
+    # 2) Mô phỏng xoay vòng model sống trên cả 2 kênh + API /test + /status + nối tiếp 5 Nick ChatGPT Web khi cạn sạch
+    cg_dir = tmp_path / "cg_profiles"
+    (cg_dir / "BROWSER_PROFILE" / "Default").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(cg_dir))
+
+    catalog = [
+        "ag/gemini-4-hydrogen-medium",
+        "ag/claude-sonnet-4-6",
+        "gemini/gemini-3-flash-preview",
+        "gemini/gemini-3.6-flash",
+        "gemini/gemini-3.5-flash-lite",
+        "cx/gpt-6-luna",
+        "oc/deepseek-v4.1-flash-free",
+    ]
+    fail_state = {"exhaust_36": False, "exhaust_35": False, "exhaust_all": False}
+    seen_models = []
+
+    def _make_mock_http(nr_mod):
+        def _mock_http(method: str, url: str, headers: dict, payload=None, timeout_sec: float = 30.0):
+            if method.upper() == "GET" and url.endswith("/models"):
+                return {"data": [{"id": m} for m in catalog]}
+            m = str((payload or {}).get("model") or "")
+            seen_models.append(m)
+            if m.startswith("ag/"):
+                raise nr_mod.NineRouterError(f"HTTP 503 từ 9router: [antigravity/{m}] [403]: HTTP 403")
+            if m.startswith("oc/"):
+                raise nr_mod.NineRouterError("HTTP 429 từ 9router: Rate limit exceeded")
+            if m == "gemini/gemini-3-flash-preview":
+                raise nr_mod.NineRouterError("HTTP 503 từ 9router: [429] (reset after 10m)")
+            if fail_state["exhaust_all"]:
+                raise nr_mod.NineRouterError("HTTP 503 từ 9router: [429] (reset after 29m)")
+            if m == "gemini/gemini-3.6-flash" and fail_state["exhaust_36"]:
+                raise nr_mod.NineRouterError("HTTP 503 từ 9router: [429] (reset after 29m)")
+            if m == "gemini/gemini-3.5-flash-lite" and fail_state["exhaust_35"]:
+                raise nr_mod.NineRouterError("HTTP 503 từ 9router: [429] (reset after 29m)")
+            return {"choices": [{"message": {"content": json.dumps({"ok_model": m})}}]}
+        return _mock_http
+
+    monkeypatch.setattr(nr_jp, "_http_json", _make_mock_http(nr_jp))
+    monkeypatch.setattr(nr_mx, "_http_json", _make_mock_http(nr_mx))
+
+    try:
+        for ch_key, nr_mod, sd_mod, cwc_mod in (
+            ("nhat_drama", nr_jp, sd_jp, cwc_jp),
+            ("padre_mx", nr_mx, sd_mx, cwc_mx),
+        ):
+            mr.clear_all_model_rotators()
+            fail_state["exhaust_36"] = False
+            fail_state["exhaust_35"] = False
+            fail_state["exhaust_all"] = False
+
+            ss = app.state.contexts[ch_key]["story_service"]
+            ss.reset_runtime_fallback()
+
+            # Lưu auto & test API /api/nine-router/test dò model sống
+            r_save = client.post(
+                "/api/nine-router/config",
+                headers={"X-Studio-Channel": ch_key},
+                json={
+                    "base_url": f"http://rot-{ch_key}.local:20128/v1",
+                    "model": "auto",
+                    "workers": 3,
+                    "auto_rotate": True,
+                    "auto_fallback_web": True,
+                },
+            )
+            assert r_save.status_code == 200, r_save.text
+
+            r_test = client.post(
+                "/api/nine-router/test",
+                headers={"X-Studio-Channel": ch_key},
+                json={},
+            )
+            assert r_test.status_code == 200, r_test.text
+            td = r_test.json()
+            assert td["tested_model"] == "gemini/gemini-3.6-flash"
+            assert "gemini/gemini-3.5-flash-lite" in td["healthy_models"]
+            assert "cx/gpt-6-luna" in td["healthy_models"]
+
+            r_st = client.get("/api/nine-router/status", headers={"X-Studio-Channel": ch_key})
+            assert r_st.status_code == 200
+            assert r_st.json()["active_model"] == "gemini/gemini-3.6-flash"
+
+            # Lần 1: chạy mượt trên gemini/gemini-3.6-flash
+            out1 = nr_mod.chat_completion("hello", root_dir=ss.root_dir)
+            assert json.loads(out1)["ok_model"] == "gemini/gemini-3.6-flash"
+
+            # Lần 2: gemini-3.6-flash hết 429 -> tự xoay ngay sang gemini-3.5-flash-lite trong cùng lệnh
+            fail_state["exhaust_36"] = True
+            out2 = nr_mod.chat_completion("hello 2", root_dir=ss.root_dir)
+            assert json.loads(out2)["ok_model"] == "gemini/gemini-3.5-flash-lite"
+
+            # Lần 3: gemini-3.5-flash-lite hết 429 -> tự xoay ngay sang cx/gpt-6-luna
+            fail_state["exhaust_35"] = True
+            out3 = nr_mod.chat_completion("hello 3", root_dir=ss.root_dir)
+            assert json.loads(out3)["ok_model"] == "cx/gpt-6-luna"
+
+            # Lần 4: tất cả 9router cạn sạch -> _ask tự nối tiếp sang 5 Nick ChatGPT Web!
+            class _FakeWeb:
+                def __init__(self, *a, **k):
+                    self.acc_id = "acc_1"
+                    self.cfg = {"label": "Nick 1"}
+
+                def open_session_tab(self):
+                    return True
+
+                def close_session_tab(self, keep_open=False):
+                    return None
+
+            monkeypatch.setattr(cwc_mod, "ChatGPTWebSession", _FakeWeb)
+            monkeypatch.setattr(sd_mod, "send_complete", lambda *_a, **_k: ('{"from_web": true}', None))
+            fail_state["exhaust_all"] = True
+            res_web = ss._ask(f"ROT_JOB_{ch_key}", "prompt", json.loads, use_nine_router=True)
+            assert res_web == {"from_web": True}
+            assert ss._auto_switched_to_web is True
+    finally:
+        mr.clear_all_model_rotators()
+
 
 
 
