@@ -1186,6 +1186,7 @@
         story_ids: ids,
         run_outlines_now: !!runNow,
         ai_provider: ($("sel-ai-provider") && $("sel-ai-provider").value) || "chatgpt_web",
+        preferred_acc_id: ($("sel-acc-web") && $("sel-acc-web").value) || null,
       });
       if ($("te-chk-all")) $("te-chk-all").checked = false;
       const tab1Btn = document.querySelector('.tab-btn[data-tab="tab-writer"]');

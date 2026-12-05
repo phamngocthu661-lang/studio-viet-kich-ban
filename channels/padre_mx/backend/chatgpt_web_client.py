@@ -1617,7 +1617,7 @@ class ChatGPTWebSession:
                 for tid_old, pid_old in list(acc_jobs.items()):
                     if pid_old == self.project_id and tid_old != self.tab_id:
                         acc_jobs.pop(tid_old, None)
-                busy_tabs = set(acc_jobs.keys())
+                busy_tabs = set(acc_jobs.keys()) | set(get_shared_active_tabs_for_port(self.port).keys())
 
             # 0. Nếu không ép mở chat mới và đã có tab hội thoại (/c/...) chứa đúng mã dự án -> nối tiếp
             if not force_new_chat and self.project_id:
@@ -1677,6 +1677,25 @@ class ChatGPTWebSession:
             if not self.ws_url:
                 for _attempt in range(3):
                     try:
+                        # Ưu tiên Target.createTarget qua CDP WebSocket để giữ nguyên hash #studio_login_guard
+                        ws_seed = next((t.get("webSocketDebuggerUrl") for t in (tabs or []) if t.get("webSocketDebuggerUrl")), None)
+                        if ws_seed:
+                            try:
+                                with ws_connect(ws_seed, open_timeout=2.5, close_timeout=1.5) as cws:
+                                    cws.send(json.dumps({"id": 7711, "method": "Target.createTarget", "params": {"url": target_home_url}}))
+                                    cr = json.loads(cws.recv(timeout=3.0))
+                                new_tid = (cr.get("result") or {}).get("targetId") if isinstance(cr, dict) else None
+                                if new_tid and new_tid not in busy_tabs:
+                                    time.sleep(0.25)
+                                    tabs_new = _cdp_get_tabs(self.port, timeout=2.0) or []
+                                    hit = next((t for t in tabs_new if t.get("id") == new_tid and t.get("webSocketDebuggerUrl")), None)
+                                    if hit:
+                                        self.tab_id = new_tid
+                                        self.ws_url = hit["webSocketDebuggerUrl"]
+                                        _install_chatgpt_tab_protection_js(self.ws_url)
+                                        break
+                            except Exception:
+                                pass
                         resp = requests.put(
                             f"http://127.0.0.1:{self.port}/json/new?{target_home_url}",
                             timeout=5,

@@ -135,6 +135,24 @@ class CGProjectManager:
                 data = json.loads(self.registry_file.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and isinstance(data.get("projects"), list):
                     data.setdefault("item_bindings", {})
+                    deduped: List[Dict[str, Any]] = []
+                    by_pid: Dict[str, Dict[str, Any]] = {}
+                    for p in data["projects"]:
+                        if not isinstance(p, dict):
+                            continue
+                        pid = str(p.get("cg_project_id") or "").strip()
+                        if not pid:
+                            continue
+                        if pid not in by_pid:
+                            by_pid[pid] = p
+                            deduped.append(p)
+                        else:
+                            cur = by_pid[pid]
+                            merged_items = list(dict.fromkeys((cur.get("active_items") or []) + (p.get("active_items") or [])))
+                            cur["active_items"] = merged_items
+                            if len(merged_items) >= int(cur.get("max_items") or 10):
+                                cur["status"] = "full"
+                    data["projects"] = deduped
                     return data
             except Exception:
                 pass
@@ -540,19 +558,33 @@ class CGProjectManager:
                                                 "tab_index": chosen_tab,
                                                 "rebalanced": was_rebalanced,
                                             }
-                                        selected_proj = {
-                                            "cg_project_id": new_pid,
-                                            "cg_project_url": new_url,
-                                            "name": proj_name,
-                                            "acc_id": chosen_acc,
-                                            "tab_index": chosen_tab,
-                                            "memory_mode": "project_only",
-                                            "max_items": max_items,
-                                            "active_items": [],
-                                            "status": "active",
-                                            "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                        }
-                                        self._state["projects"].append(selected_proj)
+                                        existing_p = next(
+                                            (p for p in self._state["projects"] if p.get("cg_project_id") == new_pid),
+                                            None,
+                                        )
+                                        if existing_p is not None:
+                                            existing_p["cg_project_url"] = new_url
+                                            existing_p["name"] = existing_p.get("name") or proj_name
+                                            existing_p["acc_id"] = chosen_acc
+                                            existing_p["tab_index"] = chosen_tab
+                                            existing_p["memory_mode"] = "project_only"
+                                            if existing_p.get("status") == "archived":
+                                                existing_p["status"] = "active"
+                                            selected_proj = existing_p
+                                        else:
+                                            selected_proj = {
+                                                "cg_project_id": new_pid,
+                                                "cg_project_url": new_url,
+                                                "name": proj_name,
+                                                "acc_id": chosen_acc,
+                                                "tab_index": chosen_tab,
+                                                "memory_mode": "project_only",
+                                                "max_items": max_items,
+                                                "active_items": [],
+                                                "status": "active",
+                                                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                            }
+                                            self._state["projects"].append(selected_proj)
                                         self._save_registry_locked()
                         finally:
                             self._lock.acquire()

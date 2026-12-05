@@ -24,8 +24,10 @@ def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "channels/nhat_drama/config.json",
         "channels/nhat_drama/storage_paths.json",
         "channels/nhat_drama/saved_ideas.json",
+        "channels/nhat_drama/lich_su_truyen/chatgpt_projects_registry.json",
         "channels/padre_mx/config.json",
         "channels/padre_mx/lich_su_truyen/saved_ideas.json",
+        "channels/padre_mx/lich_su_truyen/chatgpt_projects_registry.json",
     ):
         fp = ROOT_DIR / rel
         if fp.exists():
@@ -46,6 +48,9 @@ def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             ctx["adas_engine"].deleted_file = sb / "deleted_ideas.json"
         if hasattr(ctx["adas_engine"], "deleted_ideas_file"):
             ctx["adas_engine"].deleted_ideas_file = sb / "deleted_ideas.json"
+        ctx["adas_engine"].cg_project_manager.config_file = sb / "config.json"
+        ctx["adas_engine"].cg_project_manager.registry_file = sb / "lich_su_truyen" / "chatgpt_projects_registry.json"
+        ctx["adas_engine"].cg_project_manager._state = ctx["adas_engine"].cg_project_manager._load_registry_from_disk()
         ctx["cluster_service"].projects_dir = sb / "projects_kho"
         ctx["cluster_service"].set_classify_output_dir(str(sb / "KHO_PHAN_LOAI"))
 
@@ -2876,6 +2881,59 @@ def test_three_parallel_tabs_three_projects_and_rebalance_both_channels(isolated
     mx_ideas_after = {x["ma_id"]: x for x in eng_mx.load_saved_ideas()}
     mx_proj_urls_after = {mx_ideas_after[m]["bound_cg_project_url"] for m in mx_ids}
     assert len(mx_proj_urls_after) == 3
+    mx_tab_idxs = {int(mx_ideas_after[m]["bound_tab_index"]) for m in mx_ids}
+    assert mx_tab_idxs == {0, 1, 2}, f"PADRE MX tab_index bị trùng: {mx_tab_idxs}"
+    mx_reg_pids = [p["cg_project_id"] for p in eng_mx.cg_project_manager.list_projects()]
+    assert len(mx_reg_pids) == len(set(mx_reg_pids)) == 3, f"PADRE MX registry bị trùng Project: {mx_reg_pids}"
+
+    # 1b. PADRE MX: Rebalance cả khi chạy CHỈ VIẾT DÀN Ý (only_outline=True) với 3 mã trót gắn chung Project!
+    mx_ol_ids = ["MX_OL_1", "MX_OL_2", "MX_OL_3"]
+    mx_ol_barrier = threading.Barrier(3, timeout=8.0)
+    mx_ol_urls = set()
+    _orig_send_mx = _FakeCGWebMXPar.ChatGPTWebSession.send_prompt_and_wait
+
+    def _send_mx_ol_aware(self_s, prompt_text, **kwargs):
+        lbl = str(kwargs.get("step_label") or "")
+        if lbl.startswith("OUTLINE_"):
+            with mx_lock:
+                mx_ol_urls.add(self_s.cg_project_url)
+            mx_ol_barrier.wait()
+            return "[PART 1] CANON_TABLE PAYOFF_LEDGER RETENTION_LEDGER\n" + ("Esquema completo del padre. " * 30)
+        return _orig_send_mx(self_s, prompt_text, **kwargs)
+
+    monkeypatch.setattr(_FakeCGWebMXPar.ChatGPTWebSession, "send_prompt_and_wait", _send_mx_ol_aware)
+    mx_ol_infos = []
+    for mid in mx_ol_ids:
+        d = eng_mx.projects_dir / mid
+        d.mkdir(parents=True, exist_ok=True)
+        info = {
+            "ma_id": mid,
+            "locked_title": f"Titulo outline {mid}",
+            "title_es": f"Titulo outline {mid}",
+            "has_outline": False,
+            "bound_acc_id": "acc_1",
+            "bound_cg_project_id": "g-p-mx-shared0",
+            "bound_cg_project_url": "https://chatgpt.com/g/g-p-mx-shared0/project",
+            "bound_project_name": "MX_N1_Tab1_P01",
+            "bound_tab_index": 0,
+        }
+        (d / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        mx_ol_infos.append(info)
+    eng_mx.save_ideas_list(list(mx_ideas_after.values()) + mx_ol_infos)
+    r_mx_ol = eng_mx.start_run_ideas_async(
+        ma_ids=mx_ol_ids,
+        preferred_acc_id="acc_1",
+        ai_provider="chatgpt_web",
+        only_outline=True,
+        run_qa_step5=False,
+        generate_green_only=False,
+    )
+    assert r_mx_ol["ok"] is True
+    deadline_ol = time.time() + 15.0
+    while eng_mx.get_state().get("running") and time.time() < deadline_ol:
+        time.sleep(0.1)
+    assert eng_mx.get_state().get("running") is False
+    assert len(mx_ol_urls) == 3, f"PADRE MX only_outline chỉ mở {len(mx_ol_urls)} Project: {mx_ol_urls}"
 
     # ------------------------------------------------------------------
     # 2. KÊNH NHẬT DRAMA: 3 Dàn ý trót chung 1 Project -> Rebalance đủ 3 Tab = 3 Project!
@@ -3004,3 +3062,57 @@ def test_three_parallel_tabs_three_projects_and_rebalance_both_channels(isolated
     jp_ideas_after = {x["ma_id"]: x for x in eng_jp.load_saved_ideas()}
     jp_proj_urls_after = {jp_ideas_after[m]["bound_cg_project_url"] for m in jp_ids}
     assert len(jp_proj_urls_after) == 3
+    jp_tab_slots = {int(jp_ideas_after[m]["bound_tab_slot"]) for m in jp_ids}
+    assert jp_tab_slots == {0, 1, 2}, f"Nhật Drama tab_slot bị trùng: {jp_tab_slots}"
+
+    # 2b. Nhật Drama: Rebalance cả khi chạy CHỈ VIẾT DÀN Ý (only_outline=True) trên 3 mã trót gắn chung Project!
+    jp_ol_ids = ["JP_OL_1", "JP_OL_2", "JP_OL_3"]
+    jp_ol_barrier = threading.Barrier(3, timeout=8.0)
+    jp_ol_urls = set()
+    _orig_send_jp = _FakeSessionJPPar.send_prompt_and_wait
+
+    def _send_jp_ol_aware(self_s, prompt_text, **kwargs):
+        lbl = str(kwargs.get("step_label") or "")
+        if lbl == "STEP_3":
+            with jp_lock:
+                jp_ol_urls.add(self_s.cg_project_url)
+            jp_ol_barrier.wait()
+            return "STORY BIBLE SCENE 1-24 LOGIC LEDGER APPROVED_FOR_DRAFTING\n" + ("日本語の構成詳細と証拠リスト。 " * 35)
+        return _orig_send_jp(self_s, prompt_text, **kwargs)
+
+    monkeypatch.setattr(_FakeSessionJPPar, "send_prompt_and_wait", _send_jp_ol_aware)
+    jp_ol_infos = []
+    for mid in jp_ol_ids:
+        d = eng_jp.projects_dir / mid
+        d.mkdir(parents=True, exist_ok=True)
+        info = {
+            "ma_id": mid,
+            "draft_title_ja": f"構成テスト {mid}",
+            "locked_title": f"構成テスト {mid}",
+            "has_outline": False,
+            "approved_for_script": False,
+            "needs_manual_approval": True,
+            "bound_acc_id": "acc_1",
+            "bound_cg_project_id": "g-p-jp-shared0",
+            "bound_cg_project_url": "https://chatgpt.com/g/g-p-jp-shared0/project",
+            "bound_project_name": "KB_N1_Tab1_P01",
+            "bound_tab_slot": 0,
+        }
+        (d / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        jp_ol_infos.append(info)
+    eng_jp.save_ideas_list(list(jp_ideas_after.values()) + jp_ol_infos)
+    r_jp_ol = eng_jp.start_run_ideas_async(
+        ma_ids=jp_ol_ids,
+        preferred_acc_id="acc_1",
+        auto_produce_video=False,
+        ai_provider="chatgpt_web",
+        force_rewrite_script=False,
+        max_retries=0,
+        only_outline=True,
+    )
+    assert r_jp_ol["ok"] is True
+    deadline_jp_ol = time.time() + 18.0
+    while eng_jp._run_worker_active and time.time() < deadline_jp_ol:
+        time.sleep(0.1)
+    assert eng_jp._run_worker_active is False
+    assert len(jp_ol_urls) == 3, f"Nhật Drama only_outline chỉ mở {len(jp_ol_urls)} Project: {jp_ol_urls}"

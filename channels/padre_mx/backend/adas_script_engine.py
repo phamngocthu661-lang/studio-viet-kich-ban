@@ -633,13 +633,9 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         rebalanced_project = False
         session: Any = None
         if str(ai_provider).lower() != "gemini_web":
-            outline_path_pre = proj_dir / "step3_architecture.txt"
             part_a_pre = proj_dir / "part_a.txt"
-            rebalance_ok = (
-                (not only_outline)
-                and outline_path_pre.exists()
-                and outline_path_pre.stat().st_size >= 500
-                and (not part_a_pre.exists() or part_a_pre.stat().st_size < 200)
+            rebalance_ok = bool(force_rewrite_script) or (
+                not part_a_pre.exists() or part_a_pre.stat().st_size < 200
             )
             allowed_accs_live: Optional[List[str]] = None
             if not preferred_acc_id:

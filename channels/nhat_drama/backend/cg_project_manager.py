@@ -676,13 +676,14 @@ class CGProjectManager:
                     self._state["idea_bindings"].pop(ma_id, None)
                     self._save_registry_locked()
                 was_rebalanced = True
-                if callable(preferred_slot_fn):
-                    slot_idx = int(preferred_slot_fn(acc_id)) % max(1, tabs_per_acc)
-                else:
-                    busy_s = self.get_busy_tab_slots(acc_id)
-                    free_slots = [s for s in range(tabs_per_acc) if s not in busy_s]
-                    if free_slots:
-                        slot_idx = free_slots[0]
+                busy_s = self.get_busy_tab_slots(acc_id)
+                if slot_idx in busy_s:
+                    if callable(preferred_slot_fn):
+                        slot_idx = int(preferred_slot_fn(acc_id)) % max(1, tabs_per_acc)
+                    else:
+                        free_slots = [s for s in range(tabs_per_acc) if s not in busy_s]
+                        if free_slots:
+                            slot_idx = free_slots[0]
             else:
                 if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
                     return existing_binding, False

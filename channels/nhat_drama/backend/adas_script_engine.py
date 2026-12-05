@@ -5629,14 +5629,9 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 )
                 provider_label = f"Gemini Web ({session.cfg['label']})"
             elif project_only_active:
-                s3_precheck = proj_dir / "step3_architecture.txt"
                 pa_precheck = proj_dir / "part_a.txt"
-                can_rebalance_project = (
-                    (not only_outline)
-                    and (not force_rewrite_script)
-                    and s3_precheck.exists()
-                    and s3_precheck.stat().st_size >= 500
-                    and (not pa_precheck.exists() or pa_precheck.stat().st_size < 200)
+                can_rebalance_project = bool(force_rewrite_script) or (
+                    not pa_precheck.exists() or pa_precheck.stat().st_size < 200
                 )
                 existing_binding = self.cg_project_manager.get_bound_project(ma_id, idea=idea)
                 existing_acquired = False
@@ -5736,6 +5731,14 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 pass
                             raise
 
+                    def _reselect_acc_tab_slot(acc: str) -> int:
+                        nonlocal allocated_tab_slot, allocated_slot_acc
+                        self._release_acc_tab_slot(allocated_slot_acc, allocated_tab_slot)
+                        new_sl = self._acquire_acc_tab_slot(acc)
+                        allocated_slot_acc = acc
+                        allocated_tab_slot = new_sl
+                        return new_sl
+
                     binding, lock_acquired = self.cg_project_manager.acquire_project_for_outline(
                         ma_id=ma_id,
                         preferred_acc_id=target_acc,
@@ -5745,7 +5748,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         idea=idea,
                         should_stop_cb=lambda: self.should_stop,
                         rebalance_if_busy=can_rebalance_project,
-                        preferred_slot_fn=self._acquire_acc_tab_slot,
+                        preferred_slot_fn=_reselect_acc_tab_slot,
                     )
                     if not lock_acquired:
                         raise RuntimeError("Đã dừng khi chờ cấp phát ChatGPT Project-Only.")

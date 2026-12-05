@@ -1,6 +1,6 @@
 {
-  "version": "V2.5.1-UNIFIED",
-  "build_number": 228,
+  "version": "V2.5.2-UNIFIED",
+  "build_number": 229,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 02:50",
-  "changelog": "Fix loi ChatGPT Web chi mo 1 Tab / 1 Project khi viet kich ban hang loat tren ca Nhat Drama va PADRE MX: sua loi khong tao duoc Project o PADRE MX, tao du 3 Project doc lap tren 3 Tab song song va tu dong phan bo (rebalance) sang Tab 2 / Tab 3 khi cac Dan y cu trot gan chung 1 Project"
+  "released_at": "2026-12-06 04:13",
+  "changelog": "Va triet de cac loi con sot khien ChatGPT Web de tut ve 1 Tab: cho phep rebalance sang Tab 2/Tab 3 ca khi Viet Dan Y (only_outline=True) va Viet Lai; sua loi ghi trung 2 ban ghi Project trong registry PADRE MX; bo loi goi dup _acquire_acc_tab_slot gay ro slot & de tab_slot=1 o Nhat Drama; bo sung CDP Target.createTarget mo tab giu nguyen #studio_login_guard va co lap 100% test khoi du lieu that"
 }
