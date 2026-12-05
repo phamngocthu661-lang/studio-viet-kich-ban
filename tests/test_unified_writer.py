@@ -2734,3 +2734,273 @@ def test_title_ai_auto_rotates_on_account_expiry_and_uploads_saved_titles(isolat
         cfg_now = te.get_config()
         assert cfg_now["chatgpt_acc_id"] == "acc_2"
         assert "acc_2" in cfg_now["title_project_url"]
+
+
+def test_three_parallel_tabs_three_projects_and_rebalance_both_channels(isolated_writer_env, monkeypatch):
+    """
+    Kiểm chứng thực tế với threading.Barrier(3) trên CẢ hai kênh (PADRE MX & Nhật Drama):
+    - Viết song song 3 bài trên 1 Nick (`acc_1`) BẮT BUỘC mở đồng thời 3 Tab với 3 ChatGPT Project URL khác nhau.
+    - Fix triệt để lỗi padre_mx: create_project_only -> create_project_only_on_chatgpt + acquire_project_for_item.
+    - Nếu 3 Dàn ý từ trước vô tình gắn chung vào CÙNG 1 Project, khi bấm viết Kịch bản hàng loạt:
+      2 bài sau tự chuyển sang Tab 2 & Tab 3 (2 Project mới), chạm Barrier(3) cùng lúc thay vì kẹt còn 1 Tab!
+    """
+    import threading
+    import time
+
+    app, _, _ = isolated_writer_env
+
+    # ------------------------------------------------------------------
+    # 1. KÊNH PADRE MX: 3 bài mới + trường hợp 3 bài trót chung 1 Project
+    # ------------------------------------------------------------------
+    ctx_mx = app.state.contexts["padre_mx"]
+    eng_mx = ctx_mx["adas_engine"]
+    eng_mx_mod = __import__("channels.padre_mx.backend.adas_script_engine", fromlist=["cgweb"])
+
+    eng_mx.cg_project_manager.save_workflow_config(
+        {"use_project_only_workflow": True, "tabs_per_account": 3, "max_items_per_cg_project": 10, "auto_extract_d1_d10_web": False}
+    )
+
+    mx_ids = ["MX_PAR_1", "MX_PAR_2", "MX_PAR_3"]
+    mx_ideas = []
+    for mid in mx_ids:
+        d = eng_mx.projects_dir / mid
+        d.mkdir(parents=True, exist_ok=True)
+        ol_txt = "[PART 1] CANON_TABLE PAYOFF_LEDGER RETENTION_LEDGER\n" + ("Esquema completo del padre carpintero. " * 30)
+        (d / "step3_architecture.txt").write_text(ol_txt, encoding="utf-8")
+        info = {
+            "ma_id": mid,
+            "locked_title": f"Titulo paralelo {mid}",
+            "title_es": f"Titulo paralelo {mid}",
+            "has_outline": True,
+            "approved_for_script": True,
+            # Cố tình gán cả 3 Dàn ý vào CÙNG 1 Project cũ -> bắt buộc phải rebalance sang Tab 2 & Tab 3!
+            "bound_acc_id": "acc_1",
+            "bound_cg_project_id": "g-p-mx-shared0",
+            "bound_cg_project_url": "https://chatgpt.com/g/g-p-mx-shared0/project",
+            "bound_project_name": "MX_N1_Tab1_P01",
+            "bound_tab_index": 0,
+        }
+        (d / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        mx_ideas.append(info)
+    eng_mx.save_ideas_list(mx_ideas)
+    eng_mx.cg_project_manager.register_manual_project(
+        "acc_1", "https://chatgpt.com/g/g-p-mx-shared0/project", name="MX_N1_Tab1_P01", tab_index=0
+    )
+
+    mx_barrier = threading.Barrier(3, timeout=8.0)
+    mx_lock = threading.Lock()
+    mx_created_counter = {"n": 1}
+    mx_concurrent_urls = set()
+
+    class _FakeCGWebMXPar:
+        ACCOUNTS_CONFIG = {"acc_1": {"label": "Acc #1", "port": 9222}}
+
+        @staticmethod
+        def ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            return ["acc_1"]
+
+        @staticmethod
+        def check_all_web_accounts_status(force_refresh=False):
+            return {"accounts": {"acc_1": {"acc_id": "acc_1", "logged_in": True}}}
+
+        @staticmethod
+        def is_account_in_cooldown(acc_id):
+            return (False, 0, "")
+
+        class ChatGPTWebSession:
+            def __init__(self, project_id="P", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+                self.project_id = project_id
+                self.acc_id = acc_id
+                self.cg_project_url = cg_project_url
+                self.cfg = {"label": "Acc #1", "port": 9222}
+                self.port = 9222
+                self.tab_id = None
+                self.ws_url = None
+                self.rebalanced_chat_check = []
+
+            def set_project_url(self, u):
+                self.cg_project_url = u
+
+            def open_session_tab(self, **kwargs):
+                with mx_lock:
+                    self.tab_id = f"tab_{self.project_id}"
+                    self.ws_url = f"ws://127.0.0.1:9222/{self.tab_id}"
+                return True
+
+            def close_session_tab(self, keep_open=False):
+                return True
+
+            def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+                with mx_lock:
+                    mx_created_counter["n"] += 1
+                    pid = f"g-p-mx-new{mx_created_counter['n']}"
+                url = f"https://chatgpt.com/g/{pid}/project"
+                self.cg_project_url = url
+                return {"cg_project_id": pid, "project_url": url, "name": project_name, "memory_mode": "project-only"}
+
+            def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+                self.rebalanced_chat_check.append(step_name)
+                return True
+
+            def send_prompt_and_wait(self, prompt_text, **kwargs):
+                lbl = str(kwargs.get("step_label") or "")
+                if lbl.startswith("STAGE_A_"):
+                    with mx_lock:
+                        mx_concurrent_urls.add(self.cg_project_url)
+                    mx_barrier.wait()
+                    return "[PART 1]\n" + ("El padre carpintero guardaba cada recibo original en silencio. " * 220) + "\n[PART 2]\n" + ("La nuera mintio ante toda la familia. " * 320)
+                if lbl.startswith("STAGE_B_"):
+                    return "[PART 3]\n" + ("El nieto descubrio el expediente notarial. " * 250) + "\n[PART 4]\n" + ("Las pruebas cuadraban dia por dia. " * 250) + "\n[PART 5]\n" + ("El abogado confirmo la validez legal. " * 250)
+                if lbl.startswith("STAGE_C_"):
+                    return "[PART 6]\n" + ("La audiencia revelo la verdad frente al pueblo. " * 250) + "\n[PART 7]\n" + ("El padre camino en paz hacia su taller. " * 280)
+                if lbl.startswith("SEO_"):
+                    return "TITULO: El taller del padre\nDESCRIPCION: " + ("Historia mexicana emotiva. " * 15)
+                return "OK"
+
+    monkeypatch.setattr(eng_mx_mod, "cgweb", _FakeCGWebMXPar)
+    r_mx_start = eng_mx.start_run_ideas_async(
+        ma_ids=mx_ids,
+        preferred_acc_id="acc_1",
+        ai_provider="chatgpt_web",
+        only_outline=False,
+        run_qa_step5=False,
+        generate_green_only=False,
+    )
+    assert r_mx_start["ok"] is True
+
+    deadline = time.time() + 15.0
+    while eng_mx.get_state().get("running") and time.time() < deadline:
+        time.sleep(0.1)
+    assert eng_mx.get_state().get("running") is False
+    assert len(mx_concurrent_urls) == 3, f"PADRE MX chỉ mở {len(mx_concurrent_urls)} Project: {mx_concurrent_urls}"
+    mx_ideas_after = {x["ma_id"]: x for x in eng_mx.load_saved_ideas()}
+    mx_proj_urls_after = {mx_ideas_after[m]["bound_cg_project_url"] for m in mx_ids}
+    assert len(mx_proj_urls_after) == 3
+
+    # ------------------------------------------------------------------
+    # 2. KÊNH NHẬT DRAMA: 3 Dàn ý trót chung 1 Project -> Rebalance đủ 3 Tab = 3 Project!
+    # ------------------------------------------------------------------
+    ctx_jp = app.state.contexts["nhat_drama"]
+    eng_jp = ctx_jp["adas_engine"]
+    eng_jp_mod = __import__("channels.nhat_drama.backend.adas_script_engine", fromlist=["ChatGPTWebSession"])
+
+    eng_jp.cg_project_manager.save_workflow_config(
+        {"use_project_only_workflow": True, "tabs_per_account": 3, "max_items_per_cg_project": 10, "auto_extract_d1_d10_web": False}
+    )
+    eng_jp.skip_thumbnail_generation = True
+
+    jp_ids = ["JP_PAR_1", "JP_PAR_2", "JP_PAR_3"]
+    jp_ideas = []
+    for mid in jp_ids:
+        d = eng_jp.projects_dir / mid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "step3_architecture.txt").write_text(
+            "STORY BIBLE SCENE 1-24 LOGIC LEDGER APPROVED_FOR_DRAFTING\n" + ("日本語の構成詳細と証拠リスト。 " * 35),
+            encoding="utf-8",
+        )
+        info = {
+            "ma_id": mid,
+            "draft_title_ja": f"テストタイトル {mid}",
+            "locked_title": f"テストタイトル {mid}",
+            "has_outline": True,
+            "approved_for_script": True,
+            "needs_manual_approval": True,
+            "bound_acc_id": "acc_1",
+            "bound_cg_project_id": "g-p-jp-shared0",
+            "bound_cg_project_url": "https://chatgpt.com/g/g-p-jp-shared0/project",
+            "bound_project_name": "KB_N1_Tab1_P01",
+            "bound_tab_slot": 0,
+        }
+        (d / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        jp_ideas.append(info)
+    eng_jp.save_ideas_list(jp_ideas)
+    eng_jp.cg_project_manager.register_project(
+        "acc_1", "https://chatgpt.com/g/g-p-jp-shared0/project", name="KB_N1_Tab1_P01", tab_slot=0, memory_mode="project-only"
+    )
+
+    jp_barrier = threading.Barrier(3, timeout=8.0)
+    jp_lock = threading.Lock()
+    jp_created_counter = {"n": 1}
+    jp_concurrent_urls = set()
+
+    class _FakeSessionJPPar:
+        def __init__(self, project_id="P", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+            self.project_id = project_id
+            self.acc_id = acc_id
+            self.cg_project_url = cg_project_url
+            self.cfg = {"label": "Acc #1", "port": 9222}
+            self.port = 9222
+            self.tab_id = None
+            self.ws_url = None
+
+        def set_project_url(self, u):
+            self.cg_project_url = u
+
+        def open_session_tab(self, **kwargs):
+            with jp_lock:
+                self.tab_id = f"tab_{self.project_id}"
+                self.ws_url = f"ws://127.0.0.1:9222/{self.tab_id}"
+            return True
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+        def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+            with jp_lock:
+                jp_created_counter["n"] += 1
+                pid = f"g-p-jp-new{jp_created_counter['n']}"
+            url = f"https://chatgpt.com/g/{pid}/project"
+            self.cg_project_url = url
+            return {"cg_project_id": pid, "project_url": url, "name": project_name, "memory_mode": "project-only"}
+
+        def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+            return True
+
+        def send_prompt_and_wait(self, prompt_text, **kwargs):
+            lbl = str(kwargs.get("step_label") or "")
+            if lbl.startswith("STEP4_PART_A") or lbl.startswith("PART_A") or lbl == "STEP_4A":
+                with jp_lock:
+                    jp_concurrent_urls.add(self.cg_project_url)
+                jp_barrier.wait()
+                return ("古い工場の職人だった父は、家族のために黙って通帳と証書を守り続けていた。" * 380)
+            if lbl.startswith("STEP4_PART_B") or lbl.startswith("PART_B") or lbl == "STEP_4B":
+                return ("やがて結婚式の前夜に古い契約書の原本と公証人の記録が静かに見つかった。" * 380)
+            if lbl.startswith("STEP4_PART_C") or lbl.startswith("PART_C") or lbl == "STEP_4C":
+                return ("真実が明らかになった朝、父は自分の名前と誇りを取り戻して静かに歩き出した。" * 380)
+            return "TITLE: テストタイトル\nDESCRIPTION: 感動の日本ドラマ。\nTAGS: 感動, 家族"
+
+    monkeypatch.setattr(eng_jp_mod, "ChatGPTWebSession", _FakeSessionJPPar)
+    monkeypatch.setattr(eng_jp_mod, "select_best_available_account", lambda pref=None, project_id=None, exclude_accs=None: pref or "acc_1")
+    monkeypatch.setattr(eng_jp_mod, "is_account_in_cooldown", lambda acc_id: (False, 0, ""))
+    monkeypatch.setattr(
+        "channels.nhat_drama.backend.chatgpt_web_client.ensure_all_saved_chatgpt_accounts_open",
+        lambda run_hidden=False: ["acc_1"],
+    )
+    monkeypatch.setattr(
+        "channels.nhat_drama.backend.chatgpt_web_client.check_all_web_accounts_status",
+        lambda force_refresh=False: {"accounts": {"acc_1": {"acc_id": "acc_1", "logged_in": True}}},
+    )
+    monkeypatch.setattr(
+        "channels.nhat_drama.backend.chatgpt_web_client.sweep_completed_and_idle_tabs_across_all_accounts",
+        lambda: {},
+    )
+
+    r_jp_start = eng_jp.start_run_ideas_async(
+        ma_ids=jp_ids,
+        preferred_acc_id="acc_1",
+        auto_produce_video=False,
+        ai_provider="chatgpt_web",
+        force_rewrite_script=False,
+        max_retries=0,
+        only_outline=False,
+    )
+    assert r_jp_start["ok"] is True
+
+    deadline_jp = time.time() + 18.0
+    while eng_jp._run_worker_active and time.time() < deadline_jp:
+        time.sleep(0.1)
+    assert eng_jp._run_worker_active is False
+    assert len(jp_concurrent_urls) == 3, f"Nhật Drama chỉ mở {len(jp_concurrent_urls)} Project: {jp_concurrent_urls}"
+    jp_ideas_after = {x["ma_id"]: x for x in eng_jp.load_saved_ideas()}
+    jp_proj_urls_after = {jp_ideas_after[m]["bound_cg_project_url"] for m in jp_ids}
+    assert len(jp_proj_urls_after) == 3

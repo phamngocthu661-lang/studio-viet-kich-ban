@@ -231,6 +231,9 @@
       const stepLine = it.current_step
         ? `<div style="font-size:11px; color:${isRun ? "#7dd3fc" : (it.has_outline && !it.has_script ? "#6ee7b7" : "var(--muted)")}; margin-top:2px;">${escapeHtml(it.current_step)}</div>`
         : "";
+      const projBadge = it.bound_cg_project_id
+        ? `<div style="margin-top:3px;"><a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill ok" style="text-decoration:none; font-size:11px;" title="Project riêng: ${escapeHtml(it.bound_cg_project_id)}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a></div>`
+        : "";
       const approveAct = !it.approved_for_script
         ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(mid)}')">Duyệt</button>`
         : (!it.has_script ? `<button onclick="window._appUnapprove('${escapeHtml(mid)}')" title="Hoàn về chờ duyệt">Hoàn</button>` : "");
@@ -240,7 +243,7 @@
         <td><strong>${escapeHtml(mid)}</strong></td>
         <td>
           <div>${escapeHtml((it.locked_title || it.draft_title_ja || "").slice(0, 95))}</div>
-          ${stepLine}
+          ${stepLine}${projBadge}
         </td>
         <td>${olPill}</td>
         <td><span class="pill ${it.approved_for_script ? "ok" : "warn"}">${it.approved_for_script ? "Đã duyệt" : "Chờ duyệt"}</span></td>
@@ -338,6 +341,7 @@
       await api("/api/adas/run-outlines", "POST", {
         ma_ids: selectedIdeaIds(),
         ai_provider: $("sel-ai-provider").value,
+        preferred_acc_id: ($("sel-acc-web") && $("sel-acc-web").value) || null,
         only_outline: true,
       });
       await refreshIdeas();
@@ -372,6 +376,7 @@
       await api("/api/adas/run-clean-outlines", "POST", {
         ma_ids: selectedIdeaIds(),
         ai_provider: $("sel-ai-provider").value,
+        preferred_acc_id: ($("sel-acc-web") && $("sel-acc-web").value) || null,
         require_approval: $("chk-manual-approval").checked,
         run_qa_step5: $("chk-qa-step5").checked,
         generate_green_only: $("chk-green-only").checked,

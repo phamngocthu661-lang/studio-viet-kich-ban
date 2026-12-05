@@ -3640,9 +3640,26 @@ class ADASScriptEngine:
     def _acquire_acc_tab_slot(self, acc_id: str) -> int:
         cfg = self.cg_project_manager.get_workflow_config()
         max_tabs = max(1, int(cfg.get("tabs_per_account", 3)))
+        busy_registry_slots = self.cg_project_manager.get_busy_tab_slots(acc_id)
+        open_registry_slots = self.cg_project_manager.get_open_tab_slots(acc_id)
         with self.lock:
             used = self._acc_active_tab_slots.setdefault(acc_id, set())
             start = int(self._acc_tab_rr_cursor.get(acc_id, 0)) % max_tabs
+            # Ưu tiên 1: Slot rảnh cả ở RAM lẫn registry VÀ chưa từng có Project OPEN (mở đủ 3 Tab = 3 Project trước!)
+            for off in range(max_tabs):
+                slot = (start + off) % max_tabs
+                if slot not in used and slot not in busy_registry_slots and slot not in open_registry_slots:
+                    used.add(slot)
+                    self._acc_tab_rr_cursor[acc_id] = (slot + 1) % max_tabs
+                    return slot
+            # Ưu tiên 2: Slot rảnh cả ở RAM lẫn registry (chưa có tab khác đang chạy)
+            for off in range(max_tabs):
+                slot = (start + off) % max_tabs
+                if slot not in used and slot not in busy_registry_slots:
+                    used.add(slot)
+                    self._acc_tab_rr_cursor[acc_id] = (slot + 1) % max_tabs
+                    return slot
+            # Ưu tiên 3: Slot chưa nằm trong `used` RAM
             for off in range(max_tabs):
                 slot = (start + off) % max_tabs
                 if slot not in used:
@@ -5612,57 +5629,90 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 )
                 provider_label = f"Gemini Web ({session.cfg['label']})"
             elif project_only_active:
+                s3_precheck = proj_dir / "step3_architecture.txt"
+                pa_precheck = proj_dir / "part_a.txt"
+                can_rebalance_project = (
+                    (not only_outline)
+                    and (not force_rewrite_script)
+                    and s3_precheck.exists()
+                    and s3_precheck.stat().st_size >= 500
+                    and (not pa_precheck.exists() or pa_precheck.stat().st_size < 200)
+                )
                 existing_binding = self.cg_project_manager.get_bound_project(ma_id, idea=idea)
+                existing_acquired = False
                 if existing_binding and existing_binding.get("bound_cg_project_id"):
                     bound_acc_locked = str(existing_binding["bound_acc_id"])
                     bound_cg_project_id = str(existing_binding["bound_cg_project_id"])
                     bound_cg_project_url = str(existing_binding["bound_cg_project_url"])
                     bound_project_name = str(existing_binding.get("bound_project_name") or bound_cg_project_id)
 
-                    # Khóa cứng 1-1: nếu nick gốc đang cooldown -> chờ hồi ngay tại đây, cấm nhảy nick khác
+                    # Nếu Project cũ đang bận bởi tab khác VÀ Dàn ý đã hoàn chỉnh chuẩn bị viết KB:
+                    # ưu tiên chuyển ngay sang Project rảnh ở Tab 2 / Tab 3 (cũng chạy Project-Only) để chạy song song đủ 3 Tab!
                     in_cd, rem_cd, cd_reason = is_account_in_cooldown(bound_acc_locked)
-                    if in_cd and rem_cd > 0:
-                        self._update_idea_record(
-                            ma_id,
-                            status="RUNNING",
-                            current_step=f"⏳ Chờ {bound_acc_locked} hồi cooldown ({rem_cd}s) để vào đúng Project {bound_project_name}...",
-                        )
-                        self._emit(
-                            status="running",
-                            current_ma_id=ma_id,
-                            current_step=f"🔒 Đang chờ đúng Nick {bound_acc_locked}",
-                            message=f"[{ma_id}] 🔒 Khóa 1-1 với Project '{bound_project_name}' trên {bound_acc_locked} -> Chờ hết cooldown ({rem_cd}s): {cd_reason}",
-                        )
-                        waited_cd = 0
-                        while waited_cd < rem_cd and not self.should_stop:
-                            still_cd, cur_rem, _ = is_account_in_cooldown(bound_acc_locked)
-                            if not still_cd or cur_rem <= 0:
-                                break
-                            time.sleep(min(2.0, float(cur_rem)))
-                            waited_cd += 2
-                        if self.should_stop:
-                            raise RuntimeError("Đã dừng theo yêu cầu người dùng khi chờ cooldown Project khóa cứng.")
-
-                    if not self.cg_project_manager.acquire_bound_project_lock(
-                        ma_id,
-                        bound_cg_project_id,
-                        should_stop_cb=lambda: self.should_stop,
+                    if (
+                        can_rebalance_project
+                        and not in_cd
+                        and not self.cg_project_manager.acquire_bound_project_lock_nonblocking(ma_id, bound_cg_project_id)
                     ):
-                        raise RuntimeError("Đã dừng theo yêu cầu khi chờ mở khóa Project gắn liền.")
+                        log_info(
+                            "SCRIPT",
+                            f"[{ma_id}] 🔀 Project cũ '{bound_project_name}' đang bận ở Tab khác -> tự phân sang Tab/Project rảnh khác để mở đủ 3 Tab song song!",
+                            project_id=ma_id,
+                        )
+                    else:
+                        if in_cd and rem_cd > 0:
+                            self._update_idea_record(
+                                ma_id,
+                                status="RUNNING",
+                                current_step=f"⏳ Chờ {bound_acc_locked} hồi cooldown ({rem_cd}s) để vào đúng Project {bound_project_name}...",
+                            )
+                            self._emit(
+                                status="running",
+                                current_ma_id=ma_id,
+                                current_step=f"🔒 Đang chờ đúng Nick {bound_acc_locked}",
+                                message=f"[{ma_id}] 🔒 Khóa 1-1 với Project '{bound_project_name}' trên {bound_acc_locked} -> Chờ hết cooldown ({rem_cd}s): {cd_reason}",
+                            )
+                            waited_cd = 0
+                            while waited_cd < rem_cd and not self.should_stop:
+                                still_cd, cur_rem, _ = is_account_in_cooldown(bound_acc_locked)
+                                if not still_cd or cur_rem <= 0:
+                                    break
+                                time.sleep(min(2.0, float(cur_rem)))
+                                waited_cd += 2
+                            if self.should_stop:
+                                raise RuntimeError("Đã dừng theo yêu cầu người dùng khi chờ cooldown Project khóa cứng.")
 
-                    session = ChatGPTWebSession(
-                        project_id=ma_id,
-                        acc_id=bound_acc_locked,
-                        exclude_accs=set(),
-                        cg_project_url=bound_cg_project_url,
+                        if not self.cg_project_manager.acquire_bound_project_lock(
+                            ma_id,
+                            bound_cg_project_id,
+                            should_stop_cb=lambda: self.should_stop,
+                        ):
+                            raise RuntimeError("Đã dừng theo yêu cầu khi chờ mở khóa Project gắn liền.")
+
+                        session = ChatGPTWebSession(
+                            project_id=ma_id,
+                            acc_id=bound_acc_locked,
+                            exclude_accs=set(),
+                            cg_project_url=bound_cg_project_url,
+                        )
+                        provider_label = f"ChatGPT Project-Only ({bound_project_name})"
+                        existing_acquired = True
+
+                if not existing_acquired:
+                    max_tabs_cfg = max(1, int(wf_cfg.get("tabs_per_account", 3) or 3))
+                    old_b_acc = str(existing_binding["bound_acc_id"]) if (existing_binding and existing_binding.get("bound_acc_id")) else ""
+                    old_acc_busy_full = bool(
+                        old_b_acc and len(self.cg_project_manager.get_busy_tab_slots(old_b_acc)) >= max_tabs_cfg
                     )
-                    provider_label = f"ChatGPT Project-Only ({bound_project_name})"
-                else:
-                    target_acc = select_best_available_account(
-                        preferred_acc_id,
-                        project_id=ma_id,
-                        exclude_accs=exclude_accs,
-                    )
+                    if old_b_acc and not is_account_in_cooldown(old_b_acc)[0] and (not old_acc_busy_full or preferred_acc_id == old_b_acc):
+                        target_acc = old_b_acc
+                    else:
+                        extra_ex = ({old_b_acc} if old_acc_busy_full else set())
+                        target_acc = select_best_available_account(
+                            preferred_acc_id,
+                            project_id=ma_id,
+                            exclude_accs=(exclude_accs or set()) | extra_ex,
+                        )
                     allocated_tab_slot = self._acquire_acc_tab_slot(target_acc)
                     allocated_slot_acc = target_acc
 
@@ -5694,6 +5744,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         ideas=self.load_saved_ideas(),
                         idea=idea,
                         should_stop_cb=lambda: self.should_stop,
+                        rebalance_if_busy=can_rebalance_project,
+                        preferred_slot_fn=self._acquire_acc_tab_slot,
                     )
                     if not lock_acquired:
                         raise RuntimeError("Đã dừng khi chờ cấp phát ChatGPT Project-Only.")

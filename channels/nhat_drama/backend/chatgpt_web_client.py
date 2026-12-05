@@ -1677,6 +1677,11 @@ class ChatGPTWebSession:
                             f"http://127.0.0.1:{self.port}/json/new?{target_home_url}",
                             timeout=5,
                         )
+                        if resp.status_code != 200:
+                            resp = requests.get(
+                                f"http://127.0.0.1:{self.port}/json/new?{target_home_url}",
+                                timeout=5,
+                            )
                         if resp.status_code == 200:
                             tab_info = resp.json()
                             new_tid = tab_info.get("id")

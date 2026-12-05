@@ -242,3 +242,18 @@
 - **Kiểm định & Test sau nâng cấp:**
   - `node --check` cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`79/79` file Python, 0 đứt gãy import, 100% tương thích ngược Baseline).
   - `pytest tests/test_unified_writer.py -v`: **`22 passed`** (`22.09s`, thêm `test_title_project_per_account_isolation_and_archive_upload_both_channels` & `test_title_ai_auto_rotates_on_account_expiry_and_uploads_saved_titles` phủ cả 2 kênh Nhật Drama + PADRE MX).
+
+## Cập nhật V2.5.1-UNIFIED — 06/12/2026: Mở Đủ 3 Tab = 3 Project ChatGPT Web Song Song Khi Viết Kịch Bản (Nhật Drama + PADRE MX)
+- **Khắc phục triệt để lỗi PADRE MX chỉ mở 1 Tab / không tạo được Project ([`channels/padre_mx/backend/cg_project_manager.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/cg_project_manager.py), [`channels/padre_mx/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/adas_script_engine.py)):**
+  - Sửa lỗi gọi sai tên hàm `create_project_only` thành `create_project_only_on_chatgpt` trong `ensure_slot_project_ready()` -> `register_manual_project()`.
+  - Nâng cấp `run_single_project()` dùng `acquire_project_for_item()` kết hợp khóa `_in_use_projects`, `release_project_in_use()`, lưu `bound_*` vào `idea_info.json` / `saved_ideas.json`, và bật `force_new_chat` trên `STAGE_A` khi bài được phân sang Project mới.
+  - Thêm `get_busy_tab_indexes()`, khóa chống race `_creating_slots`, `rebalance_if_busy`, phân bổ đủ `tabs_per_account=3` Project trên Tab 1/2/3 trước khi tái sử dụng, và nâng worker `start_run_ideas_async()` kết hợp `order_ideas_for_project_parallelism`.
+- **Nâng cấp Nhật Drama tự phân bổ sang 3 Tab / 3 Project & Rebalance bài chung Project ([`channels/nhat_drama/backend/cg_project_manager.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/cg_project_manager.py), [`channels/nhat_drama/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/adas_script_engine.py)):**
+  - Nâng cấp `_acquire_acc_tab_slot()` ưu tiên slot rảnh & chưa có bài đang mở dựa trên `get_busy_tab_slots()` / `get_open_tab_slots()`.
+  - Bổ sung `_creating_slots`, `acquire_bound_project_lock_nonblocking()`, `rebalance_if_busy` và `preferred_slot_fn` trong `acquire_project_for_outline()`: khi nhiều Dàn ý cũ trót gắn chung 1 Project đang bận, `run_single_idea_pipeline_sync()` tự chuyển sang Project rảnh trên Tab 2 / Tab 3 (hoặc Nick rảnh khác), sửa an toàn `(exclude_accs or set()) | extra_ex` khi `exclude_accs=None`.
+- **Client mở Tab & Giao diện PADRE MX ([`channels/nhat_drama/backend/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/chatgpt_web_client.py), [`channels/padre_mx/backend/chatgpt_web_client.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/chatgpt_web_client.py), [`frontend/ui/padre_mx/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html)):**
+  - Bổ sung `requests.get` fallback khi Chrome trả khác `200` cho `requests.put("/json/new?...")`.
+  - Thêm `#sel-acc-web` trên giao diện PADRE MX, truyền `preferred_acc_id` khi chạy Dàn ý / Kịch bản, và hiển thị badge `bound_acc_id · bound_project_name` trong bảng Tab 1.
+- **Kiểm định & Test sau nâng cấp:**
+  - `node --check` cả 2 `app.js` + `python -m compileall -q backend channels`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`79/79` file Python, 0 đứt gãy import, 100% tương thích ngược Baseline).
+  - `pytest tests/test_unified_writer.py -v`: **`23 passed`** (`30.13s`, thêm `test_three_parallel_tabs_three_projects_and_rebalance_both_channels` dùng `threading.Barrier(3)` kiểm chứng cả 2 kênh mở đồng thời đủ 3 Tab = 3 Project khác nhau ngay cả khi 3 Dàn ý cũ bị gắn chung 1 Project).

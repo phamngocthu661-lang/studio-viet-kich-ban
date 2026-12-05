@@ -626,18 +626,104 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         wf_cfg = self.cg_project_manager.get_workflow_config()
         run_qa_step5 = bool(wf_cfg.get("run_qa_step5", False) if run_qa_override is None else run_qa_override)
         gen_green = bool(wf_cfg.get("generate_green_only_on_write", True) if generate_green_override is None else generate_green_override)
+        use_proj_only = bool(wf_cfg.get("use_project_only_workflow", True))
 
-        # Gán slot Project-only 1-1 nếu dùng chatgpt_web
-        slot_cfg = None
+        # Gán & khóa độc quyền 1 Project-only per tab (3 Tab = 3 Project riêng biệt trên mỗi tài khoản)
+        locked_cg_pid: Optional[str] = None
+        rebalanced_project = False
+        session: Any = None
         if str(ai_provider).lower() != "gemini_web":
-            slot_cfg = self.cg_project_manager.get_or_assign_slot(ma_id, title_ja=title_es, preferred_acc_id=preferred_acc_id)
-            target_acc = slot_cfg["acc_id"]
-            session: Any = cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=target_acc, cg_project_url=slot_cfg.get("project_url") or None)
-            if slot_cfg.get("needs_project_init"):
+            outline_path_pre = proj_dir / "step3_architecture.txt"
+            part_a_pre = proj_dir / "part_a.txt"
+            rebalance_ok = (
+                (not only_outline)
+                and outline_path_pre.exists()
+                and outline_path_pre.stat().st_size >= 500
+                and (not part_a_pre.exists() or part_a_pre.stat().st_size < 200)
+            )
+            allowed_accs_live: Optional[List[str]] = None
+            if not preferred_acc_id:
                 try:
-                    self.cg_project_manager.ensure_slot_project_ready(ma_id, slot_cfg=slot_cfg, cg_session=session)
-                except Exception as exc:
-                    log_warn("SCRIPT", f"[{ma_id}] Khởi tạo Project-only trên tab gặp cảnh báo: {exc}")
+                    st_all = cgweb.check_all_web_accounts_status(force_refresh=False).get("accounts", {})
+                    live_accs = [
+                        aid for aid, st in st_all.items()
+                        if st.get("logged_in") and not cgweb.is_account_in_cooldown(aid)[0]
+                    ]
+                    if live_accs:
+                        allowed_accs_live = live_accs
+                except Exception:
+                    allowed_accs_live = None
+
+            if use_proj_only:
+                created_sess_box: Dict[str, Any] = {"session": None, "acc_id": ""}
+
+                def _create_mx_project(chosen_acc: str, proj_name_arg: str, tab_idx: int) -> Tuple[str, str]:
+                    s = cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=chosen_acc)
+                    try:
+                        ens = self.cg_project_manager.ensure_slot_project_ready(
+                            ma_id,
+                            slot_cfg={
+                                "acc_id": chosen_acc,
+                                "project_name": proj_name_arg,
+                                "tab_index": tab_idx,
+                            },
+                            cg_session=s,
+                            should_stop_cb=lambda: self.should_stop,
+                        )
+                        purl = str((ens or {}).get("project_url") or ((ens or {}).get("slot") or {}).get("cg_project_url") or "").strip()
+                        pid_new = str((ens or {}).get("cg_project_id") or ((ens or {}).get("slot") or {}).get("cg_project_id") or "").strip()
+                        created_sess_box["session"] = s
+                        created_sess_box["acc_id"] = chosen_acc
+                        return pid_new, purl
+                    except Exception:
+                        try:
+                            s.close_session_tab(keep_open=False)
+                        except Exception:
+                            pass
+                        raise
+
+                binding = self.cg_project_manager.acquire_project_for_item(
+                    ma_id,
+                    preferred_acc_id=preferred_acc_id,
+                    allowed_accs=allowed_accs_live,
+                    create_fn=_create_mx_project,
+                    idea_obj=idea,
+                    rebalance_if_busy=rebalance_ok,
+                    should_stop_cb=lambda: self.should_stop,
+                )
+                target_acc = str(binding.get("acc_id") or preferred_acc_id or "acc_1")
+                locked_cg_pid = str(binding.get("cg_project_id") or "").strip() or None
+                locked_cg_url = str(binding.get("cg_project_url") or "").strip()
+                rebalanced_project = bool(binding.get("rebalanced"))
+
+                if created_sess_box["session"] is not None and created_sess_box["acc_id"] == target_acc:
+                    session = created_sess_box["session"]
+                    if locked_cg_url and hasattr(session, "set_project_url"):
+                        session.set_project_url(locked_cg_url)
+                else:
+                    if created_sess_box["session"] is not None:
+                        try:
+                            created_sess_box["session"].close_session_tab(keep_open=False)
+                        except Exception:
+                            pass
+                    session = cgweb.ChatGPTWebSession(
+                        project_id=ma_id,
+                        acc_id=target_acc,
+                        cg_project_url=locked_cg_url or None,
+                    )
+
+                if locked_cg_pid:
+                    self._update_idea_record(
+                        ma_id,
+                        bound_acc_id=target_acc,
+                        bound_cg_project_id=locked_cg_pid,
+                        bound_cg_project_url=locked_cg_url,
+                        bound_project_name=str(binding.get("project_name") or locked_cg_pid),
+                        bound_tab_index=int(binding.get("tab_index", 0) or 0),
+                    )
+            else:
+                target_acc = preferred_acc_id or (allowed_accs_live[0] if allowed_accs_live else "acc_1")
+                session = cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=target_acc)
         else:
             target_acc = preferred_acc_id if (preferred_acc_id and str(preferred_acc_id).startswith("gemini")) else "gemini_1"
             session = gemweb.GeminiWebSession(project_id=ma_id, acc_id=target_acc)
@@ -719,7 +805,15 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
 {outline_cut}
 
 NHIỆM VỤ STAGE A: Viết trọn vẹn `[PART 1]` và `[PART 2]` bằng tiếng Tây Ban Nha Mexico (es-MX) thu âm trực tiếp, tổng độ dài 20.000-24.000 ký tự thuần (không tính dòng tiêu đề). P2 >= 10.000 ký tự. Không ghi chú bàn giao."""
-                stage_a = self._ask_writer_ai(ma_id=ma_id, prompt=p_a, step_label=f"STAGE_A_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
+                stage_a = self._ask_writer_ai(
+                    ma_id=ma_id,
+                    prompt=p_a,
+                    step_label=f"STAGE_A_{ma_id}",
+                    ai_provider=ai_provider,
+                    preferred_acc_id=target_acc,
+                    session=session,
+                    force_new_chat=bool(rebalanced_project),
+                )
                 (proj_dir / "part_a.txt").write_text(stage_a, encoding="utf-8")
 
                 # Stage B: [PART 3] - [PART 5] (30,000 - 35,000 chars) + RULES_APP_B_SCENE_VARIATION
@@ -850,8 +944,14 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                 "cleanup": cln_res,
             }
         finally:
+            if locked_cg_pid:
+                try:
+                    self.cg_project_manager.release_project_in_use(locked_cg_pid, ma_id)
+                except Exception:
+                    pass
             try:
-                session.close_session_tab(keep_open=False)
+                if session is not None:
+                    session.close_session_tab(keep_open=False)
             except Exception:
                 pass
 
@@ -903,21 +1003,60 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
         def _worker() -> None:
             results: List[Dict[str, Any]] = []
             try:
-                workers = 1 if len(clean_ids) == 1 else min(3, len(clean_ids))
+                ordered_ids = list(clean_ids)
+                if len(clean_ids) > 1 and str(ai_provider).lower() != "gemini_web":
+                    try:
+                        by_id_map = {str(it.get("ma_id")): it for it in self.load_saved_ideas() if it.get("ma_id")}
+                        ordered_ids = self.cg_project_manager.order_ideas_for_project_parallelism(clean_ids, by_id_map)
+                    except Exception:
+                        ordered_ids = list(clean_ids)
+
+                wf_now = self.cg_project_manager.get_workflow_config()
+                tabs_per_acc = max(1, int(wf_now.get("tabs_per_account", 3) or 3))
+                if len(ordered_ids) == 1:
+                    workers = 1
+                elif str(ai_provider).lower() == "gemini_web":
+                    workers = min(len(ordered_ids), tabs_per_acc)
+                else:
+                    if not preferred_acc_id:
+                        try:
+                            cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                        except Exception:
+                            pass
+                    logged_n = 1
+                    try:
+                        st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                        if preferred_acc_id and preferred_acc_id in st_all:
+                            logged_n = 1
+                        else:
+                            logged_n = max(1, sum(1 for a in st_all.values() if a.get("logged_in")))
+                    except Exception:
+                        logged_n = 1
+                    workers = min(len(ordered_ids), max(tabs_per_acc, logged_n * tabs_per_acc))
+                    try:
+                        perf_now = str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("performance_mode", "full_100")).lower()
+                        if perf_now == "work_70":
+                            workers = min(workers, 3)
+                    except Exception:
+                        pass
+
                 with ThreadPoolExecutor(max_workers=workers) as ex:
-                    fut_map = {
-                        ex.submit(
-                            self.run_single_project,
-                            mid,
-                            only_outline=only_outline,
-                            ai_provider=ai_provider,
-                            preferred_acc_id=preferred_acc_id,
-                            run_qa_override=run_qa_step5,
-                            generate_green_override=generate_green_only,
-                            force_rewrite_script=force_rewrite_script,
-                        ): mid
-                        for mid in clean_ids
-                    }
+                    fut_map: Dict[Any, str] = {}
+                    for mid in ordered_ids:
+                        fut_map[
+                            ex.submit(
+                                self.run_single_project,
+                                mid,
+                                only_outline=only_outline,
+                                ai_provider=ai_provider,
+                                preferred_acc_id=preferred_acc_id,
+                                run_qa_override=run_qa_step5,
+                                generate_green_override=generate_green_only,
+                                force_rewrite_script=force_rewrite_script,
+                            )
+                        ] = mid
+                        if len(ordered_ids) > 1:
+                            time.sleep(0.35)
                     for idx, fut in enumerate(as_completed(fut_map), 1):
                         mid = fut_map[fut]
                         try:

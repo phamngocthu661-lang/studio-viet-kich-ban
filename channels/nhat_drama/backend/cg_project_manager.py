@@ -17,7 +17,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
 DEFAULT_ANTI_DUP_DIRECTIVE = (
@@ -83,6 +83,7 @@ class CGProjectManager:
         self._lock = threading.RLock()
         self._in_use_cond = threading.Condition(self._lock)
         self._in_use_projects: Dict[str, str] = {}  # cg_project_id -> ma_id đang chạy trên Chrome
+        self._creating_slots: Set[Tuple[str, int]] = set()
         self._slot_create_locks: Dict[Tuple[str, int], threading.Lock] = {}
 
         self._state: Dict[str, Any] = self._load_registry_from_disk()
@@ -466,6 +467,45 @@ class CGProjectManager:
             self._save_registry_locked()
             return copy.deepcopy(binding)
 
+    def acquire_bound_project_lock_nonblocking(self, ma_id: str, cg_project_id: str) -> bool:
+        """Kiểm tra tức thì và chiếm khóa `cg_project_id` nếu đang rảnh (trả False ngay nếu tab khác đang chạy)."""
+        with self._in_use_cond:
+            holder = self._in_use_projects.get(cg_project_id)
+            if holder is None or holder == ma_id:
+                self._in_use_projects[cg_project_id] = ma_id
+                return True
+            return False
+
+    def get_busy_tab_slots(self, acc_id: str) -> Set[int]:
+        """Trả về tập `tab_slot` đang bận trên `acc_id` (đang chạy hoặc đang khởi tạo Project mới)."""
+        cfg = self.get_workflow_config()
+        tabs_per_acc = max(1, int(cfg.get("tabs_per_account", 3)))
+        busy: Set[int] = set()
+        with self._lock:
+            for pid, _holder in self._in_use_projects.items():
+                proj = self._state["projects"].get(pid)
+                if proj and proj.get("acc_id") == acc_id and proj.get("tab_slot") is not None:
+                    busy.add(int(proj["tab_slot"]) % tabs_per_acc)
+            for c_acc, c_slot in self._creating_slots:
+                if c_acc == acc_id:
+                    busy.add(int(c_slot) % tabs_per_acc)
+        return busy
+
+    def get_open_tab_slots(self, acc_id: str) -> Set[int]:
+        """Trả về tập `tab_slot` của `acc_id` đã có ít nhất 1 Project OPEN (< max_items)."""
+        cfg = self.get_workflow_config()
+        max_items = int(cfg.get("max_items_per_cg_project", 10))
+        tabs_per_acc = max(1, int(cfg.get("tabs_per_account", 3)))
+        slots: Set[int] = set()
+        with self._lock:
+            for proj in self._state["projects"].values():
+                if proj.get("acc_id") != acc_id:
+                    continue
+                active_cnt = self._recompute_project_status_locked(proj, None, max_items)
+                if proj.get("status") == "OPEN" and active_cnt < max_items and proj.get("tab_slot") is not None:
+                    slots.add(int(proj["tab_slot"]) % tabs_per_acc)
+        return slots
+
     def acquire_bound_project_lock(
         self,
         ma_id: str,
@@ -542,14 +582,22 @@ class CGProjectManager:
         # ta chỉ trả về unslotted; còn nếu có slot khác rảnh và cùng acc đã có >= `tabs_per_account` OPEN project rồi thì dùng lại để tránh đẻ vô tận project thừa.
         cfg = self.get_workflow_config()
         tabs_per_acc = int(cfg.get("tabs_per_account", 3))
-        total_open_for_acc = sum(
-            1
+        busy_slots_now = self.get_busy_tab_slots(acc_id)
+        open_slots_for_acc = {
+            int(p["tab_slot"]) % max(1, tabs_per_acc)
             for p in self._state["projects"].values()
-            if p.get("acc_id") == acc_id and p.get("status") == "OPEN"
-        )
-        if total_open_for_acc >= tabs_per_acc:
-            same_acc_candidates.sort(key=lambda p: (-int(p.get("active_count", 0)), float(p.get("created_at", 0.0))))
-            return same_acc_candidates[0]
+            if p.get("acc_id") == acc_id and p.get("status") == "OPEN" and p.get("tab_slot") is not None
+        }
+        # Nếu nick đã có đủ `tabs_per_acc` slot OPEN khác nhau (đã mở đủ 3 Project cho 3 Tab),
+        # chỉ dùng lại project ở slot KHÔNG đang chạy bận để tránh gom về cùng 1 tab!
+        if len(open_slots_for_acc) >= tabs_per_acc:
+            non_busy = [
+                p for p in same_acc_candidates
+                if p.get("tab_slot") is None or (int(p["tab_slot"]) % max(1, tabs_per_acc)) not in busy_slots_now
+            ]
+            pool = non_busy or same_acc_candidates
+            pool.sort(key=lambda p: (-int(p.get("active_count", 0)), float(p.get("created_at", 0.0))))
+            return pool[0]
         return None
 
     def next_project_name(self, acc_id: str, tab_slot: int) -> str:
@@ -567,13 +615,16 @@ class CGProjectManager:
         ideas: Any = None,
         idea: Optional[Dict[str, Any]] = None,
         should_stop_cb: Optional[Callable[[], bool]] = None,
+        rebalance_if_busy: bool = False,
+        preferred_slot_fn: Optional[Callable[[str], int]] = None,
     ) -> Tuple[Dict[str, Any], bool]:
         """
-        Cấp phát & khóa độc quyền 1 ChatGPT Project (Project-Only, < 10 bài sạch) để chạy Dàn ý cho `ma_id`.
+        Cấp phát & khóa độc quyền 1 ChatGPT Project (Project-Only, < 10 bài sạch) để chạy Dàn ý/Kịch bản cho `ma_id`.
         Trả về `(binding_dict, locked_acquired)`:
-        - Nếu `ma_id` đã khóa cứng với 1 Project trước đó -> BẮT BUỘC dùng lại đúng Project & Nick đó.
-        - Nếu chưa khóa cứng -> tái sử dụng Project OPEN của `(preferred_acc_id, tab_slot)` nếu rảnh & < 10 slot sạch;
-          ngược lại gọi `create_project_fn(acc_id, tab_slot, suggested_name)` để tạo Project mới chế độ Project-Only.
+        - Nếu `ma_id` đã khóa cứng với 1 Project trước đó và Project đó đang RẢNH -> dùng lại đúng Project & Nick đó.
+        - Nếu Project cũ ĐANG BẬN bởi tab khác và `rebalance_if_busy=True` (Dàn ý đã sẵn sàng viết KB):
+          tự động chuyển `ma_id` sang Project rảnh khác ở Tab 2 / Tab 3 (hoặc tạo mới cho Tab còn trống)
+          để luôn chạy song song đủ `tabs_per_account` (3 Tab = 3 Project).
         """
         ideas_map: Optional[Dict[str, Dict[str, Any]]] = None
         if isinstance(ideas, list):
@@ -581,79 +632,134 @@ class CGProjectManager:
         elif isinstance(ideas, dict):
             ideas_map = {str(k): v for k, v in ideas.items() if isinstance(v, dict)}
 
-        # 1. Nếu `ma_id` đã có Project khóa cứng từ trước -> không bao giờ đổi Project / Nick
-        existing_binding = self.get_bound_project(ma_id, idea=idea)
-        if existing_binding and existing_binding.get("bound_cg_project_id"):
-            pid = existing_binding["bound_cg_project_id"]
-            if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
-                return existing_binding, False
-            # Đảm bảo project có mặt trong registry & ma_id nằm trong assigned_ma_ids
-            with self._lock:
-                if pid not in self._state["projects"]:
-                    self._state["projects"][pid] = {
-                        "cg_project_id": pid,
-                        "project_url": existing_binding["bound_cg_project_url"],
-                        "acc_id": existing_binding["bound_acc_id"],
-                        "tab_slot": existing_binding.get("bound_tab_slot"),
-                        "name": existing_binding.get("bound_project_name") or pid,
-                        "memory_mode": "project-only",
-                        "status": "OPEN",
-                        "created_at": time.time(),
-                        "updated_at": time.time(),
-                        "assigned_ma_ids": [],
-                        "freed_ma_ids": [],
-                    }
-                bound = self.bind_idea_to_project(ma_id, pid, acc_id=existing_binding["bound_acc_id"], ideas_map=ideas_map)
-            return bound, True
-
+        was_rebalanced = False
         cfg = self.get_workflow_config()
         max_items = int(cfg.get("max_items_per_cg_project", 10))
         tabs_per_acc = int(cfg.get("tabs_per_account", 3))
         acc_id = str(preferred_acc_id or "acc_1").strip()
         slot_idx = int(tab_slot) % max(1, tabs_per_acc)
 
+        # 1. Nếu `ma_id` đã có Project từ trước
+        existing_binding = self.get_bound_project(ma_id, idea=idea)
+        if existing_binding and existing_binding.get("bound_cg_project_id"):
+            pid = existing_binding["bound_cg_project_id"]
+            if self.acquire_bound_project_lock_nonblocking(ma_id, pid):
+                with self._lock:
+                    if pid not in self._state["projects"]:
+                        self._state["projects"][pid] = {
+                            "cg_project_id": pid,
+                            "project_url": existing_binding["bound_cg_project_url"],
+                            "acc_id": existing_binding["bound_acc_id"],
+                            "tab_slot": existing_binding.get("bound_tab_slot"),
+                            "name": existing_binding.get("bound_project_name") or pid,
+                            "memory_mode": "project-only",
+                            "status": "OPEN",
+                            "created_at": time.time(),
+                            "updated_at": time.time(),
+                            "assigned_ma_ids": [],
+                            "freed_ma_ids": [],
+                        }
+                    bound = self.bind_idea_to_project(ma_id, pid, acc_id=existing_binding["bound_acc_id"], ideas_map=ideas_map)
+                    bound["rebalanced"] = False
+                return bound, True
+
+            if rebalance_if_busy:
+                # Project cũ đang chạy mã khác -> tháo khỏi Project cũ để phân sang Tab/Project khác chạy song song ngay!
+                with self._lock:
+                    old_proj = self._state["projects"].get(pid)
+                    if old_proj:
+                        if ma_id in (old_proj.get("assigned_ma_ids") or []):
+                            old_proj["assigned_ma_ids"] = [x for x in old_proj["assigned_ma_ids"] if x != ma_id]
+                        if ma_id not in (old_proj.get("freed_ma_ids") or []):
+                            old_proj.setdefault("freed_ma_ids", []).append(ma_id)
+                        self._recompute_project_status_locked(old_proj, ideas_map, max_items)
+                    self._state["idea_bindings"].pop(ma_id, None)
+                    self._save_registry_locked()
+                was_rebalanced = True
+                if callable(preferred_slot_fn):
+                    slot_idx = int(preferred_slot_fn(acc_id)) % max(1, tabs_per_acc)
+                else:
+                    busy_s = self.get_busy_tab_slots(acc_id)
+                    free_slots = [s for s in range(tabs_per_acc) if s not in busy_s]
+                    if free_slots:
+                        slot_idx = free_slots[0]
+            else:
+                if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
+                    return existing_binding, False
+                with self._lock:
+                    if pid not in self._state["projects"]:
+                        self._state["projects"][pid] = {
+                            "cg_project_id": pid,
+                            "project_url": existing_binding["bound_cg_project_url"],
+                            "acc_id": existing_binding["bound_acc_id"],
+                            "tab_slot": existing_binding.get("bound_tab_slot"),
+                            "name": existing_binding.get("bound_project_name") or pid,
+                            "memory_mode": "project-only",
+                            "status": "OPEN",
+                            "created_at": time.time(),
+                            "updated_at": time.time(),
+                            "assigned_ma_ids": [],
+                            "freed_ma_ids": [],
+                        }
+                    bound = self.bind_idea_to_project(ma_id, pid, acc_id=existing_binding["bound_acc_id"], ideas_map=ideas_map)
+                    bound["rebalanced"] = False
+                return bound, True
+
         # 2. Tuần tự hóa việc tìm/tạo theo (acc_id, slot_idx) để tránh 2 thread cùng tạo trùng cho 1 slot
         create_lk = self._get_slot_create_lock(acc_id, slot_idx)
-        with create_lk:
-            with self._lock:
-                # Double check nếu ma_id vừa được bind trong lúc đợi lock
-                existing_binding = self.get_bound_project(ma_id, idea=idea)
-                if existing_binding and existing_binding.get("bound_cg_project_id"):
-                    pid = existing_binding["bound_cg_project_id"]
-                    if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
-                        return existing_binding, False
-                    return existing_binding, True
+        slot_key = (acc_id, slot_idx)
+        with self._lock:
+            self._creating_slots.add(slot_key)
+        try:
+            with create_lk:
+                with self._lock:
+                    # Double check nếu ma_id vừa được bind trong lúc đợi lock
+                    existing_binding = self.get_bound_project(ma_id, idea=idea)
+                    if existing_binding and existing_binding.get("bound_cg_project_id"):
+                        pid = existing_binding["bound_cg_project_id"]
+                        if self.acquire_bound_project_lock_nonblocking(ma_id, pid):
+                            existing_binding["rebalanced"] = was_rebalanced
+                            return existing_binding, True
+                        if not rebalance_if_busy:
+                            if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
+                                return existing_binding, False
+                            return existing_binding, True
 
-                reusable = self._find_reusable_open_project_locked(acc_id, slot_idx, max_items, ideas_map)
-                if reusable is not None:
-                    pid = reusable["cg_project_id"]
-                    self._in_use_projects[pid] = ma_id
-                    bound = self.bind_idea_to_project(ma_id, pid, acc_id=acc_id, ideas_map=ideas_map)
-                    return bound, True
+                    reusable = self._find_reusable_open_project_locked(acc_id, slot_idx, max_items, ideas_map)
+                    if reusable is not None:
+                        pid = reusable["cg_project_id"]
+                        self._in_use_projects[pid] = ma_id
+                        bound = self.bind_idea_to_project(ma_id, pid, acc_id=acc_id, ideas_map=ideas_map)
+                        bound["rebalanced"] = was_rebalanced
+                        return bound, True
 
-            # Không có Project OPEN nào phù hợp cho (acc_id, slot_idx) -> tạo mới trên ChatGPT Web
-            if create_project_fn is None:
-                raise RuntimeError(
-                    f"Chưa có ChatGPT Project-Only rảnh (<{max_items} bài) cho Nick {acc_id} Tab {slot_idx + 1} "
-                    "và không có hàm tạo Project tự động."
+                # Không có Project OPEN nào phù hợp cho (acc_id, slot_idx) -> tạo mới trên ChatGPT Web
+                if create_project_fn is None:
+                    raise RuntimeError(
+                        f"Chưa có ChatGPT Project-Only rảnh (<{max_items} bài) cho Nick {acc_id} Tab {slot_idx + 1} "
+                        "và không có hàm tạo Project tự động."
+                    )
+
+                suggested_name = self.next_project_name(acc_id, slot_idx)
+                created = create_project_fn(acc_id, slot_idx, suggested_name)
+                purl = str(created.get("project_url") or "").strip()
+                mem_mode = str(created.get("memory_mode") or "project-only").strip()
+                reg_proj = self.register_project(
+                    acc_id=acc_id,
+                    project_url=purl,
+                    name=str(created.get("name") or suggested_name),
+                    tab_slot=slot_idx,
+                    memory_mode=mem_mode,
                 )
-
-            suggested_name = self.next_project_name(acc_id, slot_idx)
-            created = create_project_fn(acc_id, slot_idx, suggested_name)
-            purl = str(created.get("project_url") or "").strip()
-            mem_mode = str(created.get("memory_mode") or "project-only").strip()
-            reg_proj = self.register_project(
-                acc_id=acc_id,
-                project_url=purl,
-                name=str(created.get("name") or suggested_name),
-                tab_slot=slot_idx,
-                memory_mode=mem_mode,
-            )
-            pid = reg_proj["cg_project_id"]
-            if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
-                raise RuntimeError(f"Đã dừng khi chờ khóa Project mới `{pid}`.")
-            bound = self.bind_idea_to_project(ma_id, pid, acc_id=acc_id, ideas_map=ideas_map)
-            return bound, True
+                pid = reg_proj["cg_project_id"]
+                if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
+                    raise RuntimeError(f"Đã dừng khi chờ khóa Project mới `{pid}`.")
+                bound = self.bind_idea_to_project(ma_id, pid, acc_id=acc_id, ideas_map=ideas_map)
+                bound["rebalanced"] = was_rebalanced
+                return bound, True
+        finally:
+            with self._lock:
+                self._creating_slots.discard(slot_key)
 
     # ------------------------------------------------------------------
     # Scheduler Helper: 3 Tabs = 3 Distinct Projects
