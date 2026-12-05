@@ -2078,6 +2078,198 @@ def test_tight_clustering_separates_distinct_groups_and_exports_folders(isolated
         assert len(sc_cluster_dirs) == 2
 
 
+def test_cluster_max_50_cap_and_auto_delete_overflow_outlines(isolated_writer_env):
+    """Kiểm chứng giới hạn tối đa 50 bài/folder cụm trùng + tự động xóa dàn ý trùng nặng dư (>50) ở cả 2 kênh."""
+    import hashlib
+    from pathlib import Path
+    from shared import shared_dedup_funnel as df
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend import cluster_classifier as cc_jp
+    from channels.padre_mx.backend import cluster_classifier as cc_mx
+
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # 1) Chốt bảo vệ safe_purge_outline_project_dir: tuyệt đối không xóa KB viết xong / .mp4 / ngoài kho
+    guard_root = tmp_path / "guard_kho"
+    guard_root.mkdir(parents=True, exist_ok=True)
+    p_kb = guard_root / "KB_SAFE"
+    p_kb.mkdir()
+    (p_kb / "script_clean.txt").write_text("noi dung kich ban dai " * 20, encoding="utf-8")
+    assert df.safe_purge_outline_project_dir(p_kb, projects_dir=guard_root) is False
+    assert p_kb.exists()
+
+    p_mp4 = guard_root / "MP4_SAFE"
+    (p_mp4 / "renders").mkdir(parents=True)
+    (p_mp4 / "renders" / "video.mp4").write_bytes(b"\x00" * 60_000)
+    assert df.safe_purge_outline_project_dir(p_mp4, projects_dir=guard_root) is False
+    assert p_mp4.exists()
+
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    assert df.safe_purge_outline_project_dir(outside, projects_dir=guard_root) is False
+    assert outside.exists()
+
+    for ch_key, cc_mod, body_sample in (
+        ("nhat_drama", cc_jp, "七十二歳の父は古い工場で毎日真面目に働き続けていた。" * 60),
+        ("padre_mx", cc_mx, "El anciano padre guardaba el documento original debajo de la mesa del taller. " * 60),
+    ):
+        ctx = app.state.contexts[ch_key]
+        eng = ctx["adas_engine"]
+        cs = ctx["cluster_service"]
+        pdir = eng.projects_dir
+
+        # Test lưu max_cluster_size=0 giữ đúng 0 (không biến thành 50) rồi đặt lại 50
+        r_cfg0 = client.post("/api/nine-router/config", headers={"X-Studio-Channel": ch_key}, json={"max_cluster_size": 0})
+        assert r_cfg0.status_code == 200, r_cfg0.text
+        r_get0 = client.get("/api/nine-router/config", headers={"X-Studio-Channel": ch_key}).json()
+        cfg0 = r_get0.get("config") if "config" in r_get0 else r_get0
+        assert cfg0["max_cluster_size"] == 0
+        r_cfg50 = client.post("/api/nine-router/config", headers={"X-Studio-Channel": ch_key}, json={"max_cluster_size": 50})
+        assert r_cfg50.status_code == 200
+
+        def _pk(a: str, b: str) -> str:
+            sa, sb = sorted((a, b))
+            return f"{sa}|{sb}"
+
+        def _mk_sc(mid: str) -> str:
+            d = pdir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            txt = body_sample + f"\n{mid}"
+            (d / "script_clean.txt").write_text(txt, encoding="utf-8")
+            (d / "idea_info.json").write_text(
+                json.dumps({"ma_id": mid, "locked_title": f"Title {mid}", "has_script": True}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            return hashlib.sha256(txt.encode("utf-8")).hexdigest()
+
+        def _mk_ol(mid: str, approved: bool = False) -> str:
+            d = pdir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            txt = f"STORY BIBLE {mid}\n" + ("Dan y drama gia dinh " * 60)
+            (d / "step3_architecture.txt").write_text(txt, encoding="utf-8")
+            (d / "idea_info.json").write_text(
+                json.dumps(
+                    {"ma_id": mid, "locked_title": f"Outline {mid}", "has_outline": True, "approved_for_script": approved},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            return hashlib.sha256(txt.encode("utf-8")).hexdigest()
+
+        # 2) Cụm A (đụng 1 KB cũ K_OLD + 1 bài đã duyệt OL_APPR + 55 dàn ý trùng -> tổng 57 bài, vượt 7 bài):
+        #    - OL_A001..OL_A048 có mức trùng 36% (giữ đủ 50 chỗ)
+        #    - OL_A049..OL_A055 có mức trùng 78% (7 bài trùng nặng dư thứ 51+ -> phải bị xóa khỏi CUM_ và projects_kho)
+        sha_kold = _mk_sc("K_OLD")
+        sha_appr = _mk_ol("OL_APPR", approved=True)
+        a_shas = {}
+        for idx in range(1, 56):
+            mid = f"OL_A{idx:03d}"
+            a_shas[mid] = _mk_ol(mid, approved=False)
+
+        # 3) Cụm B (chỉ toàn dàn ý mới không đụng KB cũ: 53 dàn ý trùng nhau -> giữ keep_id ở 01_DAT + max 50 trong CUM_, xóa 3 bài nặng)
+        b_shas = {}
+        for idx in range(1, 54):
+            mid = f"OL_B{idx:03d}"
+            b_shas[mid] = _mk_ol(mid, approved=False)
+
+        # Lưu thêm vào saved_ideas.json để kiểm chứng dọn sạch saved_ideas khi tự xóa
+        eng.save_ideas_list(
+            [{"ma_id": mid, "locked_title": f"Title {mid}"} for mid in ["K_OLD", "OL_APPR", *a_shas.keys(), *b_shas.keys()]]
+        )
+
+        ol_cache = {}
+        # Ma trận Cụm A: tất cả đều nối trực tiếp với K_OLD (Tâm) > 30%
+        ol_cache[_pk(sha_kold, sha_appr)] = {"pct": 42.0, "core_pct": 55.0}
+        a_list = list(a_shas.items())
+        for idx, (mid, sha_m) in enumerate(a_list, 1):
+            pct_val = 78.0 if idx >= 49 else 36.0
+            ol_cache[_pk(sha_kold, sha_m)] = {"pct": pct_val, "core_pct": 52.0}
+            ol_cache[_pk(sha_appr, sha_m)] = {"pct": 38.0, "core_pct": 52.0}
+        for i in range(len(a_list)):
+            for j in range(i + 1, len(a_list)):
+                ol_cache[_pk(a_list[i][1], a_list[j][1])] = {"pct": 40.0, "core_pct": 52.0}
+
+        # Ma trận Cụm B: OL_B001..OL_B050 trùng 42%, OL_B051..OL_B053 trùng 82% (bị xóa nặng)
+        b_list = list(b_shas.items())
+        for i, (m1, s1) in enumerate(b_list):
+            for j in range(i + 1, len(b_list)):
+                m2, s2 = b_list[j]
+                is_heavy = int(m1[-3:]) >= 51 or int(m2[-3:]) >= 51
+                ol_cache[_pk(s1, s2)] = {"pct": 82.0 if is_heavy else 42.0, "core_pct": 60.0}
+
+        # Giữa Cụm A và Cụm B hoàn toàn khác nhau (4%)
+        for sa in [sha_kold, sha_appr, *a_shas.values()]:
+            for sb in b_shas.values():
+                ol_cache[_pk(sa, sb)] = {"pct": 4.0, "core_pct": 5.0}
+
+        items_ol = cc_mod.scan_kho_outlines(pdir)
+        cs.save_outline_cache(ol_cache)
+        rep = cs.evaluate_outlines_from_cache(items_ol, ol_cache, cluster_threshold=30.0, core_lock_pct=50.0)
+
+        assert rep["max_cluster_size"] == 50
+        assert rep["so_cum_trung"] == 2
+        # Tổng cộng 7 bài dư ở Cụm A (OL_A049..055) + 3 bài dư ở Cụm B (OL_B051..053) = 10 bài bị tự xóa
+        deleted_ids = set(rep.get("deleted_overflow_ids") or [])
+        assert rep["so_dan_y_tu_dong_xoa"] == 10, f"{ch_key} deleted={deleted_ids}"
+        assert {f"OL_A{i:03d}" for i in range(49, 56)}.issubset(deleted_ids)
+        assert {f"OL_B{i:03d}" for i in range(51, 54)}.issubset(deleted_ids)
+
+        # Thư mục gốc trong projects_kho của 10 bài dư PHẢI biến mất, nhưng K_OLD, OL_APPR, OL_A001..048, OL_B001..050 vẫn CÒN
+        assert (pdir / "K_OLD" / "script_clean.txt").exists()
+        assert (pdir / "OL_APPR" / "step3_architecture.txt").exists()
+        for did in deleted_ids:
+            assert not (pdir / did).exists(), f"{ch_key}: thư mục gốc {did} phải được tự động xóa"
+        assert (pdir / "OL_A048" / "step3_architecture.txt").exists()
+        assert (pdir / "OL_B001" / "step3_architecture.txt").exists()
+        assert (pdir / "OL_B050" / "step3_architecture.txt").exists()
+
+        # saved_ideas.json cũng phải gỡ sạch 10 bài đã tự xóa
+        saved_after = {x["ma_id"] for x in eng.load_saved_ideas()}
+        assert saved_after.isdisjoint(deleted_ids)
+        assert "K_OLD" in saved_after and "OL_APPR" in saved_after
+
+        # Mỗi folder CUM_ trong 02_DAN_Y_TRUNG_TREN_30 chỉ có ĐÚNG tối đa 50 folder con + có file _TOM_TAT_CUM.txt
+        dup_dir = Path(rep["outline_split_dir"]) / "02_DAN_Y_TRUNG_TREN_30"
+        cum_dirs = sorted(d for d in dup_dir.iterdir() if d.is_dir() and d.name.startswith("CUM_"))
+        assert len(cum_dirs) == 2
+        for cd in cum_dirs:
+            sub_items = [p.name for p in cd.iterdir() if p.is_dir()]
+            assert len(sub_items) <= 50, f"{ch_key} {cd.name} vượt 50 bài: {len(sub_items)}"
+            assert len(sub_items) == 50
+            assert (cd / "_TOM_TAT_CUM.txt").is_file()
+
+        # 4) Kiểm chứng Check Kho Kịch Bản với 55 kịch bản hoàn chỉnh chung 1 cụm:
+        #    Folder CUM_ chỉ copy tối đa 50 bản, KHÔNG XÓA bất kỳ KB gốc nào trong projects_kho
+        sc_shas = {f"SC{idx:03d}": _mk_sc(f"SC{idx:03d}") for idx in range(1, 56)}
+        sc_cache = {}
+        sc_list = list(sc_shas.items())
+        for i in range(len(sc_list)):
+            for j in range(i + 1, len(sc_list)):
+                m1, s1 = sc_list[i]
+                m2, s2 = sc_list[j]
+                is_heavy = int(m1[-3:]) >= 51 or int(m2[-3:]) >= 51
+                sc_cache[_pk(s1, s2)] = {"pct": 85.0 if is_heavy else 45.0, "core_pct": 65.0}
+
+        sc_items = [it for it in cc_mod.scan_kho_scripts(pdir) if it["ma_id"].startswith("SC")]
+        assert len(sc_items) == 55
+        rep_sc = cs.classify_and_export_from_cache(
+            sc_items, sc_cache, low_threshold=20.0, cluster_threshold=35.0, core_lock_pct=50.0, max_cluster_size=50
+        )
+        assert rep_sc["max_cluster_size"] == 50
+        assert rep_sc["so_cum_trung"] == 1
+        assert rep_sc["so_bai_bo_copy_vuot_gioi_han"] == 5
+        sc_cum_dirs = [d for d in (cs.get_classify_output_dir() / "03_CUM_TRUNG_TREN_35").iterdir() if d.is_dir()]
+        assert len(sc_cum_dirs) == 1
+        assert len([p for p in sc_cum_dirs[0].iterdir() if p.is_dir()]) == 50
+        # Mọi kịch bản gốc đã viết vẫn an toàn 100% trong projects_kho
+        for sid in sc_shas:
+            assert (pdir / sid / "script_clean.txt").exists()
+
+
+
 
 
 

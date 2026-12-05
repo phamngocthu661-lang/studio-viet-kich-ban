@@ -969,6 +969,7 @@ class ClusterClassifierService:
         top_k: Optional[int] = None,
         core_lock_pct: Optional[float] = None,
         provider_mode: Optional[str] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         use_nr, eff_mode, _, _, _, _ = df.resolve_funnel_runtime(
             nr, self.root_dir, mode=mode, top_k=top_k, core_lock_pct=core_lock_pct, provider_mode=provider_mode
@@ -1003,6 +1004,7 @@ class ClusterClassifierService:
                     top_k=top_k,
                     core_lock_pct=core_lock_pct,
                     provider_mode=provider_mode,
+                    max_cluster_size=max_cluster_size,
                 )
                 self._set(
                     running=False,
@@ -1029,6 +1031,7 @@ class ClusterClassifierService:
         top_k: Optional[int] = None,
         core_lock_pct: Optional[float] = None,
         provider_mode: Optional[str] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         items = scan_kho_scripts(self.engine.projects_dir)
         if not items:
@@ -1090,6 +1093,7 @@ class ClusterClassifierService:
             core_lock_pct=eff_core,
             verbatim_hits=verbatim_hits,
             prefilter_stats=prefilter_stats,
+            max_cluster_size=max_cluster_size,
         )
 
     def classify_and_export_from_cache(
@@ -1102,8 +1106,11 @@ class ClusterClassifierService:
         core_lock_pct: Optional[float] = None,
         verbatim_hits: Optional[Dict[Tuple[str, str], float]] = None,
         prefilter_stats: Optional[Dict[str, Any]] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
-        eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
+        nr_cfg = nr.load_nine_router_config(self.root_dir)
+        eff_core = float(core_lock_pct if core_lock_pct is not None else nr_cfg.get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
+        eff_cluster_limit = df.resolve_max_cluster_size(max_cluster_size, nr_cfg)
         by_id = {it["ma_id"]: it for it in items}
         ids = sorted(by_id)
         adj: Dict[str, List[str]] = defaultdict(list)
@@ -1160,12 +1167,20 @@ class ClusterClassifierService:
             d.mkdir(parents=True, exist_ok=True)
 
         groups_report: List[Dict[str, Any]] = []
+        all_trimmed_ids: List[str] = []
         for idx, cl_meta in enumerate(clusters_meta, 1):
-            comp = cl_meta["members"]
+            raw_comp = cl_meta["members"]
             anchor = cl_meta["anchor"]
             max_c = float(cl_meta["max_pct"])
             max_core_cl = float(cl_meta.get("max_core_pct") or 0.0)
-            best_mid = sorted(comp, key=lambda m: (round(sum(s for _, s in matches_of[m]) / max(1, len(matches_of[m])), 2), m))[0]
+            best_mid = sorted(raw_comp, key=lambda m: (round(sum(s for _, s in matches_of[m]) / max(1, len(matches_of[m])), 2), m))[0]
+            comp, trimmed_ids = df.cap_script_cluster_members(
+                raw_comp,
+                best_mid=best_mid,
+                matches_of=matches_of,
+                max_cluster_size=eff_cluster_limit,
+            )
+            all_trimmed_ids.extend(trimmed_ids)
             loi_suffix = f"_LOI_{int(round(max_core_cl))}PCT" if (max_core_cl >= eff_core and max_c <= cluster_threshold) else ""
             folder_name = f"CUM_{idx:03d}_{anchor}_{len(comp)}BAI_MAX_{int(round(max_c))}PCT{loi_suffix}"
             c_dir = dir_cluster / folder_name
@@ -1178,10 +1193,16 @@ class ClusterClassifierService:
                 for b in comp[i + 1 :]
                 if (a, b) in pair_scores
             ]
+            trim_note = ""
+            if trimmed_ids:
+                trim_note = (
+                    f"\nGIỚI HẠN {eff_cluster_limit} BÀI/CỤM: Đã bỏ copy {len(trimmed_ids)} bài vượt ngưỡng khỏi folder cụm "
+                    f"(vẫn giữ an toàn 100% Kịch bản gốc trong projects_kho): {', '.join(trimmed_ids)}\n"
+                )
             (c_dir / "_CHON_1_BAI_TOT_NHAT.txt").write_text(
                 f"CHỌN 1 BÀI TỐT NHẤT: {best_mid}\nTiêu đề: {by_id[best_mid]['title_ja']}\n"
                 f"Max trùng trong cụm: {max_c:.1f}% (Lõi D1..D3 max: {max_core_cl:.1f}%)\n"
-                f"Các bài còn lại nên đổi bối cảnh/tách kênh.\n\n" + "\n".join(pair_lines),
+                f"Các bài còn lại nên đổi bối cảnh/tách kênh.{trim_note}\n\n" + "\n".join(pair_lines),
                 encoding="utf-8",
             )
             groups_report.append(
@@ -1190,12 +1211,19 @@ class ClusterClassifierService:
                     "type": "cluster",
                     "tier": "03_CUM_TRUNG",
                     "count": len(comp),
+                    "raw_count": len(raw_comp),
                     "members": comp,
+                    "trimmed_ids": trimmed_ids,
                     "best_pick": best_mid,
                     "max_pct": round(max_c, 1),
                     "band": f"> {high_tag}%",
                     "folder": str(c_dir),
                 }
+            )
+        if all_trimmed_ids:
+            log_warn(
+                "CLUSTER",
+                f"✂️ Giới hạn {eff_cluster_limit} bài/cụm Kịch Bản MX: bỏ copy {len(all_trimmed_ids)} bản vượt ngưỡng khỏi 03_CUM_TRUNG (giữ nguyên KB gốc): {', '.join(all_trimmed_ids[:20])}",
             )
 
         seed_count = 0
@@ -1243,11 +1271,14 @@ class ClusterClassifierService:
             "low_threshold_pct": low_threshold,
             "cluster_threshold_pct": cluster_threshold,
             "core_lock_pct": eff_core,
+            "max_cluster_size": eff_cluster_limit,
             "so_hat_giong_doc_lap": seed_count,
             "so_trung_nhe": mid_count,
             "so_bai_trung_nhe": mid_count,
             "so_cum_trung": len(clusters),
-            "tong_bai_trong_cum_trung": sum(len(c) for c in clusters),
+            "tong_bai_trong_cum_trung": sum(g.get("count", 0) for g in groups_report if g.get("type") == "cluster"),
+            "so_bai_bo_copy_vuot_gioi_han": len(all_trimmed_ids),
+            "trimmed_overflow_ids": all_trimmed_ids,
             "core_lock_hits": core_lock_hits[:50],
             "prefilter_stats": prefilter_stats or {},
             "verbatim_overlaps": [
@@ -1320,6 +1351,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         top_k: Optional[int] = None,
         core_lock_pct: Optional[float] = None,
         provider_mode: Optional[str] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
         self.story_service.reset_runtime_fallback()
@@ -1356,12 +1388,17 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
                     top_k=top_k,
                     core_lock_pct=core_lock_pct,
                     provider_mode=provider_mode,
+                    max_cluster_size=max_cluster_size,
                 )
                 self._set(
                     running=False,
                     progress=100,
                     result=res,
-                    message=f"Xong Check Dàn Ý! Đạt (<= {cluster_threshold:.0f}%): {res['so_dan_y_dat']}/{res['tong_dan_y_moi']} | Bị chặn trùng: {res['so_dan_y_trung']}.",
+                    message=(
+                        f"Xong Check Dàn Ý! Đạt (<= {cluster_threshold:.0f}%): {res['so_dan_y_dat']}/{res['tong_dan_y_moi']} | "
+                        f"Bị chặn trùng: {res['so_dan_y_trung']}"
+                        + (f" | Tự xóa: {res['so_dan_y_tu_dong_xoa']} bài vượt giới hạn {res.get('max_cluster_size', 50)}/cụm." if res.get("so_dan_y_tu_dong_xoa") else ".")
+                    ),
                 )
             except Exception as exc:
                 log_error("CLUSTER", f"[OutlineCheckMX] Lỗi: {exc}", exc=exc)
@@ -1381,6 +1418,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         top_k: Optional[int] = None,
         core_lock_pct: Optional[float] = None,
         provider_mode: Optional[str] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
         self.story_service.reset_runtime_fallback()
@@ -1475,6 +1513,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             max_scripts=eff_max,
             core_lock_pct=eff_core,
             prefilter_stats=prefilter_stats,
+            max_cluster_size=max_cluster_size,
         )
 
     def evaluate_outlines_from_cache(
@@ -1487,9 +1526,12 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         max_scripts: int = 0,
         core_lock_pct: Optional[float] = None,
         prefilter_stats: Optional[Dict[str, Any]] = None,
+        max_cluster_size: Optional[int] = None,
     ) -> Dict[str, Any]:
         cluster_threshold = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
-        eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
+        nr_cfg = nr.load_nine_router_config(self.root_dir)
+        eff_core = float(core_lock_pct if core_lock_pct is not None else nr_cfg.get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
+        eff_cluster_limit = df.resolve_max_cluster_size(max_cluster_size, nr_cfg)
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
         self.story_service.reset_runtime_fallback()
         new_outlines = [it for it in items if it["kind"] == "new_outline"]
@@ -1524,6 +1566,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             cluster_threshold=cluster_threshold,
             core_lock_pct=eff_core,
             hard_triple_hits=hard_triple_hits,
+            max_cluster_size=eff_cluster_limit,
         )
         outline_pass = plan["outline_pass"]
         outline_reason = plan["outline_reason"]
@@ -1546,24 +1589,49 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             title_field="title_ja",
         )
 
-        pass_cnt = sum(1 for v in outline_pass.values() if v)
+        # Tự động xóa thư mục gốc projects_kho CHỈ đối với Dàn Ý trùng dư vượt giới hạn cụm
+        approved_set = {m for m in new_ids if bool(by_id[m].get("approved_for_script"))}
+        ref_id_set = {str(it["ma_id"]) for it in existing_scripts}
+        actually_deleted_ids: List[str] = []
+        for oid in (plan.get("overflow_deleted_ids") or []):
+            if oid in approved_set or oid in ref_id_set:
+                continue
+            odir = Path(by_id.get(oid, {}).get("dir") or "")
+            if df.safe_purge_outline_project_dir(odir, projects_dir=self.engine.projects_dir):
+                actually_deleted_ids.append(oid)
+        actually_deleted_set = set(actually_deleted_ids)
+        if actually_deleted_ids and hasattr(self.engine, "purge_deleted_idea_records"):
+            try:
+                self.engine.purge_deleted_idea_records(actually_deleted_ids)
+            except Exception:
+                pass
+        if actually_deleted_ids:
+            log_warn(
+                "CLUSTER",
+                f"🗑️ [MX] Tự động xóa {len(actually_deleted_ids)} Dàn Ý trùng dư vượt giới hạn {eff_cluster_limit} bài/cụm "
+                f"(đã xóa khỏi CUM_ & thư mục gốc projects_kho): {', '.join(actually_deleted_ids[:20])}"
+                + (f" (+{len(actually_deleted_ids) - 20} mã)" if len(actually_deleted_ids) > 20 else ""),
+            )
+
+        pass_cnt = sum(1 for m in new_ids if (m not in actually_deleted_set and outline_pass.get(m)))
         fail_cnt = len(new_ids) - pass_cnt
         chi_tiet_rows = [
             {
                 "ma_id": m,
                 "title_ja": by_id[m]["title_ja"],
-                "pass": outline_pass[m],
-                "outline_pass": outline_pass[m],
+                "pass": False if m in actually_deleted_set else outline_pass[m],
+                "outline_pass": False if m in actually_deleted_set else outline_pass[m],
                 "approved_for_script": bool(by_id[m].get("approved_for_script")),
+                "deleted_overflow": bool(m in actually_deleted_set),
                 "max_pct": max_pct_of[m],
                 "core_max_pct": max_core_of[m],
-                "core_blocked": bool((not outline_pass[m]) and float(max_core_of[m]) >= eff_core),
+                "core_blocked": bool((m in actually_deleted_set or not outline_pass[m]) and float(max_core_of[m]) >= eff_core),
                 "best_match": best_match_of[m],
                 "match_with": best_match_of[m],
                 "cluster_id": cluster_of_new.get(m, ""),
                 "reason": outline_reason[m],
-                "folder": folder_by_id.get(m, ""),
-                "folder_path": folder_by_id.get(m, ""),
+                "folder": "" if m in actually_deleted_set else folder_by_id.get(m, ""),
+                "folder_path": "" if m in actually_deleted_set else folder_by_id.get(m, ""),
             }
             for m in new_ids
         ]
@@ -1572,12 +1640,15 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             "threshold_pct": cluster_threshold,
             "cluster_threshold_pct": cluster_threshold,
             "core_lock_pct": eff_core,
+            "max_cluster_size": eff_cluster_limit,
             "tong_dan_y_moi": len(new_ids),
             "so_kho_cu_doi_chieu": len(existing_scripts),
             "max_compare_scripts": eff_max,
             "so_dan_y_dat": pass_cnt,
             "so_dan_y_trung": fail_cnt,
             "so_cum_trung": len(clusters_summary),
+            "so_dan_y_tu_dong_xoa": len(actually_deleted_ids),
+            "deleted_overflow_ids": actually_deleted_ids,
             "so_cap_vuot_nguong": sum(1 for v in all_pairs.values() if float(v) > cluster_threshold),
             "core_lock_hits": core_lock_pairs[:50],
             "prefilter_stats": prefilter_stats or {},

@@ -3271,6 +3271,29 @@ class ADASScriptEngine:
         items = self.add_or_update_ideas_bulk_from_raw(raw_text, custom_id=custom_id)
         return items[0] if items else parse_idea_input_block(raw_text, custom_id=custom_id)
 
+    def purge_deleted_idea_records(self, ma_ids: List[str]) -> int:
+        """Gỡ hàng loạt các mã Dàn Ý đã tự xóa khỏi saved_ideas.json & đánh dấu deleted_ids (1 lần ghi)."""
+        clean_ids = sorted({str(x or "").strip() for x in (ma_ids or []) if str(x or "").strip()})
+        if not clean_ids:
+            return 0
+        target_set = set(clean_ids)
+        with self.ideas_io_lock:
+            self._mark_ids_deleted(clean_ids)
+            before_list = self.load_saved_ideas()
+            ideas = [it for it in before_list if str(it.get("ma_id", "")).strip() not in target_set]
+            removed = len(before_list) - len(ideas)
+            self.save_ideas_list(ideas)
+            for extra_fp in (
+                self.root_dir / "app" / "saved_ideas.json",
+                self._get_persistent_appdata_dir() / "saved_ideas_backup.json",
+            ):
+                if extra_fp.exists():
+                    try:
+                        extra_fp.write_text(json.dumps(ideas, ensure_ascii=False, indent=2), encoding="utf-8")
+                    except Exception:
+                        pass
+        return removed
+
     def delete_idea(self, ma_id: str) -> List[Dict[str, Any]]:
         target = (ma_id or "").strip()
         with self.ideas_io_lock:

@@ -26,6 +26,7 @@ from shared.shared_chatgpt_profiles import count_saved_chatgpt_profiles
 from shared.shared_dedup_funnel import (
     DEFAULT_BATCH_SIZE,
     DEFAULT_CORE_LOCK_PCT,
+    DEFAULT_MAX_CLUSTER_SIZE,
     DEFAULT_TOP_K,
     clamp_nine_router_extensions,
 )
@@ -52,6 +53,7 @@ DEFAULT_NINE_ROUTER_CONFIG: Dict[str, Any] = {
     "top_k": DEFAULT_TOP_K,
     "batch_size": DEFAULT_BATCH_SIZE,
     "core_lock_pct": DEFAULT_CORE_LOCK_PCT,
+    "max_cluster_size": DEFAULT_MAX_CLUSTER_SIZE,
     "auto_rotate": True,
     "auto_fallback_web": True,
 }

@@ -43,6 +43,7 @@ DEFAULT_TOP_K = 16
 DEFAULT_BATCH_SIZE = 8
 DEFAULT_CORE_LOCK_PCT = 50.0
 DEFAULT_VERBATIM_ALERT_PCT = 10.0
+DEFAULT_MAX_CLUSTER_SIZE = 50
 
 HF_MODEL_REPO = "Xenova/multilingual-e5-small"
 ONNX_FILES: Dict[str, str] = {
@@ -719,12 +720,12 @@ def resolve_retry_wait_or_fatal(err_msg: str, model: str, attempt: int) -> Tuple
 
 
 def clamp_nine_router_extensions(target: Dict[str, Any], src: Dict[str, Any]) -> None:
-    """Áp dụng an toàn các tùy chọn mở rộng của Check Trùng (provider_mode, prefilter_mode, top_k, batch_size, core_lock_pct)."""
+    """Áp dụng an toàn các tùy chọn mở rộng của Check Trùng (provider_mode, prefilter_mode, top_k, batch_size, core_lock_pct, max_cluster_size)."""
     if src.get("provider_mode") in ("9router", "chatgpt_web"):
         target["provider_mode"] = src["provider_mode"]
     if src.get("prefilter_mode") in ("hybrid", "tfidf", "full"):
         target["prefilter_mode"] = src["prefilter_mode"]
-    for key, lo, hi in (("top_k", 4, 40), ("batch_size", 2, 16)):
+    for key, lo, hi in (("top_k", 4, 40), ("batch_size", 2, 16), ("max_cluster_size", 0, 5000)):
         if src.get(key) is not None:
             try:
                 target[key] = max(lo, min(hi, int(src[key])))
@@ -739,6 +740,24 @@ def clamp_nine_router_extensions(target: Dict[str, Any], src: Dict[str, Any]) ->
         if src.get(bkey) is not None:
             v = src[bkey]
             target[bkey] = bool(v) if not isinstance(v, str) else v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def resolve_max_cluster_size(
+    max_cluster_size: Optional[int] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+    *,
+    default: int = DEFAULT_MAX_CLUSTER_SIZE,
+) -> int:
+    """Chuẩn hóa giới hạn bài tối đa trong 1 folder cụm (0 = không giới hạn, mặc định 50)."""
+    raw = max_cluster_size
+    if raw is None and isinstance(cfg, dict):
+        raw = cfg.get("max_cluster_size")
+    if raw is None:
+        return max(0, min(5000, int(default)))
+    try:
+        return max(0, min(5000, int(raw)))
+    except (TypeError, ValueError):
+        return max(0, min(5000, int(default)))
 
 
 def format_fingerprint_block(fp: Dict[str, Any], content_dims: Sequence[Tuple[str, str, int]]) -> str:
@@ -1257,6 +1276,75 @@ def cluster_tight_groups(
     return clusters_meta, sorted(singles)
 
 
+def safe_purge_outline_project_dir(src_dir: Path, *, projects_dir: Path) -> bool:
+    """
+    Chỉ xóa vĩnh viễn thư mục gốc của Dàn Ý trùng dư trong `projects_kho` khi chắc chắn:
+    - Nằm trực tiếp bên trong `projects_dir` và không phải symlink.
+    - Chưa phải kịch bản đã viết (`script_clean.txt` / `*_KICH_BAN.txt` / `.mp4`) và chưa được duyệt viết KB.
+    """
+    try:
+        src = Path(src_dir)
+        root = Path(projects_dir)
+        if not src.exists() or not src.is_dir() or src.is_symlink():
+            return False
+        if src.resolve().parent != root.resolve():
+            return False
+        sc_clean = src / "script_clean.txt"
+        if sc_clean.exists() and sc_clean.stat().st_size > 50:
+            return False
+        for kb_p in list(src.glob("*_KICH_BAN.txt")) + (list((src / "renders").glob("*_KICH_BAN.txt")) if (src / "renders").is_dir() else []):
+            if kb_p.is_file() and kb_p.stat().st_size > 50:
+                return False
+        renders_d = src / "renders"
+        if renders_d.is_dir():
+            for mp4_p in renders_d.glob("*.mp4"):
+                if mp4_p.is_file() and mp4_p.stat().st_size > 50_000:
+                    return False
+        for pat_p in src.glob("*.mp4"):
+            if pat_p.is_file() and pat_p.stat().st_size > 50_000:
+                return False
+        info_p = src / "idea_info.json"
+        if info_p.exists():
+            try:
+                info_obj = json.loads(info_p.read_text(encoding="utf-8-sig"))
+                if isinstance(info_obj, dict) and (info_obj.get("has_script") is True or info_obj.get("approved_for_script") is True):
+                    return False
+            except Exception:
+                pass
+        shutil.rmtree(src, ignore_errors=True)
+        return not src.exists()
+    except Exception:
+        return False
+
+
+def cap_script_cluster_members(
+    members: Sequence[str],
+    *,
+    best_mid: str,
+    matches_of: Dict[str, List[Tuple[str, float]]],
+    max_cluster_size: Optional[int] = DEFAULT_MAX_CLUSTER_SIZE,
+) -> Tuple[List[str], List[str]]:
+    """
+    Giới hạn số bài tối đa được giữ lại trong 1 folder cụm kịch bản `03_CUM_TRUNG_TREN_*/CUM_xxx/`.
+    Luôn giữ `best_mid` + các bài ít trùng nhất cho đủ `max_cluster_size`; phần dư (51+) bỏ khỏi folder cụm (vẫn giữ gốc kho).
+    """
+    eff_limit = resolve_max_cluster_size(max_cluster_size, default=DEFAULT_MAX_CLUSTER_SIZE)
+    clean_mems = sorted({str(m) for m in members if str(m).strip()})
+    if eff_limit <= 0 or len(clean_mems) <= eff_limit:
+        return clean_mems, []
+
+    def _avg_score(m: str) -> float:
+        scores = [float(s) for _, s in (matches_of.get(m) or [])]
+        return sum(scores) / len(scores) if scores else 0.0
+
+    others = [m for m in clean_mems if m != best_mid]
+    others.sort(key=lambda m: (round(_avg_score(m), 3), m))
+    kept = ([best_mid] if best_mid in clean_mems else []) + others
+    kept_slice = sorted(kept[:eff_limit])
+    trimmed = [m for m in kept[eff_limit:]]
+    return kept_slice, trimmed
+
+
 def plan_outline_clusters(
     *,
     new_outlines: Sequence[Dict[str, Any]],
@@ -1267,6 +1355,7 @@ def plan_outline_clusters(
     cluster_threshold: float = 30.0,
     core_lock_pct: float = DEFAULT_CORE_LOCK_PCT,
     hard_triple_hits: Optional[Dict[str, str]] = None,
+    max_cluster_size: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Lập kế hoạch phân cụm Dàn Ý mới + Kịch Bản kho cũ bằng thuật toán gom cụm chặt (không bắc cầu):
@@ -1351,10 +1440,12 @@ def plan_outline_clusters(
         anchor_priority_ids=priority_anchors,
     )
 
+    eff_limit = resolve_max_cluster_size(max_cluster_size, default=DEFAULT_MAX_CLUSTER_SIZE)
     outline_pass: Dict[str, bool] = {}
     outline_reason: Dict[str, str] = {}
     cluster_of_new: Dict[str, str] = {}
     planned_clusters: List[Dict[str, Any]] = []
+    all_overflow_deleted_ids: List[str] = []
 
     for idx, cl in enumerate(clusters_meta, 1):
         mems = cl["members"]
@@ -1368,26 +1459,9 @@ def plan_outline_clusters(
         max_core = float(cl["max_core_pct"])
         has_core_lock = max_core >= float(core_lock_pct)
         loi_tag = f"_LOI_{int(round(max_core))}PCT" if has_core_lock and max_c <= float(cluster_threshold) else ""
-        cname = f"CUM_{idx:03d}_{anchor}_{len(mems)}BAI_MAX_{int(round(max_c))}PCT{loi_tag}"
 
         keep_id: Optional[str] = None
-        if refs_in_cl:
-            # Có kịch bản kho cũ trong cụm -> chặn tất cả Dàn ý mới trong cụm này để tránh trùng bài đã làm
-            ref_lbl = ", ".join(refs_in_cl[:3])
-            for m in news_in_cl:
-                cluster_of_new[m] = cname
-                if m in ht_hits:
-                    outline_pass[m] = False
-                    outline_reason[m] = f"[{cname}] Trùng kho cũ ({ref_lbl}) & Hard Triple {ht_hits[m]}"
-                else:
-                    outline_pass[m] = False
-                    c_txt = f", Lõi {max_core_of[m]:.0f}%" if max_core_of[m] >= core_lock_pct else ""
-                    outline_reason[m] = (
-                        f"[{cname}] Trùng kịch bản kho cũ {best_match_of[m] or ref_lbl} "
-                        f"({max_pct_of[m]:.1f}%{c_txt})"
-                    )
-        else:
-            # Cụm toàn Dàn Ý mới: lọc những bài không dính Hard Triple, chọn 1 bài tốt nhất làm đại diện ĐẠT
+        if not refs_in_cl:
             clean_news = [m for m in news_in_cl if m not in ht_hits]
             if clean_news:
                 clean_news.sort(
@@ -1398,6 +1472,61 @@ def plan_outline_clusters(
                     )
                 )
                 keep_id = clean_news[0]
+
+        approved_news = sorted(
+            [m for m in news_in_cl if m != keep_id and bool(by_id[m].get("approved_for_script"))],
+            key=lambda m: (round(max_pct_of[m], 3), m),
+        )
+        protected_ordered: List[str] = []
+        if keep_id:
+            protected_ordered.append(keep_id)
+        protected_ordered.extend(approved_news)
+        protected_ordered.extend(sorted(refs_in_cl))
+        protected_set = set(protected_ordered)
+
+        rem_news = [m for m in news_in_cl if m not in protected_set]
+        rem_news.sort(
+            key=lambda m: (
+                1 if m in ht_hits else 0,
+                round(max_pct_of[m], 3),
+                round(max_core_of[m], 3),
+                m,
+            )
+        )
+
+        overflow_news: List[str] = []
+        if eff_limit > 0 and (len(protected_ordered) + len(rem_news)) > eff_limit:
+            slots_left = max(0, eff_limit - len(protected_ordered))
+            kept_rem_news = rem_news[:slots_left]
+            overflow_news = rem_news[slots_left:]
+            exported_members = sorted(protected_ordered[:eff_limit] + kept_rem_news)
+        else:
+            exported_members = list(mems)
+
+        exported_set = set(exported_members)
+        kept_news = [m for m in news_in_cl if m in exported_set]
+        cname = f"CUM_{idx:03d}_{anchor}_{len(exported_members)}BAI_MAX_{int(round(max_c))}PCT{loi_tag}"
+
+        if refs_in_cl:
+            ref_lbl = ", ".join(refs_in_cl[:3])
+            for m in news_in_cl:
+                cluster_of_new[m] = cname
+                outline_pass[m] = False
+                if m in overflow_news:
+                    outline_reason[m] = (
+                        f"[{cname}] ĐÃ TỰ ĐỘNG XÓA — vượt giới hạn {eff_limit} bài/cụm "
+                        f"(trùng nặng {max_pct_of[m]:.1f}% với {best_match_of[m] or ref_lbl})"
+                    )
+                elif m in ht_hits:
+                    outline_reason[m] = f"[{cname}] Trùng kho cũ ({ref_lbl}) & Hard Triple {ht_hits[m]}"
+                else:
+                    c_txt = f", Lõi {max_core_of[m]:.0f}%" if max_core_of[m] >= core_lock_pct else ""
+                    outline_reason[m] = (
+                        f"[{cname}] Trùng kịch bản kho cũ {best_match_of[m] or ref_lbl} "
+                        f"({max_pct_of[m]:.1f}%{c_txt})"
+                    )
+        else:
+            if keep_id:
                 outline_pass[keep_id] = True
                 cluster_of_new[keep_id] = cname
                 outline_reason[keep_id] = (
@@ -1408,7 +1537,12 @@ def plan_outline_clusters(
                     continue
                 cluster_of_new[m] = cname
                 outline_pass[m] = False
-                if m in ht_hits:
+                if m in overflow_news:
+                    outline_reason[m] = (
+                        f"[{cname}] ĐÃ TỰ ĐỘNG XÓA — vượt giới hạn {eff_limit} bài/cụm "
+                        f"(trùng nặng {max_pct_of[m]:.1f}% với {keep_id or anchor})"
+                    )
+                elif m in ht_hits:
                     outline_reason[m] = f"[{cname}] Trùng Hard Triple {ht_hits[m]} & trùng cụm"
                 else:
                     c_txt = f", Lõi {max_core_of[m]:.0f}%" if max_core_of[m] >= core_lock_pct else ""
@@ -1416,17 +1550,23 @@ def plan_outline_clusters(
                         f"[{cname}] Trùng dàn ý với {keep_id or anchor} ({max_pct_of[m]:.1f}%{c_txt})"
                     )
 
+        all_overflow_deleted_ids.extend(overflow_news)
         planned_clusters.append(
             {
                 "cluster_name": cname,
                 "anchor": anchor,
-                "members": mems,
-                "refs": refs_in_cl,
-                "new_members": news_in_cl,
+                "members": exported_members,
+                "raw_count": len(mems),
+                "refs": [r for r in refs_in_cl if r in exported_set],
+                "new_members": kept_news,
+                "overflow_deleted_ids": overflow_news,
+                "overflow_deleted_count": len(overflow_news),
                 "keep_id": keep_id,
                 "max_pct": max_c,
                 "max_core_pct": max_core,
-                "pair_edges": cl["pair_edges"],
+                "pair_edges": [
+                    e for e in cl["pair_edges"] if e[0] in exported_set and e[1] in exported_set
+                ],
             }
         )
 
@@ -1458,6 +1598,8 @@ def plan_outline_clusters(
         "planned_clusters": planned_clusters,
         "cluster_of_new": cluster_of_new,
         "hard_triple_only_ids": hard_triple_only_ids,
+        "overflow_deleted_ids": all_overflow_deleted_ids,
+        "max_cluster_size": eff_limit,
     }
 
 
@@ -1585,19 +1727,30 @@ def export_outline_split_folders(
         ]
         if pair_lines:
             notes.extend(["", "CHI TIẾT ĐIỂM TRÙNG TRONG CỤM:", *pair_lines])
+        ov_ids = list(cl.get("overflow_deleted_ids") or [])
+        if ov_ids:
+            notes.extend([
+                "",
+                f"ĐÃ TỰ ĐỘNG XÓA DO VƯỢT GIỚI HẠN CỤM ({len(ov_ids)} dàn ý trùng nặng nhất — đã xóa khỏi {cname} & thư mục gốc):",
+                *[f"  - {oid}: max={max_pct_of.get(oid, 0.0):.1f}% | {outline_reason.get(oid, '')}" for oid in ov_ids],
+            ])
         (cdir / "_TOM_TAT_CUM.txt").write_text("\n".join(notes), encoding="utf-8")
 
+        ov_note = f" (tự xóa {len(ov_ids)} bài vượt giới hạn)" if ov_ids else ""
         summary_lines.append(
-            f"  - [{cname}] ({len(cl['members'])} bài: {', '.join(cl['members'])}) -> max {cl['max_pct']:.1f}%"
+            f"  - [{cname}] ({len(cl['members'])} bài: {', '.join(cl['members'])}){ov_note} -> max {cl['max_pct']:.1f}%"
         )
         clusters_summary.append({
             "cluster_name": cname,
             "anchor": anchor,
             "members": cl["members"],
+            "raw_count": cl.get("raw_count", len(cl["members"])),
             "new_members": cl["new_members"],
             "refs": cl["refs"],
             "keep_id": keep_id,
             "count": len(cl["members"]),
+            "overflow_deleted_ids": ov_ids,
+            "overflow_deleted_count": len(ov_ids),
             "max_pct": cl["max_pct"],
             "max_core_pct": cl["max_core_pct"],
             "folder": str(cdir),
@@ -1613,6 +1766,12 @@ def export_outline_split_folders(
 
     if not clusters_summary and not hard_triple_only_ids:
         summary_lines.append("  (Không có cụm trùng nào vượt ngưỡng)")
+
+    all_ov = list(plan.get("overflow_deleted_ids") or [])
+    if all_ov:
+        ov_lim = plan.get("max_cluster_size") or DEFAULT_MAX_CLUSTER_SIZE
+        summary_lines.append("")
+        summary_lines.append(f"  [TỰ ĐỘNG XÓA VƯỢT GIỚI HẠN {ov_lim} BÀI/CỤM]: {len(all_ov)} dàn ý -> {', '.join(all_ov)}")
 
     # 3) Đã đưa đi tạo Kịch bản
     summary_lines.append("")

@@ -383,6 +383,20 @@ class ADASScriptEngine:
                 out.append(str(mid).strip())
         return out
 
+    def purge_deleted_idea_records(self, ma_ids: List[str]) -> int:
+        """Gỡ hàng loạt các mã Dàn Ý đã tự xóa khỏi saved_ideas.json & đánh dấu deleted_ids."""
+        clean_ids = sorted({str(x or "").strip() for x in (ma_ids or []) if str(x or "").strip()})
+        if not clean_ids:
+            return 0
+        target_set = set(clean_ids)
+        with self._lock:
+            self._mark_ids_deleted(clean_ids)
+            before_list = self.load_saved_ideas()
+            ideas = [it for it in before_list if str(it.get("ma_id", "")).strip() not in target_set]
+            removed = len(before_list) - len(ideas)
+            self.save_ideas_list(ideas)
+        return removed
+
     def delete_idea(self, ma_id: str) -> List[Dict[str, Any]]:
         self._mark_ids_deleted([ma_id])
         pdir = self.projects_dir / ma_id

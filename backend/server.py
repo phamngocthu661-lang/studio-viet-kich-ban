@@ -400,6 +400,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         top_k: Optional[int] = None
         core_lock_pct: Optional[float] = None
         provider_mode: Optional[str] = None
+        max_cluster_size: Optional[int] = None
 
     class NineRouterConfigReq(BaseModel):
         base_url: str = "http://localhost:20128/v1"
@@ -413,6 +414,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         top_k: Optional[int] = None
         batch_size: Optional[int] = None
         core_lock_pct: Optional[float] = None
+        max_cluster_size: Optional[int] = None
         auto_rotate: Optional[bool] = None
         auto_fallback_web: Optional[bool] = None
 
@@ -1348,6 +1350,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             top_k=req.top_k,
             core_lock_pct=req.core_lock_pct,
             provider_mode=req.provider_mode,
+            max_cluster_size=req.max_cluster_size,
         )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])
@@ -1368,6 +1371,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
                 top_k=req.top_k,
                 core_lock_pct=req.core_lock_pct,
                 provider_mode=req.provider_mode,
+                max_cluster_size=req.max_cluster_size,
             )
         else:
             res = ctx["cluster_service"].start_check_outlines_async(
@@ -1381,6 +1385,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
                 top_k=req.top_k,
                 core_lock_pct=req.core_lock_pct,
                 provider_mode=req.provider_mode,
+                max_cluster_size=req.max_cluster_size,
             )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])

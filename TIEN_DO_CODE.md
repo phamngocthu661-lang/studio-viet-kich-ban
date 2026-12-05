@@ -201,3 +201,17 @@
 - **Kiểm định & Test sau nâng cấp:**
   - `node --check` cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python).
   - `pytest tests/test_unified_writer.py -v`: **`18 passed`** (thêm `test_tight_clustering_separates_distinct_groups_and_exports_folders` kiểm chứng tách 2 cụm 10+10 bất chấp cầu nối 31%, gom trọn `K_REF_01 + OL_01 + OL_02` vào chung `CUM_`, gom `OL_03..OL_05` vào `CUM_` riêng khác và API `reclassify_only` cả 2 kênh).
+
+## Cập nhật V2.4.1-UNIFIED — 06/12/2026: Giới Hạn Tối Đa 50 Bài/Cụm Trùng & Tự Động Xóa Dàn Ý Trùng Nặng Dư (>50)
+- **Giới hạn kích thước cụm & chốt bảo vệ dữ liệu gốc ([`shared/shared_dedup_funnel.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_dedup_funnel.py)):**
+  - Thêm hằng `DEFAULT_MAX_CLUSTER_SIZE = 50`, `resolve_max_cluster_size()`, `cap_script_cluster_members()`, và `safe_purge_outline_project_dir()` (khóa bảo vệ 6 tầng: từ chối xóa nếu ngoài `projects_kho/`, symlink, có `script_clean.txt`, có `*_KICH_BAN.txt`, có `.mp4`, hoặc `has_script`/`approved_for_script == True`).
+  - Nâng cấp `plan_outline_clusters()` & `export_outline_split_folders()` với tham số tùy chọn `max_cluster_size` (`None` mặc định `50`, `0` = không giới hạn): ưu tiên giữ **100% Kịch bản kho cũ + Bài đã duyệt + Bài đại diện `keep_id`**, lấp đủ tối đa `50` chỗ bằng các bài ít trùng nhất, và **gỡ khỏi `CUM_xxx/` + tự động xóa thư mục gốc** các Dàn Ý trùng nặng dư từ bài thứ 51 trở đi.
+- **Đồng bộ 2 kênh, 2 chế độ & lưu cấu hình ([`channels/nhat_drama/backend/`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/cluster_classifier.py), [`channels/padre_mx/backend/`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/cluster_classifier.py), [`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py)):**
+  - `Check Dàn Ý (02_DAN_Y_TRUNG_TREN_30/CUM_xxx)`: giới hạn tối đa `50` thư mục con/cụm, xóa an toàn Dàn Ý trùng dư trên ổ đĩa + dọn sạch bản ghi trong `saved_ideas.json` qua `purge_deleted_idea_records()`, ghi rõ danh sách bài tự xóa vào `_TOM_TAT_CUM.txt`, `TOM_TAT_CHIA_DAN_Y.txt`, `outline_report.json` và log `[CLUSTER]`.
+  - `Check Kho Kịch Bản (03_CUM_TRUNG_TREN_35/CUM_xxx)`: giới hạn folder cụm chỉ copy tối đa `50` bài (`best_mid` + các bài ít trùng nhất), bỏ copy các bản dư thứ 51+ và **tuyệt đối giữ nguyên 100% Kịch bản gốc trong `projects_kho/`**.
+  - Thêm `max_cluster_size` vào `NineRouterConfigReq`, `ClusterRunReq`, `DEFAULT_NINE_ROUTER_CONFIG` và các API `/api/nine-router/config`, `/api/cluster/run`, `/api/cluster/check-outlines`.
+- **Giao diện Tab 2 cả 2 kênh ([`frontend/ui/nhat_drama/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html), [`frontend/ui/padre_mx/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html)):**
+  - Thêm ô nhập **`Tối đa/cụm (0=∞)`** (`#inp-max-cluster-size`, mặc định `50`), bảo toàn giá trị `0` khi lưu/gửi API, kèm nhãn tổng hợp & badge `🗑️ Đã tự xóa (>cụm)` / `✂️ Bỏ copy ... bản vượt giới hạn` trong bảng kết quả.
+- **Kiểm định & Test sau nâng cấp:**
+  - `node --check` trên cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python, 0 đứt gãy, 100% tương thích ngược Baseline).
+  - `pytest tests/test_unified_writer.py -v`: **`19 passed`** (`26.10s`, thêm `test_cluster_max_50_cap_and_auto_delete_overflow_outlines` kiểm chứng giới hạn 50 cho cụm có KB cũ + bài duyệt + cụm chỉ có Dàn Ý + Check Kho Kịch Bản 55 bài + chốt bảo vệ không xóa KB/.mp4 + API `max_cluster_size=0/50` ở cả 2 kênh).

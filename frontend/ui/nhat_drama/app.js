@@ -555,6 +555,7 @@
     if ($("inp-top-k") && cfg.top_k !== undefined) $("inp-top-k").value = cfg.top_k;
     if ($("inp-batch-size") && cfg.batch_size !== undefined) $("inp-batch-size").value = cfg.batch_size;
     if ($("inp-core-lock") && cfg.core_lock_pct !== undefined) $("inp-core-lock").value = cfg.core_lock_pct;
+    if ($("inp-max-cluster-size") && cfg.max_cluster_size !== undefined) $("inp-max-cluster-size").value = cfg.max_cluster_size;
     if ($("chk-nr-auto-rotate")) $("chk-nr-auto-rotate").checked = cfg.auto_rotate !== false;
     if ($("chk-nr-auto-fallback-web")) $("chk-nr-auto-fallback-web").checked = cfg.auto_fallback_web !== false;
     const model = ((cfg.model || "auto").trim()) || "auto";
@@ -597,6 +598,13 @@
     }
   }
 
+  function readMaxClusterSizeFromUI() {
+    const raw = $("inp-max-cluster-size") ? $("inp-max-cluster-size").value : "50";
+    if (raw === "" || raw === undefined || raw === null) return 50;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) ? Math.max(0, Math.min(5000, n)) : 50;
+  }
+
   function readNineRouterPayloadFromUI() {
     const typed = ($("nr-model-input") && $("nr-model-input").value || "").trim();
     const picked = ($("nr-model-select") && $("nr-model-select").value || "").trim();
@@ -610,6 +618,7 @@
       top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
       batch_size: parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8,
       core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
+      max_cluster_size: readMaxClusterSizeFromUI(),
       auto_rotate: $("chk-nr-auto-rotate") ? $("chk-nr-auto-rotate").checked : true,
       auto_fallback_web: $("chk-nr-auto-fallback-web") ? $("chk-nr-auto-fallback-web").checked : true,
     };
@@ -858,13 +867,16 @@
         : `${outRep.so_kho_cu_doi_chieu} (100% kho)`;
       const clList = Array.isArray(outRep.clusters_summary) ? outRep.clusters_summary : [];
       const cumCnt = outRep.so_cum_trung ?? clList.length;
+      const ovDelNote = outRep.so_dan_y_tu_dong_xoa > 0
+        ? ` · <span class="pill pill-red">🗑️ Tự xóa: ${outRep.so_dan_y_tu_dong_xoa} bài (&gt;${outRep.max_cluster_size ?? 50}/cụm)</span>`
+        : "";
       const bannerRow = `
         <tr style="background:#0f172a;">
           <td colspan="6">
             <strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? 30}% · Khóa Lõi &ge; ${outRep.core_lock_pct ?? 50}%):</strong> ${outRep.tong_dan_y_moi} dàn ý mới (đối chiếu ${cmpLbl} kịch bản)
             · <span class="pill pill-green">Đạt: ${outRep.so_dan_y_dat}</span>
             · <span class="pill pill-red">Trùng: ${outRep.so_dan_y_trung} (${outRep.ty_le_trung_dan_y_pct}%)</span>
-            · <span class="pill pill-yellow">${cumCnt} Cụm riêng</span>
+            · <span class="pill pill-yellow">${cumCnt} Cụm riêng</span>${ovDelNote}
             · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>${pf}${unchkNote}
           </td>
         </tr>`;
@@ -874,13 +886,16 @@
           if (cl.keep_id === m) return `<span class="pill pill-green">${escapeHtml(m)} (Giữ)</span>`;
           return `<span class="pill pill-red">${escapeHtml(m)}</span>`;
         }).join(" ");
+        const ovDelTxt = cl.overflow_deleted_count > 0
+          ? ` <span class="pill pill-red">🗑️ đã tự xóa ${cl.overflow_deleted_count} bài dư</span>`
+          : "";
         const openClBtn = cl.folder
           ? `<button class="btn btn-sm btn-open-sub-folder" data-fpath="${escapeHtml(cl.folder)}" data-mid="${escapeHtml(cl.anchor || "")}" type="button" style="padding:2px 6px;">📂 Mở Cụm</button>`
           : "";
         return `
           <tr style="background:#172033;">
             <td class="mono"><span class="pill pill-red">${escapeHtml(cl.cluster_name || "CỤM")}</span></td>
-            <td colspan="2">${mems}</td>
+            <td colspan="2">${mems}${ovDelTxt}</td>
             <td><strong>${cl.max_pct ?? 0}%</strong></td>
             <td class="mono">${escapeHtml(cl.anchor || "—")}</td>
             <td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td>
@@ -892,7 +907,9 @@
       }
       const rowsHtml = items.map((it) => {
         const cls = it.outline_pass ? "pill-green" : "pill-red";
-        const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (it.outline_pass ? "🟢 Đạt (Viết KB)" : "🔴 Trùng (>30%)");
+        const lbl = it.deleted_overflow
+          ? "🗑️ Đã tự xóa (>cụm)"
+          : (it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (it.outline_pass ? "🟢 Đạt (Viết KB)" : "🔴 Trùng (>30%)"));
         const clBadge = it.cluster_id ? `<span class="pill pill-yellow" style="margin-left:4px;">${escapeHtml(it.cluster_id)}</span>` : "";
         const openBtn = it.folder_path
           ? ` <button class="btn btn-sm btn-open-sub-folder" data-fpath="${escapeHtml(it.folder_path)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 6px;">📂 Mở Folder</button>`
@@ -990,7 +1007,7 @@
       const pillCls = g.tier === "03_CUM_TRUNG" ? "pill-red" : (g.tier === "02_TRUNG_NHE" ? "pill-yellow" : "pill-green");
       const tierTxt = g.tier === "03_CUM_TRUNG" ? "Cụm trùng" : (g.tier === "02_TRUNG_NHE" ? "Trùng nhẹ" : "Hạt giống");
       const extra = g.type === "cluster"
-        ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${g.best_pick}</span></div><div class="muted">Thành viên: ${g.members.join(", ")}</div>`
+        ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${g.best_pick}</span></div><div class="muted">Thành viên: ${g.members.join(", ")}</div>${Array.isArray(g.trimmed_ids) && g.trimmed_ids.length ? `<div class="muted" style="color:#fbbf24;">✂️ Bỏ copy ${g.trimmed_ids.length} bản vượt giới hạn ${rep.max_cluster_size ?? 50}/cụm (giữ KB gốc)</div>` : ""}`
         : `<div class="mono">${g.members[0]}</div><div class="muted">${(g.top_matches || []).map((m) => `${m.ma_id} (${m.pct}%)`).join(", ") || "Độc lập"}</div>`;
       return `
         <tr>
@@ -1078,6 +1095,7 @@
         top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
         core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
         provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
+        max_cluster_size: readMaxClusterSizeFromUI(),
       });
       pollClusterStatus();
     } catch (e) { alert(e.message); }
@@ -1108,6 +1126,7 @@
         top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
         core_lock_pct: parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50,
         provider_mode: ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router",
+        max_cluster_size: readMaxClusterSizeFromUI(),
       });
       setActiveClusterFilter("outline_report");
       pollClusterStatus();

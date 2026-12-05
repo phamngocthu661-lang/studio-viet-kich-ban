@@ -1,6 +1,6 @@
 {
-  "version": "V2.4.0-UNIFIED",
-  "build_number": 224,
+  "version": "V2.4.1-UNIFIED",
+  "build_number": 225,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 23:42",
-  "changelog": "Nang cap gom cum chat chong bac cau domino: tach rieng tung folder CUM_001, CUM_002... chua tron bo Dan Y + Kich Ban trung nhau (>30% / Khoa Loi) o ca 2 kenh, ho tro Chia Lai Cum Dan Y (0 AI)"
+  "released_at": "2026-12-06 01:53",
+  "changelog": "Dat gioi han toi da 50 bai/folder cum trung (>30%) o ca 2 kenh & 2 che do; tu dong xoa dan y trung nang du thu 51+ (giu nguyen KB cu da viet, bai da duyet & dai dien keep_id)"
 }

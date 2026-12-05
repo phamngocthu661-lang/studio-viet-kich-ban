@@ -324,6 +324,13 @@
       : `${st.total_catalog || 0} model (${cooled} tạm nghỉ)`;
   }
 
+  function _readMaxClusterSizeFromUI() {
+    const raw = $("inp-max-cluster-size") ? $("inp-max-cluster-size").value : "50";
+    if (raw === "" || raw === undefined || raw === null) return 50;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) ? Math.max(0, Math.min(5000, n)) : 50;
+  }
+
   function _readNineRouterPayloadFromUI() {
     return {
       base_url: $("nr-base-url").value,
@@ -335,6 +342,7 @@
       top_k: Math.max(4, Math.min(50, parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16)),
       batch_size: Math.max(2, Math.min(16, parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8)),
       core_lock_pct: Math.max(35, Math.min(80, parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50)),
+      max_cluster_size: _readMaxClusterSizeFromUI(),
       auto_rotate: $("chk-nr-auto-rotate") ? $("chk-nr-auto-rotate").checked : true,
       auto_fallback_web: $("chk-nr-auto-fallback-web") ? $("chk-nr-auto-fallback-web").checked : true,
     };
@@ -351,6 +359,7 @@
       if ($("inp-top-k")) $("inp-top-k").value = cfg.top_k || 16;
       if ($("inp-batch-size")) $("inp-batch-size").value = cfg.batch_size || 8;
       if ($("inp-core-lock")) $("inp-core-lock").value = cfg.core_lock_pct ?? 50;
+      if ($("inp-max-cluster-size")) $("inp-max-cluster-size").value = cfg.max_cluster_size ?? 50;
       if ($("chk-nr-auto-rotate")) $("chk-nr-auto-rotate").checked = cfg.auto_rotate !== false;
       if ($("chk-nr-auto-fallback-web")) $("chk-nr-auto-fallback-web").checked = cfg.auto_fallback_web !== false;
       const model = (cfg.model || "auto").trim() || "auto";
@@ -442,7 +451,8 @@
     const batchSize = Math.max(2, Math.min(16, parseInt(($("inp-batch-size") && $("inp-batch-size").value) || "8", 10) || 8));
     const coreLockPct = Math.max(35, Math.min(80, parseFloat(($("inp-core-lock") && $("inp-core-lock").value) || "50") || 50));
     const providerMode = ($("nr-provider-mode") && $("nr-provider-mode").value) || "9router";
-    return { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode };
+    const maxClusterSize = _readMaxClusterSizeFromUI();
+    return { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode, maxClusterSize };
   }
 
   function _updateTierCardsAndBadges() {
@@ -467,7 +477,7 @@
 
   async function startCluster(reclassifyOnly) {
     try {
-      const { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
+      const { low, high, recheck, prefilterMode, topK, batchSize, coreLockPct, providerMode, maxClusterSize } = _readClusterThresholdsFromUI();
       const forceRescore = !reclassifyOnly && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
       if (forceRescore && !confirm("Chấm lại toàn bộ kho từ đầu bằng AI (bỏ cache cũ)?")) return;
       await api("/api/cluster/run", "POST", {
@@ -479,6 +489,7 @@
         batch_size: batchSize,
         core_lock_pct: coreLockPct,
         provider_mode: providerMode,
+        max_cluster_size: maxClusterSize,
         reclassify_only: !!reclassifyOnly,
         force_rescore_all: forceRescore,
       });
@@ -492,7 +503,7 @@
       const rawMax = $("inp-max-scripts") ? $("inp-max-scripts").value : "0";
       const parsedMax = parseInt(rawMax === "" || rawMax === undefined ? "0" : rawMax, 10);
       const maxKb = Number.isFinite(parsedMax) ? Math.max(0, Math.min(5000, parsedMax)) : 0;
-      const { low, high, prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
+      const { low, high, prefilterMode, topK, batchSize, coreLockPct, providerMode, maxClusterSize } = _readClusterThresholdsFromUI();
       await api("/api/cluster/check-outlines", "POST", {
         low_threshold: low,
         cluster_threshold: Math.min(high || 30, 30),
@@ -502,6 +513,7 @@
         batch_size: batchSize,
         core_lock_pct: coreLockPct,
         provider_mode: providerMode,
+        max_cluster_size: maxClusterSize,
         reclassify_only: isReclassify,
         force_rescore_all: forceRescore,
       });
@@ -602,18 +614,24 @@
         : "";
       const clList = Array.isArray(outRep.clusters_summary) ? outRep.clusters_summary : [];
       const cumCnt = outRep.so_cum_trung ?? clList.length;
+      const ovDelNote = outRep.so_dan_y_tu_dong_xoa > 0
+        ? ` · <span class="pill bad">🗑️ Tự xóa: ${outRep.so_dan_y_tu_dong_xoa} bài (&gt;${outRep.max_cluster_size ?? 50}/cụm)</span>`
+        : "";
       const coreNote = ` · Khóa lõi D1-D3: <strong>&ge; ${outRep.core_lock_pct ?? 50}%</strong>`;
-      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · <span class="pill warn">${cumCnt} Cụm riêng</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · <span class="pill warn">${cumCnt} Cụm riêng</span>${ovDelNote} · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
       const clusterSummaryRows = clList.map((cl) => {
         const mems = (cl.members || []).map((m) => {
           if ((cl.refs || []).includes(m)) return `<span class="pill">${escapeHtml(m)} (KB gốc)</span>`;
           if (cl.keep_id === m) return `<span class="pill ok">${escapeHtml(m)} (Giữ)</span>`;
           return `<span class="pill bad">${escapeHtml(m)}</span>`;
         }).join(" ");
+        const ovDelTxt = cl.overflow_deleted_count > 0
+          ? ` <span class="pill bad">🗑️ tự xóa ${cl.overflow_deleted_count} bài dư</span>`
+          : "";
         const openClBtn = cl.folder
           ? `<button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(cl.folder)}" data-mid="${escapeHtml(cl.anchor || "")}" type="button" style="padding:2px 7px;">📂 Mở Cụm</button>`
           : "";
-        return `<tr style="background:#172033;"><td class="mono"><span class="pill bad">${escapeHtml(cl.cluster_name || "CỤM")}</span></td><td colspan="2">${mems}</td><td><strong>${cl.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(cl.anchor || "—")}</td><td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td></tr>`;
+        return `<tr style="background:#172033;"><td class="mono"><span class="pill bad">${escapeHtml(cl.cluster_name || "CỤM")}</span></td><td colspan="2">${mems}${ovDelTxt}</td><td><strong>${cl.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(cl.anchor || "—")}</td><td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td></tr>`;
       }).join("");
       if (!items.length) {
         tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
@@ -624,7 +642,9 @@
         const cls = passed ? "ok" : "bad";
         const coreTag = it.core_blocked ? " (Khóa Lõi)" : (it.core_max_pct > 0 ? ` · Lõi ${it.core_max_pct}%` : "");
         const clBadge = it.cluster_id ? ` <span class="pill warn">${escapeHtml(it.cluster_id)}</span>` : "";
-        const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : `🔴 Trùng${coreTag}`);
+        const lbl = it.deleted_overflow
+          ? "🗑️ Đã tự xóa (>cụm)"
+          : (it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : `🔴 Trùng${coreTag}`));
         const fpath = it.folder_path || it.folder || "";
         const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
         return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span>${clBadge}</td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
@@ -702,7 +722,7 @@
         ? `🔴 Cụm (> ${highLbl}%)`
         : (g.tier === "02_TRUNG_NHE" ? `🟡 Nhẹ (${lowLbl + 1}–${highLbl}%)` : `🟢 Sạch (<= ${lowLbl}%)`);
       const extra = g.type === "cluster"
-        ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${escapeHtml(g.best_pick || "")}</span></div><div class="muted">Thành viên: ${escapeHtml((g.members || []).join(", "))}</div>`
+        ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${escapeHtml(g.best_pick || "")}</span></div><div class="muted">Thành viên: ${escapeHtml((g.members || []).join(", "))}</div>${Array.isArray(g.trimmed_ids) && g.trimmed_ids.length ? `<div class="muted" style="color:#fbbf24;">✂️ Bỏ copy ${g.trimmed_ids.length} bản vượt giới hạn ${rep.max_cluster_size ?? 50}/cụm (giữ KB gốc)</div>` : ""}`
         : `<div class="mono"><strong>${escapeHtml((g.members && g.members[0]) || "")}</strong></div><div class="muted">${escapeHtml((g.top_matches || []).map((m) => `${m.ma_id} (${m.pct}%)`).join(", ") || "Độc lập hoàn toàn")}</div>`;
       return `<tr><td class="mono"><strong>${escapeHtml(g.group_id || "")}</strong></td><td><span class="pill ${cls}">${tierTxt}</span></td><td>${g.count || 1}</td><td><strong>${g.max_pct ?? 0}%</strong></td><td>${extra}</td><td><button class="btn-blue" data-open-group="${escapeHtml(g.folder || "")}" type="button">📂 Mở Folder</button></td></tr>`;
     }).join("");
