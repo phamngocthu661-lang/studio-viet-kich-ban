@@ -387,10 +387,11 @@
     } catch (e) { alert(e.message); }
   });
 
-  $("btn-go-check-outlines").addEventListener("click", () => {
+  $("btn-go-check-outlines").addEventListener("click", async () => {
     const clusterTabBtn = document.querySelector('.tab-btn[data-tab="tab-cluster"]');
     if (clusterTabBtn) clusterTabBtn.click();
     setActiveClusterFilter("outline_report");
+    await refreshClusterSummary();
   });
 
   $("btn-stop-write").addEventListener("click", () => api("/api/adas/stop", "POST", {}).catch((e) => alert(e.message)));
@@ -679,6 +680,46 @@
     } catch (_) {}
   }
 
+  function _renderPendingOutlinesFallbackJP(thead, tbody, bannerText) {
+    thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Có Trong Kho</th><th style="width:170px;">Trạng Thái</th><th style="width:180px;">Thao tác</th></tr>';
+    const actRow = `
+      <tr style="background:#0f172a;">
+        <td colspan="4">
+          <div class="row" style="justify-content:space-between;">
+            <span>${bannerText}</span>
+            <button class="btn btn-sm btn-warn" id="btn-inline-check-outlines-jp" type="button">🧩 Chạy Check Trùng ${Math.min(50, latestOutlineItemsInKho.length)} Dàn Ý Ngay</button>
+          </div>
+        </td>
+      </tr>`;
+    const rowsHtml = latestOutlineItemsInKho.map((it) => {
+      const apprPill = it.approved_for_script
+        ? '<span class="pill pill-green">🔒 Đã duyệt viết KB</span>'
+        : '<span class="pill pill-yellow">⏳ Chưa check trùng / Chờ duyệt</span>';
+      return `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td>
+          <td>${escapeHtml((it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td>
+          <td>${apprPill}</td>
+          <td>
+            <div class="row" style="gap:4px;">
+              <button class="btn btn-sm" data-view-ol="${escapeHtml(it.ma_id)}" type="button">Xem DY</button>
+              <button class="btn btn-sm" data-open-sub-folder="${escapeHtml(it.dir || "")}" data-mid="${escapeHtml(it.ma_id || "")}" type="button">📂 Mở Folder</button>
+            </div>
+          </td>
+        </tr>`;
+    }).join("");
+    tbody.innerHTML = actRow + rowsHtml;
+    if ($("btn-inline-check-outlines-jp")) {
+      $("btn-inline-check-outlines-jp").addEventListener("click", () => startCheckOutlines());
+    }
+    tbody.querySelectorAll("[data-view-ol]").forEach((b) => {
+      b.addEventListener("click", () => openDetailModal(b.dataset.viewOl || ""));
+    });
+    tbody.querySelectorAll("[data-open-sub-folder]").forEach((b) => {
+      b.addEventListener("click", () => openFolder(b.dataset.openSubFolder || "", "project", b.dataset.mid || ""));
+    });
+  }
+
   function renderClusterTable() {
     const rep = latestClusterReport;
     const thead = $("cluster-thead");
@@ -719,18 +760,29 @@
     if (activeClusterFilter === "outline_report") {
       thead.innerHTML = '<tr><th style="width:85px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:125px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
       const outRep = latestOutlineReport;
+      const items = outRep ? (outRep.chi_tiet_bai || []) : [];
+      if ((!outRep || !items.length) && latestOutlineItemsInKho.length > 0) {
+        _renderPendingOutlinesFallbackJP(
+          thead,
+          tbody,
+          `🧩 Kho đang có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> chưa chấm trùng 9router.`
+        );
+        return;
+      }
       if (!outRep) {
         tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo Check Trùng Dàn Ý. Hãy bấm "🧩 Check Trùng &amp; Chia Folder Dàn Ý".</td></tr>';
         return;
       }
-      const items = outRep.chi_tiet_bai || [];
+      const unchkNote = latestOutlineItemsInKho.length > items.length
+        ? ` · <span class="pill pill-yellow">Kho đang có ${latestOutlineItemsInKho.length} DY — bấm Check Trùng để chấm lô mới nhất</span>`
+        : "";
       const bannerRow = `
         <tr style="background:#0f172a;">
           <td colspan="6">
             <strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi} dàn ý mới (đối chiếu ${outRep.so_kho_cu_doi_chieu}/${outRep.max_compare_scripts ?? 50} kịch bản)
             · <span class="pill pill-green">Đạt: ${outRep.so_dan_y_dat}</span>
             · <span class="pill pill-red">Trùng: ${outRep.so_dan_y_trung} (${outRep.ty_le_trung_dan_y_pct}%)</span>
-            · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>
+            · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>${unchkNote}
           </td>
         </tr>`;
       if (!items.length) {
@@ -799,6 +851,14 @@
     }
 
     if (!rep) {
+      if (activeClusterFilter === "all" && latestOutlineItemsInKho.length > 0) {
+        _renderPendingOutlinesFallbackJP(
+          thead,
+          tbody,
+          `🧩 Kho hiện có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> đã viết xong (chưa có báo cáo phân loại Kịch bản).`
+        );
+        return;
+      }
       tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo phân loại kịch bản.</td></tr>';
       return;
     }

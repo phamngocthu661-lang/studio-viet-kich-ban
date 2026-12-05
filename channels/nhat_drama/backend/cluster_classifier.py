@@ -274,7 +274,7 @@ def _sha256_text(text: str) -> str:
 
 
 def _find_script_file(proj_dir: Path, ma_id: str) -> Optional[Path]:
-    """Tìm file kịch bản chính trong một thư mục dự án."""
+    """Tìm file kịch bản chính trong một thư mục dự án (tránh nhận nhầm file Handoff/Dàn Ý/Metadata)."""
     direct = proj_dir / "script_clean.txt"
     if direct.exists() and direct.is_file():
         return direct
@@ -289,16 +289,31 @@ def _find_script_file(proj_dir: Path, ma_id: str) -> Optional[Path]:
         kb_files = sorted(renders.glob("*_KICH_BAN.txt"), key=lambda p: p.stat().st_size, reverse=True)
         if kb_files:
             return kb_files[0]
-    ignored_prefixes = ("step2", "step3", "step5", "00_", "seo", "part_a", "part_b", "part_c", "_")
+    ignored_prefixes = (
+        "step2", "step3", "step4", "step5", "step6",
+        "00_", "seo", "part_a", "part_b", "part_c",
+        "title_handoff", "title_", "blueprint", "timestamps",
+        "trang_thai", "bao_cao", "tom_tat", "cau_sao", "_",
+    )
+    ignored_substrings = ("seo", "handoff", "outline", "prompt", "audit")
     txt_cands = [
         p
         for p in proj_dir.glob("*.txt")
-        if p.is_file() and not p.name.lower().startswith(ignored_prefixes)
+        if p.is_file()
+        and not p.name.lower().startswith(ignored_prefixes)
+        and not any(tok in p.name.lower() for tok in ignored_substrings)
     ]
     if txt_cands:
         txt_cands.sort(key=lambda p: p.stat().st_size, reverse=True)
-        if txt_cands[0].stat().st_size >= 3000:
-            return txt_cands[0]
+        top_cand = txt_cands[0]
+        if top_cand.stat().st_size >= 3000:
+            try:
+                sample_txt = top_cand.read_text(encoding="utf-8", errors="ignore")
+                jp_chars = len(re.findall(r"[\u3040-\u30ff\u4e00-\u9faf]", sample_txt))
+                if jp_chars >= 400 or len(sample_txt) >= 15000:
+                    return top_cand
+            except Exception:
+                return top_cand
     return None
 
 
@@ -376,7 +391,7 @@ def scan_kho_outlines(projects_dir: Path) -> List[Dict[str, Any]]:
         return []
     out: List[Dict[str, Any]] = []
     for d in sorted(projects_dir.iterdir(), key=lambda p: p.name.lower()):
-        if not d.is_dir() or d.name.startswith((".", "_")):
+        if not d.is_dir() or d.name.startswith((".", "_")) or (d / ".deleted_by_user").exists():
             continue
         ma_id = d.name
         sc_path = _find_script_file(d, ma_id)
@@ -420,7 +435,7 @@ def scan_kho_outlines(projects_dir: Path) -> List[Dict[str, Any]]:
                     "title_ja": title_ja,
                 }
             )
-        elif s3_path.exists() and s3_path.stat().st_size > 2500:
+        elif s3_path.exists() and s3_path.stat().st_size >= 500:
             s3_text = s3_path.read_text(encoding="utf-8", errors="ignore")
             sha = _sha256_text(s3_text)
             fp_path = d / OUTLINE_FINGERPRINT_FILE

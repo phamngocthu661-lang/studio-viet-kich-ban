@@ -426,6 +426,31 @@
     c.addEventListener("click", () => setActiveClusterFilter(c.dataset.cfilterCard));
   });
 
+  function _renderPendingOutlinesFallbackMX(thead, tbody, bannerText) {
+    thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Có Trong Kho</th><th style="width:170px;">Trạng Thái</th><th style="width:170px;">Thao tác</th></tr>';
+    const actRow = `
+      <tr style="background:#0e1624;">
+        <td colspan="4">
+          <div class="row" style="justify-content:space-between;">
+            <span>${bannerText}</span>
+            <button class="btn-amber" id="btn-inline-check-outlines-mx" type="button">🧩 Chạy Check Trùng ${Math.min(50, latestOutlineItemsInKho.length)} Dàn Ý Ngay</button>
+          </div>
+        </td>
+      </tr>`;
+    const rowsHtml = latestOutlineItemsInKho.map((it) => {
+      const apprPill = it.approved_for_script
+        ? '<span class="pill ok">🔒 Đã duyệt KB</span>'
+        : '<span class="pill warn">⏳ Chưa check trùng / Chờ duyệt</span>';
+      return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(it.ma_id)}')">📂 Mở</button></td></tr>`;
+    }).join("");
+    tbody.innerHTML = actRow + rowsHtml;
+    if ($("btn-inline-check-outlines-mx")) {
+      $("btn-inline-check-outlines-mx").addEventListener("click", () => {
+        if ($("btn-check-outlines")) $("btn-check-outlines").click();
+      });
+    }
+  }
+
   function renderClusterTable() {
     const thead = $("cluster-thead");
     const tbody = $("cluster-tbody");
@@ -450,12 +475,23 @@
     if (activeClusterFilter === "outline_report") {
       thead.innerHTML = '<tr><th style="width:90px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:130px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
       const outRep = latestOutlineReport;
+      const items = outRep ? (outRep.chi_tiet_bai || outRep.items || []) : [];
+      if ((!outRep || !items.length) && latestOutlineItemsInKho.length > 0) {
+        _renderPendingOutlinesFallbackMX(
+          thead,
+          tbody,
+          `🧩 Kho đang có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> chưa chấm trùng 9router.`
+        );
+        return;
+      }
       if (!outRep) {
         tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo Check Trùng Dàn Ý. Bấm "🧩 Check Trùng Dàn Ý (&le; 30%)" để chạy.</td></tr>';
         return;
       }
-      const items = outRep.chi_tiet_bai || outRep.items || [];
-      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong></td></tr>`;
+      const unchkNote = latestOutlineItemsInKho.length > items.length
+        ? ` · <span class="pill warn">Kho có ${latestOutlineItemsInKho.length} DY (cần bấm Check lại)</span>`
+        : "";
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${unchkNote}</td></tr>`;
       if (!items.length) {
         tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
         return;
@@ -495,6 +531,14 @@
 
     const rep = latestClusterReport;
     if (!rep) {
+      if (activeClusterFilter === "all" && latestOutlineItemsInKho.length > 0) {
+        _renderPendingOutlinesFallbackMX(
+          thead,
+          tbody,
+          `🧩 Kho hiện có <strong>${latestOutlineItemsInKho.length} Dàn Ý</strong> (chưa có báo cáo phân loại Kịch bản).`
+        );
+        return;
+      }
       tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo phân loại kịch bản. Bấm "Check Trùng Kịch Bản &amp; Phân Loại Kho" để chạy.</td></tr>';
       return;
     }

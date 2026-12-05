@@ -797,3 +797,113 @@ def test_outline_running_and_completed_visibility_across_both_channels(isolated_
     sum_mx = client.get("/api/cluster/summary", headers={"X-Studio-Channel": "padre_mx"}).json()
     assert sum_mx["new_outlines_count"] == 1
     assert any(it["ma_id"] == "MX0099" for it in sum_mx["outline_items"])
+
+
+def test_scan_kho_outlines_ignores_long_handoff_and_detects_short_outlines(isolated_writer_env, monkeypatch: pytest.MonkeyPatch):
+    import collections
+    import time as _time
+
+    app, client, _tmp_path = isolated_writer_env
+    from channels.nhat_drama.backend.cluster_classifier import (
+        _find_script_file as find_script_jp,
+        scan_kho_outlines as scan_outlines_jp,
+    )
+    from channels.padre_mx.backend.cluster_classifier import (
+        _find_script_file as find_script_mx,
+        scan_kho_outlines as scan_outlines_mx,
+    )
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # --- 1) NHẬT DRAMA: Dàn ý ngắn (~1.5KB < 2.5KB) + nhiều file phụ trợ dài (>= 3.8KB chữ Latin) ---
+    ctx_jp = app.state.contexts["nhat_drama"]
+    eng_jp = ctx_jp["adas_engine"]
+    cs_jp = ctx_jp["cluster_service"]
+
+    n50_dir = eng_jp.projects_dir / "N0050"
+    n50_dir.mkdir(parents=True, exist_ok=True)
+    short_outline_jp = (
+        "CANON_LOCK\n定年後の退職金をめぐる家族の葛藤。\n"
+        + ("第1部から第7部までの構成メモ。主人公は退職後に真実を知る。" * 18)
+    )
+    assert 500 <= len(short_outline_jp.encode("utf-8")) < 2500
+    (n50_dir / "step3_architecture.txt").write_text(short_outline_jp, encoding="utf-8")
+    (n50_dir / "title_handoff_22_fields.txt").write_text("HANDOFF FIELD RECORD: " * 220, encoding="utf-8")
+    (n50_dir / "step4_draft_note.txt").write_text("AUDIT CHECKLIST NOTE: " * 220, encoding="utf-8")
+    (n50_dir / "bao_cao_trang_thai.txt").write_text("STATUS SUMMARY LOG: " * 220, encoding="utf-8")
+
+    # Thư mục có marker .deleted_by_user phải bị bỏ qua
+    n_del = eng_jp.projects_dir / "N0052"
+    n_del.mkdir(parents=True, exist_ok=True)
+    (n_del / "step3_architecture.txt").write_text(short_outline_jp, encoding="utf-8")
+    (n_del / ".deleted_by_user").write_text("1", encoding="utf-8")
+
+    assert find_script_jp(n50_dir, "N0050") is None
+    scan_jp = scan_outlines_jp(cs_jp.projects_dir)
+    n50_rows = [r for r in scan_jp if r["ma_id"] == "N0050"]
+    assert len(n50_rows) == 1 and n50_rows[0]["kind"] == "new_outline"
+    assert all(r["ma_id"] != "N0052" for r in scan_jp)
+
+    sum_jp = client.get("/api/cluster/summary", headers={"X-Studio-Channel": "nhat_drama"}).json()
+    assert sum_jp["new_outlines_count"] == 1
+    assert sum_jp["total_scripts"] == 0
+    assert any(it["ma_id"] == "N0050" for it in sum_jp["outline_items"])
+
+    # API /api/cluster/check-outlines không được báo lỗi "Chưa có Dàn Ý mới"
+    monkeypatch.setattr(cs_jp, "run_check_outlines_sync", lambda **_kw: collections.defaultdict(int, {"tong_dan_y_moi": 1, "so_dat": 1, "so_dan_y_dat": 1}))
+    r_chk_jp = client.post("/api/cluster/check-outlines", headers={"X-Studio-Channel": "nhat_drama"}, json={})
+    assert r_chk_jp.status_code == 200, r_chk_jp.text
+    assert r_chk_jp.json().get("ok") is True
+    for _ in range(40):
+        if not cs_jp.state.get("running"):
+            break
+        _time.sleep(0.05)
+
+    # Khi có kịch bản tiếng Nhật thực sự -> find_script_jp nhận đúng file và chuyển sang existing_script
+    n51_dir = eng_jp.projects_dir / "N0051"
+    n51_dir.mkdir(parents=True, exist_ok=True)
+    (n51_dir / "step3_architecture.txt").write_text(short_outline_jp, encoding="utf-8")
+    (n51_dir / "FULL_SCRIPT.txt").write_text(
+        "定年を迎えた父が銀行通帳と家族の嘘に向き合い静かに真実を明かす長編物語。" * 60,
+        encoding="utf-8",
+    )
+    assert find_script_jp(n51_dir, "N0051") is not None
+    scan_jp2 = scan_outlines_jp(cs_jp.projects_dir)
+    n51_row = next(r for r in scan_jp2 if r["ma_id"] == "N0051")
+    assert n51_row["kind"] == "existing_script"
+
+    # --- 2) ÔNG GIÀ MEXICO: Dàn ý ngắn (~750B < 1.5KB) + file handoff dài (>= 2.5KB) ---
+    ctx_mx = app.state.contexts["padre_mx"]
+    eng_mx = ctx_mx["adas_engine"]
+    cs_mx = ctx_mx["cluster_service"]
+
+    mx50_dir = eng_mx.projects_dir / "MX0050"
+    mx50_dir.mkdir(parents=True, exist_ok=True)
+    short_outline_mx = "CANON_TABLE\nPART 1-7\n" + ("Resumen breve de conflicto familiar en Guadalajara. " * 14)
+    assert 500 <= len(short_outline_mx.encode("utf-8")) < 1500
+    (mx50_dir / "step3_architecture.txt").write_text(short_outline_mx, encoding="utf-8")
+    (mx50_dir / "title_handoff_22_fields.txt").write_text("MX HANDOFF RECORD: " * 180, encoding="utf-8")
+    (mx50_dir / "bao_cao_abc.txt").write_text("MX REPORT LOG: " * 180, encoding="utf-8")
+
+    assert find_script_mx(mx50_dir, "MX0050") is None
+    scan_mx = scan_outlines_mx(cs_mx.projects_dir)
+    mx50_rows = [r for r in scan_mx if r["ma_id"] == "MX0050"]
+    assert len(mx50_rows) == 1 and mx50_rows[0]["kind"] == "new_outline"
+
+    sum_mx2 = client.get("/api/cluster/summary", headers={"X-Studio-Channel": "padre_mx"}).json()
+    assert sum_mx2["new_outlines_count"] == 1
+    assert sum_mx2["total_scripts"] == 0
+    assert any(it["ma_id"] == "MX0050" for it in sum_mx2["outline_items"])
+
+    monkeypatch.setattr(cs_mx, "run_check_outlines_sync", lambda **_kw: collections.defaultdict(int, {"tong_dan_y_moi": 1, "so_dan_y_dat": 1, "so_dan_y_trung": 0}))
+    r_chk_mx = client.post("/api/cluster/check-outlines", headers={"X-Studio-Channel": "padre_mx"}, json={})
+    assert r_chk_mx.status_code == 200, r_chk_mx.text
+    assert r_chk_mx.json().get("ok") is True
+    for _ in range(40):
+        if not cs_mx.state.get("running"):
+            break
+        _time.sleep(0.05)
+

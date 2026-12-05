@@ -2048,7 +2048,7 @@ class ADASScriptEngine:
         has_partial = len(prog["done_parts"]) > 0 and not has_sc
         has_mp4, mp4_f, mp4_reason = self.has_valid_video_mp4_on_disk(mid, sc_chars=sc_chars if has_sc else partial_chars)
         step3_f_rec = eff_dir / "step3_architecture.txt"
-        has_s3 = step3_f_rec.exists() and step3_f_rec.stat().st_size > 2500
+        has_s3 = step3_f_rec.exists() and step3_f_rec.stat().st_size >= 500
 
         info_file = eff_dir / "idea_info.json"
         if not info_file.exists():
@@ -2398,7 +2398,7 @@ class ADASScriptEngine:
                     item_changed = True
 
                 step3_f_chk = p_dir / "step3_architecture.txt"
-                has_outline_now = bool(has_sc or (step3_f_chk.exists() and step3_f_chk.stat().st_size > 2500))
+                has_outline_now = bool(has_sc or (step3_f_chk.exists() and step3_f_chk.stat().st_size >= 500))
                 if it.get("has_outline") != has_outline_now:
                     it["has_outline"] = has_outline_now
                     changed = True
@@ -2488,7 +2488,7 @@ class ADASScriptEngine:
                 elif not has_sc and not has_mp4 and done_cnt == 0 and not self._is_project_busy(mid):
                     # Tự động dọn trạng thái RUNNING / ERROR bị treo từ phiên cũ hoặc đồng bộ Dàn Ý đã xong khi mã không bận
                     step3_f = p_dir / "step3_architecture.txt"
-                    has_s3 = step3_f.exists() and step3_f.stat().st_size > 2500
+                    has_s3 = step3_f.exists() and step3_f.stat().st_size >= 500
                     has_s2 = step2_f.exists() and step2_f.stat().st_size > 2500
                     if has_s3 and curr_st in ("", "SAVED", "SAVED_READY", "RUNNING", "ERROR", "OUTLINE_DONE"):
                         req_app = bool(it.get("needs_manual_approval") and it.get("approved_for_script") is not True)

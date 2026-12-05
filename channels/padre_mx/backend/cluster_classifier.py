@@ -98,13 +98,19 @@ def _find_script_file(proj_dir: Path, ma_id: str) -> Optional[Path]:
         )
         if kb_files:
             return kb_files[0]
-    ignored_prefixes = ("step2", "step3", "step4", "step5", "00_", "seo", "part_a", "part_b", "part_c", "_")
+    ignored_prefixes = (
+        "step2", "step3", "step4", "step5", "step6",
+        "00_", "seo", "part_a", "part_b", "part_c",
+        "title_handoff", "title_", "blueprint", "timestamps",
+        "trang_thai", "bao_cao", "tom_tat", "_",
+    )
+    ignored_substrings = ("seo", "handoff", "outline", "prompt", "audit")
     txt_cands = [
         p
         for p in proj_dir.glob("*.txt")
         if p.is_file()
         and not p.name.lower().startswith(ignored_prefixes)
-        and "seo" not in p.name.lower()
+        and not any(tok in p.name.lower() for tok in ignored_substrings)
         and p.name.lower() not in {"outline_sha256.txt", "green_plate_version.txt", "trang_thai_dan_y.txt"}
     ]
     if txt_cands:
@@ -366,7 +372,7 @@ def scan_kho_outlines(projects_dir: Path) -> List[Dict[str, Any]]:
         return []
     out: List[Dict[str, Any]] = []
     for d in sorted(projects_dir.iterdir(), key=lambda p: p.name.lower()):
-        if not d.is_dir() or d.name.startswith((".", "_")):
+        if not d.is_dir() or d.name.startswith((".", "_")) or (d / ".deleted_by_user").exists():
             continue
         ma_id = d.name
         sc_path = _find_script_file(d, ma_id)
@@ -414,7 +420,7 @@ def scan_kho_outlines(projects_dir: Path) -> List[Dict[str, Any]]:
                     "title_es": title_es,
                 }
             )
-        elif s3_path.exists() and s3_path.stat().st_size > 1500:
+        elif s3_path.exists() and s3_path.stat().st_size >= 500:
             s3_text = s3_path.read_text(encoding="utf-8-sig", errors="ignore")
             sha = _sha256_text(s3_text)
             fp_path = d / OUTLINE_FINGERPRINT_FILE
