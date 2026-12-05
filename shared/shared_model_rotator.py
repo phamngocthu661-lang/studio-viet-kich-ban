@@ -198,6 +198,7 @@ class ModelRotator:
         self._latency_sec: Dict[str, float] = {}
         self._prefix_fail_streak: Dict[str, int] = {}
         self._prefix_soft_cool_until: Dict[str, float] = {}
+        self._model_fail_streak: Dict[str, int] = {}
         self.active_model: str = ""
         self.last_rotation_note: str = ""
 
@@ -211,6 +212,7 @@ class ModelRotator:
             self._latency_sec.clear()
             self._prefix_fail_streak.clear()
             self._prefix_soft_cool_until.clear()
+            self._model_fail_streak.clear()
             self.active_model = ""
             self.last_rotation_note = ""
 
@@ -261,6 +263,7 @@ class ModelRotator:
         with self._lock:
             self._cooldown_until.pop(model, None)
             self._cooldown_reason.pop(model, None)
+            self._model_fail_streak.pop(model, None)
             self._healthy_at[model] = now
             if latency_sec > 0:
                 prev_lat = self._latency_sec.get(model)
@@ -288,6 +291,12 @@ class ModelRotator:
             return kind, cd_sec, is_model_spec
         now = time.time()
         with self._lock:
+            m_streak = self._model_fail_streak.get(model, 0) + 1
+            self._model_fail_streak[model] = m_streak
+            if kind == "quota_429" and m_streak >= 2:
+                # Tăng dần thời gian nghỉ khi model hết hạn mức liên tiếp (5p -> 10p -> 20p -> 30p)
+                # tránh cứ mỗi 5 phút lại mất ~30s thử lại chùm model đã cạn quota trong batch dài.
+                cd_sec = min(1800.0, cd_sec * (2 ** min(m_streak - 1, 3)))
             self._cooldown_until[model] = now + cd_sec
             self._cooldown_reason[model] = f"{kind} ({int(round(cd_sec))}s)"
             self._healthy_at.pop(model, None)
@@ -516,6 +525,15 @@ def format_active_engine_label(
         return ("9router", f"9router [{active}{extra}]")
     except Exception:
         return ("9router", "9router")
+
+
+def format_progress_eta(done: int, total: int, elapsed_sec: float) -> str:
+    """Định dạng phần trăm hoàn thành và ước tính thời gian còn lại (ETA) cho thanh tiến độ."""
+    if done <= 0 or total <= done or elapsed_sec < 2.0:
+        return ""
+    rem_sec = max(1, int(round((elapsed_sec / done) * (total - done))))
+    mins, secs = divmod(rem_sec, 60)
+    return f" · còn ~{mins}p{secs:02d}s" if mins >= 1 else f" · còn ~{secs}s"
 
 
 def clear_all_model_rotators() -> None:

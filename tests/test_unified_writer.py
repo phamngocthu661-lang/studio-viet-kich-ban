@@ -1578,5 +1578,91 @@ def test_smart_model_auto_selection_rotation_and_web_fallback(isolated_writer_en
         mr.clear_all_model_rotators()
 
 
+def test_cluster_progress_and_logger_cluster_category(isolated_writer_env, monkeypatch):
+    """Đảm bảo category CLUSTER không bị nuốt log, progress nhảy từng bài >22%, và cooldown backoff 429 hoạt động."""
+    import time as _t
+    from shared import shared_model_rotator as mr
+    from channels.nhat_drama.backend import logger_service as nd_log
+    from channels.padre_mx.backend import logger_service as mx_log
+
+    # 1) Category CLUSTER phải giữ nguyên nội dung thật ở cả 2 kênh
+    for lmod in (nd_log, mx_log):
+        msg, cat = lmod._normalize_cat_and_msg("CLUSTER", "🔄 Tự động xoay model thành công")
+        assert cat == "CLUSTER"
+        assert msg == "🔄 Tự động xoay model thành công"
+
+    # 2) Exponential backoff khi cùng 1 model gặp quota_429 liên tiếp
+    rot = mr.ModelRotator("http://backoff-test.local:20128/v1")
+    _, cd1, _ = rot.record_failure("gemini/gemini-3.6-flash", "HTTP 429 quota exceeded")
+    _, cd2, _ = rot.record_failure("gemini/gemini-3.6-flash", "HTTP 429 quota exceeded")
+    _, cd3, _ = rot.record_failure("gemini/gemini-3.6-flash", "HTTP 429 quota exceeded")
+    assert 299.0 <= cd1 <= 301.0
+    assert 599.0 <= cd2 <= 601.0
+    assert 1199.0 <= cd3 <= 1201.0
+    rot.record_success("gemini/gemini-3.6-flash", 0.5)
+    _, cd_after, _ = rot.record_failure("gemini/gemini-3.6-flash", "HTTP 429 quota exceeded")
+    assert 299.0 <= cd_after <= 301.0
+
+    # 3) _parallel gọi on_done ngay theo as_completed & giữ nguyên thứ tự trả về
+    app, _client, tmp_path = isolated_writer_env
+    cs = app.state.contexts["nhat_drama"]["cluster_service"]
+    ss = cs.story_service
+    done_order = []
+
+    def _slow_first():
+        _t.sleep(0.12)
+        return "FIRST"
+
+    def _fast_second():
+        return "SECOND"
+
+    res = ss._parallel(
+        [_slow_first, _fast_second],
+        workers=2,
+        on_done=lambda d, tot, val: done_order.append((d, tot, val)),
+    )
+    assert res == ["FIRST", "SECOND"]
+    assert done_order[0][2] == "SECOND"
+    assert len(done_order) == 2
+
+    # 4) _ensure_outline_and_ref_fingerprints phải cập nhật progress tăng dần 22 -> 31 theo từng dàn ý
+    items = []
+    for idx in range(4):
+        d = tmp_path / f"ol_{idx}"
+        d.mkdir(parents=True, exist_ok=True)
+        src = d / f"outline_{idx}.txt"
+        src.write_text(f"Noi dung dan y so {idx}", encoding="utf-8")
+        items.append({
+            "ma_id": f"N000{idx}",
+            "kind": "new_outline",
+            "dir": str(d),
+            "source_path": str(src),
+            "title_ja": f"Title {idx}",
+            "has_fingerprint": False,
+        })
+
+    prog_trace = []
+    orig_set = cs._set
+
+    def _spy_set(**kwargs):
+        if "progress" in kwargs:
+            prog_trace.append((kwargs["progress"], kwargs.get("message", "")))
+        return orig_set(**kwargs)
+
+    monkeypatch.setattr(cs, "_set", _spy_set)
+    monkeypatch.setattr(
+        cs,
+        "_extract_outline_fingerprint",
+        lambda ma_id, txt, title_ja="", force=False, use_nine_router=True: {"D1": ma_id},
+    )
+    fps = cs._ensure_outline_and_ref_fingerprints(items, use_nine_router=False)
+    assert len(fps) == 4
+    nums = [p for p, _ in prog_trace]
+    assert nums[0] == 22
+    assert nums[-1] == 31
+    assert len(set(nums)) >= 4, f"Progress bị đứng im: {prog_trace}"
+
+
+
 
 

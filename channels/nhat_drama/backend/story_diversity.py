@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -878,11 +878,35 @@ class StoryDiversityService:
                 time.sleep(5 * attempt)
         raise RuntimeError(f"{job} thất bại sau 4 lần: {last}")
 
-    def _parallel(self, jobs: List[Callable[[], Any]], workers: int = 6) -> List[Any]:
+    def _parallel(
+        self,
+        jobs: List[Callable[[], Any]],
+        workers: int = 6,
+        on_done: Optional[Callable[[int, int, Any], None]] = None,
+    ) -> List[Any]:
         if not jobs:
             return []
-        with ThreadPoolExecutor(max_workers=min(workers, len(jobs))) as ex:
-            return [f.result() for f in [ex.submit(j) for j in jobs]]
+        total = len(jobs)
+        results: List[Any] = [None] * total
+        done = 0
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, total))) as ex:
+            fut_to_idx = {ex.submit(j): idx for idx, j in enumerate(jobs)}
+            try:
+                for fut in as_completed(fut_to_idx):
+                    idx = fut_to_idx[fut]
+                    res = fut.result()
+                    results[idx] = res
+                    done += 1
+                    if on_done is not None:
+                        try:
+                            on_done(done, total, res)
+                        except Exception:
+                            pass
+            except BaseException:
+                for f in fut_to_idx:
+                    f.cancel()
+                raise
+        return results
 
     # ------------------------------------------------------- nhập truyện cũ
     def import_legacy(self) -> int:

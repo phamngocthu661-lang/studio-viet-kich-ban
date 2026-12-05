@@ -1,6 +1,6 @@
 {
-  "version": "V2.3.0-UNIFIED",
-  "build_number": 221,
+  "version": "V2.3.1-UNIFIED",
+  "build_number": 222,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 21:37",
-  "changelog": "Tu dong chon model song, xoay model lien mach khi het quota/loi 403-429 va tu noi tiep 5 Nick ChatGPT Web ca 2 kenh"
+  "released_at": "2026-12-05 22:11",
+  "changelog": "Sua loi hien log CLUSTER mat noi dung, mo khoa thanh tien do % muot theo tung dan y (>=22%) kem ETA va giam delay thu lai model het quota 429"
 }

@@ -73,7 +73,10 @@ class SystemLogger:
                     last_ts = ln[1:20]
                     last_level = "ERROR" if "[ERROR]" in ln or "❌" in ln else ("WARN" if "[WARN]" in ln or "⚠️" in ln else "INFO")
                     last_cat = "SYSTEM"
-                    for c_candidate in ("SCRIPT", "VOICE", "RENDER", "CHROME", "SERVER", "STOCK"):
+                    for c_candidate in (
+                        "SCRIPT", "VOICE", "RENDER", "CHROME", "SERVER", "STOCK",
+                        "CLUSTER", "DEDUP", "9ROUTER", "AUDIT", "IMAGE", "SEO",
+                    ):
                         if f"[{c_candidate}]" in ln:
                             last_cat = c_candidate
                             break
@@ -235,7 +238,10 @@ class SystemLogger:
         }
 
 
-_KNOWN_CATEGORIES = {"SYSTEM", "SERVER", "STARTUP", "SCRIPT", "VIDEO", "VOICE", "RENDER", "STOCK", "CHROME"}
+_KNOWN_CATEGORIES = {
+    "SYSTEM", "SERVER", "STARTUP", "SCRIPT", "VIDEO", "VOICE", "RENDER", "STOCK", "CHROME",
+    "CLUSTER", "DEDUP", "9ROUTER", "AUDIT", "IMAGE", "SEO",
+}
 
 
 def _normalize_cat_and_msg(arg1: str, arg2: str = "SYSTEM") -> tuple[str, str]:

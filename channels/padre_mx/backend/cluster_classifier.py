@@ -815,17 +815,27 @@ class ClusterClassifierService:
         if todo:
             self._ensure_ai_provider_ready(use_nine_router)
             workers = nr.load_nine_router_config(self.root_dir)["workers"] if use_nine_router else 5
-            eng_lbl = "9router" if use_nine_router else "5 Nick ChatGPT Web"
-            self._set(message=f"{eng_lbl} đang rút trích dấu vân tay 10 trục + Xương sống cho {len(todo)} kịch bản...", progress=15)
+            _, init_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
+            self._set(message=f"{init_eng} đang rút trích dấu vân tay 10 trục + Xương sống cho {len(todo)} kịch bản...", progress=15)
+            t_fp = time.time()
 
             def _ext(it: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
+                if self.should_stop:
+                    raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
                 text = Path(it["script_path"]).read_text(encoding="utf-8-sig", errors="ignore")
                 return it["ma_id"], self.story_service._fingerprint(
                     it["ma_id"], text, use_nine_router=use_nine_router, force=force_rescore_all
                 )
 
-            for mid, fp in self.story_service._parallel([lambda x=x: _ext(x) for x in todo], workers=workers):
-                fps[mid] = fp
+            def _on_fp_done(done: int, total: int, item_res: Tuple[str, Dict[str, str]]) -> None:
+                mid_d, fp_d = item_res
+                fps[mid_d] = fp_d
+                _, cur_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
+                eta = mr.format_progress_eta(done, total, time.time() - t_fp)
+                pct = 15 + int(9.0 * done / max(1, total))
+                self._set(message=f"Đang rút vân tay KB {done}/{total}{eta} | {cur_eng}...", progress=pct)
+
+            self.story_service._parallel([lambda x=x: _ext(x) for x in todo], workers=workers, on_done=_on_fp_done)
         return fps
 
     def _score_missing_pairs(
@@ -879,9 +889,9 @@ class ClusterClassifierService:
         total_jobs = len(jobs)
         self._set(message=f"Đang so {len(missing_pairs)} cặp ({total_jobs} lượt, batch={eff_batch}) bằng {eng_name}...", progress=45)
         first: Dict[Tuple[str, str], float] = {}
-        done_jobs = 0
-        for res in self.story_service._parallel(jobs, workers=workers):
-            done_jobs += 1
+        t_pair = time.time()
+
+        def _on_pair_done(done_jobs: int, tot_jobs: int, res: Dict[Tuple[str, str], float]) -> None:
             first.update(res)
             cur_prov, cur_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
             cur_model = str(nr.get_rotator_status(self.root_dir).get("active_model") or model_id) if cur_prov == "9router" else "chatgpt_web"
@@ -890,17 +900,26 @@ class ClusterClassifierService:
                 det = details_all.get(tuple(sorted((ma, mb))))
                 cache[pk] = df.build_pair_cache_record(pct, provider=cur_prov, model_id=cur_model, detail=det, lan_1=pct)
             saver(cache)
-            if done_jobs == total_jobs or done_jobs % max(1, total_jobs // 10) == 0:
-                pct_prog = 45 + int(30.0 * done_jobs / max(1, total_jobs))
-                self._set(message=f"Đang so {done_jobs}/{total_jobs} lượt ({len(first)}/{len(missing_pairs)} cặp) bằng {cur_eng}...", progress=pct_prog)
+            eta = mr.format_progress_eta(done_jobs, tot_jobs, time.time() - t_pair)
+            pct_prog = 45 + int(30.0 * done_jobs / max(1, tot_jobs))
+            self._set(
+                message=f"Đang so {done_jobs}/{tot_jobs} lượt ({len(first)}/{len(missing_pairs)} cặp){eta} | {cur_eng}...",
+                progress=pct_prog,
+            )
+
+        self.story_service._parallel(jobs, workers=workers, on_done=_on_pair_done)
         high = [p for p, v in first.items() if v >= recheck_from]
         if high and not self.should_stop:
             _, eng_name = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
             self._set(message=f"Chấm lại lần 2 cho {len(high)} cặp >= {recheck_from:.0f}% bằng {eng_name}...", progress=78)
             second: Dict[Tuple[str, str], float] = {}
             details_re: Dict[Tuple[str, str], Dict[str, Any]] = {}
+            t_re = time.time()
+
             def _make_re(p):
                 def _run_re():
+                    if self.should_stop:
+                        raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
                     local_det: Dict[Tuple[str, str], Dict[str, Any]] = {}
                     res = self.story_service._judge_blocks(
                         p[1], [p[0]], formatted, f"2_{p[0]}", out_dir,
@@ -912,8 +931,15 @@ class ClusterClassifierService:
                         details_re.update(local_det)
                     return res
                 return _run_re
-            for res in self.story_service._parallel([_make_re(p) for p in high], workers=workers):
+
+            def _on_re_done(done_re: int, tot_re: int, res: Dict[Tuple[str, str], float]) -> None:
                 second.update(res)
+                _, cur_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
+                eta = mr.format_progress_eta(done_re, tot_re, time.time() - t_re)
+                pct_re = 78 + int(12.0 * done_re / max(1, tot_re))
+                self._set(message=f"Chấm lại lần 2: {done_re}/{tot_re} cặp{eta} | {cur_eng}...", progress=pct_re)
+
+            self.story_service._parallel([_make_re(p) for p in high], workers=workers, on_done=_on_re_done)
             first_sorted = {tuple(sorted(k)): v for k, v in first.items()}
             for p, v2 in second.items():
                 sp = tuple(sorted(p))
@@ -1391,17 +1417,28 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             ]
             if need_ol:
                 self._ensure_ai_provider_ready(use_nr)
-                eng_lbl = "9router" if use_nr else "5 Nick ChatGPT Web"
-                self._set(message=f"{eng_lbl} đang đọc {len(need_ol)} Dàn Ý mới...", progress=15)
+                _, init_eng_ol = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nr)
+                self._set(message=f"{init_eng_ol} đang đọc {len(need_ol)} Dàn Ý mới...", progress=25)
             for x in new_outlines:
                 if x not in need_ol:
                     fps[x["ma_id"]] = self._extract_outline_fingerprint(x, force=False, use_nine_router=use_nr)
             if need_ol:
-                for mid, fp in self.story_service._parallel(
-                    [lambda x=x: (x["ma_id"], self._extract_outline_fingerprint(x, force=force_rescore_all, use_nine_router=use_nr)) for x in need_ol],
-                    workers=workers,
-                ):
-                    fps[mid] = fp
+                t_ol = time.time()
+
+                def _ol_job(it: Dict[str, Any]) -> Tuple[str, Dict[str, str]]:
+                    if self.should_stop:
+                        raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
+                    return it["ma_id"], self._extract_outline_fingerprint(it, force=force_rescore_all, use_nine_router=use_nr)
+
+                def _on_ol_done(done: int, total: int, item_res: Tuple[str, Dict[str, str]]) -> None:
+                    mid_d, fp_d = item_res
+                    fps[mid_d] = fp_d
+                    _, cur_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nr)
+                    eta = mr.format_progress_eta(done, total, time.time() - t_ol)
+                    pct = 25 + int(9.0 * done / max(1, total))
+                    self._set(message=f"Đang rút vân tay Dàn Ý {done}/{total}{eta} | {cur_eng}...", progress=pct)
+
+                self.story_service._parallel([lambda x=x: _ol_job(x) for x in need_ol], workers=workers, on_done=_on_ol_done)
 
             missing, prefilter_stats = df.select_candidate_pairs(
                 query_items=new_outlines,
