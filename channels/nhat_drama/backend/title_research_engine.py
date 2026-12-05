@@ -39,6 +39,7 @@ import requests
 from . import chatgpt_web_client as cgweb
 from . import nine_router_client as nr
 from .cg_project_manager import _atomic_write_json
+from shared import shared_title_project_sync as stps
 from .logger_service import log_error, log_info, log_warn
 from .story_seed_library import (
     ALL_SEED_CATEGORY_IDS,
@@ -262,6 +263,11 @@ DEFAULT_TITLE_ENGINE_CONFIG: Dict[str, Any] = {
     "use_chatgpt_web": True,
     "chatgpt_acc_id": "acc_1",
     "title_project_url": "",
+    "title_project_acc_id": "acc_1",
+    "title_projects_by_acc": {},
+    "synced_title_projects": {},
+    "auto_rotate_account": True,
+    "auto_upload_archive_on_new_project": True,
     "title_project_name": "NHAT_TIM_TIEU_DE",
     "keywords": list(DEFAULT_TOPIC_KEYWORDS),
     "seed_categories": list(ALL_SEED_CATEGORY_IDS),
@@ -1150,7 +1156,7 @@ class TitleResearchService:
             out["research_batch_size"] = max(4, min(40, int(out.get("research_batch_size", 14))))
         except Exception:
             out["research_batch_size"] = 14
-        return out
+        return stps.ensure_title_project_config_fields(out, default_acc="acc_1")
 
     def save_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -1202,6 +1208,8 @@ class TitleResearchService:
                 "use_story_cards",
                 "use_ytdlp_search",
                 "use_chatgpt_web",
+                "auto_rotate_account",
+                "auto_upload_archive_on_new_project",
             ):
                 if bkey in updates:
                     cur[bkey] = bool(updates[bkey])
@@ -1212,18 +1220,29 @@ class TitleResearchService:
                     pass
             if "seed_categories" in updates and isinstance(updates["seed_categories"], list):
                 cur["seed_categories"] = normalize_seed_categories(updates["seed_categories"])
-            if "chatgpt_acc_id" in updates:
-                acc_val = str(updates.get("chatgpt_acc_id") or "").strip()
-                if acc_val and (acc_val in cgweb.ACCOUNTS_CONFIG or re.match(r"^acc_\d+$", acc_val)):
-                    cur["chatgpt_acc_id"] = acc_val
             if "title_project_name" in updates:
                 pname = str(updates.get("title_project_name") or "").strip()[:80]
                 if pname:
                     cur["title_project_name"] = pname
-            if "title_project_url" in updates:
-                purl = str(updates.get("title_project_url") or "").strip().split("#")[0].split("?")[0].rstrip("/")
-                if not purl or self._is_valid_cg_project_url(purl):
-                    cur["title_project_url"] = purl
+            if "synced_title_projects" in updates and isinstance(updates.get("synced_title_projects"), dict):
+                cur["synced_title_projects"] = dict(updates["synced_title_projects"])
+            if "title_project_acc_id" in updates:
+                cur["title_project_acc_id"] = str(updates.get("title_project_acc_id") or "").strip()
+            # Xử lý đổi nick + map project URL theo từng tài khoản (tránh giữ URL của nick cũ)
+            proj_updates: Dict[str, Any] = {}
+            for pk in ("chatgpt_acc_id", "title_project_url", "title_projects_by_acc", "auto_rotate_account", "auto_upload_archive_on_new_project"):
+                if pk in updates:
+                    if pk == "chatgpt_acc_id":
+                        acc_val = str(updates.get("chatgpt_acc_id") or "").strip()
+                        if acc_val and (acc_val in cgweb.ACCOUNTS_CONFIG or re.match(r"^acc_\d+$", acc_val)):
+                            proj_updates[pk] = acc_val
+                    elif pk == "title_project_url":
+                        purl = stps.normalize_project_url(updates.get("title_project_url"))
+                        if not purl or self._is_valid_cg_project_url(purl):
+                            proj_updates[pk] = purl
+                    else:
+                        proj_updates[pk] = updates[pk]
+            cur = stps.apply_title_project_config_updates(cur, proj_updates)
             if "keywords" in updates and isinstance(updates["keywords"], list):
                 cur["keywords"] = [str(x).strip() for x in updates["keywords"] if str(x).strip()]
             if "competitor_channels" in updates and isinstance(updates["competitor_channels"], list):
@@ -1250,83 +1269,48 @@ class TitleResearchService:
         project_name: Optional[str] = None,
         force_new: bool = False,
         existing_session: Optional[Any] = None,
+        sync_archive: Optional[bool] = None,
+        force_sync_archive: bool = False,
+        auto_rotate: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Đảm bảo đã có 1 Project ChatGPT Web riêng biệt (chế độ `Project-only`) chuyên dùng
-        cho Tìm kiếm & Tạo tiêu đề (`NHAT_TIM_TIEU_DE`), KHÔNG đụng chung `chatgpt_projects_registry.json`
-        của nhóm viết kịch bản (`KB_N1_Tab*`).
+        cho Tìm kiếm & Tạo tiêu đề (`NHAT_TIM_TIEU_DE`), gắn theo từng tài khoản, tự động
+        xoay sang nick còn đăng nhập nếu nick cũ hết hạn và tự động nạp bảng tiêu đề đã lưu ở máy.
         """
-        cfg = self.get_config()
-        target_acc = str(acc_id or cfg.get("chatgpt_acc_id") or "acc_1").strip() or "acc_1"
-        proj_name = str(project_name or cfg.get("title_project_name") or "NHAT_TIM_TIEU_DE").strip()[:80] or "NHAT_TIM_TIEU_DE"
-        saved_url = "" if force_new else str(cfg.get("title_project_url") or "").strip()
-
-        if saved_url and self._is_valid_cg_project_url(saved_url):
-            if existing_session is not None and hasattr(existing_session, "set_project_url"):
-                existing_session.set_project_url(saved_url)
-            return {
-                "ok": True,
-                "created": False,
-                "acc_id": target_acc,
-                "project_url": saved_url,
-                "project_name": proj_name,
-                "memory_mode": "project-only",
-            }
-
-        self._set_state(
-            message=f"Đang kiểm tra Chrome ({target_acc}) & khởi tạo Project-only riêng '{proj_name}' trên ChatGPT...",
+        return stps.ensure_title_project_for_service(
+            self,
+            cgweb,
+            acc_id=acc_id,
+            project_name=project_name,
+            force_new=force_new,
+            existing_session=existing_session,
+            sync_archive=sync_archive,
+            force_sync_archive=force_sync_archive,
+            auto_rotate=auto_rotate,
+            channel_label="NHAT_DRAMA",
+            lang_label="JP",
+            default_project_name="NHAT_TIM_TIEU_DE",
         )
-        cgweb.ensure_chrome_debug_browser_open(
-            open_chatgpt_home=True,
-            force_bring_to_front=False,
-            acc_id=target_acc,
-            fast_if_already_open=True,
-        )
-        st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-        acc_st = st_all.get(target_acc, {})
-        if not acc_st.get("logged_in"):
-            label = acc_st.get("label") or target_acc
-            raise RuntimeError(
-                f"Tài khoản ChatGPT {label} chưa mở hoặc chưa đăng nhập trên Chrome. "
-                "Vui lòng bấm Mở Chrome & đăng nhập ChatGPT trước khi tìm/tạo tiêu đề!"
-            )
 
-        owns_session = existing_session is None
-        sess = existing_session or cgweb.ChatGPTWebSession(project_id="TITLE_RESEARCH", acc_id=target_acc)
-        try:
-            created = sess.create_project_only_on_chatgpt(
-                project_name=proj_name,
-                should_stop_cb=lambda: self._should_stop,
-            )
-            new_url = str(created.get("project_url") or "").strip()
-            if not self._is_valid_cg_project_url(new_url):
-                raise RuntimeError(f"URL Project ChatGPT tạo ra không hợp lệ: {new_url}")
-            self.save_config(
-                {
-                    "chatgpt_acc_id": target_acc,
-                    "title_project_name": proj_name,
-                    "title_project_url": new_url,
-                }
-            )
-            log_info(
-                f"[TitleEngine] Đã tạo Project-only riêng '{proj_name}': {new_url} ({target_acc})",
-                category="CHROME",
-            )
-            return {
-                "ok": True,
-                "created": True,
-                "acc_id": target_acc,
-                "project_url": new_url,
-                "project_name": proj_name,
-                "cg_project_id": created.get("cg_project_id", ""),
-                "memory_mode": "project-only",
-            }
-        finally:
-            if owns_session:
-                try:
-                    sess.close_session_tab(keep_open=False)
-                except Exception:
-                    pass
+    def sync_archive_to_title_project(
+        self,
+        *,
+        acc_id: Optional[str] = None,
+        project_name: Optional[str] = None,
+        force_new_project: bool = False,
+    ) -> Dict[str, Any]:
+        """Xuất và tải thủ công bảng tiêu đề đã lưu ở máy lên Project ChatGPT hiện tại (hoặc tạo Project mới)."""
+        return stps.sync_archive_to_title_project_for_service(
+            self,
+            cgweb,
+            acc_id=acc_id,
+            project_name=project_name,
+            force_new_project=force_new_project,
+            channel_label="NHAT_DRAMA",
+            lang_label="JP",
+            default_project_name="NHAT_TIM_TIEU_DE",
+        )
 
     def _ask_title_ai(
         self,
@@ -1340,55 +1324,24 @@ class TitleResearchService:
         temperature: float = 0.45,
     ) -> str:
         """
-        Gửi prompt qua Project ChatGPT Web riêng biệt (`NHAT_TIM_TIEU_DE`) theo mặc định.
-        Chỉ gọi `9router` nếu `use_chatgpt_web=False` được chỉ định rõ trong cấu hình.
+        Gửi prompt qua Project ChatGPT Web riêng biệt (`NHAT_TIM_TIEU_DE`) có tự động xoay Nick +
+        tải bảng tiêu đề đã lưu lên Project mới nếu Nick cũ hết hạn / Rate Limit / Project lỗi.
         """
-        cfg = self.get_config()
-        use_cg = cfg.get("use_chatgpt_web", True) if use_chatgpt_web is None else bool(use_chatgpt_web)
-        if not use_cg:
-            nr_cfg = nr.load_nine_router_config(self.root_dir)
-            nr_cfg["timeout_sec"] = max(240, int(nr_cfg.get("timeout_sec") or 180))
-            return nr.chat_completion(
-                prompt,
-                root_dir=self.root_dir,
-                config=nr_cfg,
-                temperature=temperature,
-                max_retries=3,
-                should_stop_cb=lambda: self._should_stop,
-            )
-
-        target_acc = str(acc_id or cfg.get("chatgpt_acc_id") or "acc_1").strip() or "acc_1"
-        owns_session = cg_session is None
-        sess = cg_session or cgweb.ChatGPTWebSession(
-            project_id="TITLE_RESEARCH",
-            acc_id=target_acc,
-            cg_project_url=str(cfg.get("title_project_url") or "").strip() or None,
+        return stps.ask_title_ai_with_auto_failover(
+            self,
+            cgweb,
+            nr,
+            prompt,
+            step_label=step_label,
+            cg_session=cg_session,
+            use_chatgpt_web=use_chatgpt_web,
+            acc_id=acc_id,
+            timeout_sec=timeout_sec,
+            temperature=temperature,
+            channel_label="NHAT_DRAMA",
+            lang_label="JP",
+            default_project_name="NHAT_TIM_TIEU_DE",
         )
-        try:
-            proj_info = self.ensure_title_project(
-                acc_id=target_acc,
-                project_name=cfg.get("title_project_name"),
-                existing_session=sess,
-            )
-            proj_url = proj_info["project_url"]
-            if hasattr(sess, "set_project_url"):
-                sess.set_project_url(proj_url)
-            if not sess.start_fresh_chat(step_name=step_label, lock_thinking_medium=True):
-                raise RuntimeError(f"Không mở được đoạn chat mới trong Project ChatGPT '{proj_url}' ({step_label}).")
-            return sess.send_prompt_and_wait(
-                prompt,
-                step_label=step_label,
-                timeout_sec=timeout_sec,
-                progress_cb=lambda msg, _pct: self._set_state(message=f"[{step_label}] {msg}"),
-                should_stop_cb=lambda: self._should_stop,
-                lock_thinking_medium=True,
-            )
-        finally:
-            if owns_session:
-                try:
-                    sess.close_session_tab(keep_open=False)
-                except Exception:
-                    pass
 
     def _load_archive(self) -> Dict[str, Any]:
         default_arch: Dict[str, Any] = {
@@ -2021,13 +1974,14 @@ Sinh 6–8 mechanisms M01..M08 đa dạng (tránh sáo rỗng CEO/tỷ phú/phé
                     active_sess = cgweb.ChatGPTWebSession(
                         project_id="TITLE_RESEARCH",
                         acc_id=target_acc,
-                        cg_project_url=str(cfg.get("title_project_url") or "").strip() or None,
+                        cg_project_url=stps.resolve_project_url_for_account(cfg, target_acc) or None,
                     )
-                self.ensure_title_project(
+                proj_info = self.ensure_title_project(
                     acc_id=target_acc,
                     project_name=cfg.get("title_project_name"),
                     existing_session=active_sess,
                 )
+                target_acc = str(proj_info.get("acc_id") or target_acc)
 
             rot_desc = f"{len(kw_list)}/{len(raw_kw_pool)} từ khóa xoay vòng đa ngách" if rot_meta.get("rotated") else f"{len(kw_list)} từ khóa"
             self._set_state(step="RESEARCH — Quét Autocomplete Nhật (hl=ja&gl=jp)", progress=10, message=f"Đang lấy gợi ý YouTube Autocomplete JP ({rot_desc})...")
@@ -3630,7 +3584,7 @@ Trả DUY NHẤT JSON dạng `{{"items": [ ... ]}}` với đủ {len(items)} ph�
             active_sess = cgweb.ChatGPTWebSession(
                 project_id="TITLE_RESEARCH",
                 acc_id=target_acc,
-                cg_project_url=str(cfg.get("title_project_url") or "").strip() or None,
+                cg_project_url=stps.resolve_project_url_for_account(cfg, target_acc) or None,
             )
 
         try:
@@ -3640,11 +3594,12 @@ Trả DUY NHẤT JSON dạng `{{"items": [ ... ]}}` với đủ {len(items)} ph�
                     progress=3,
                     message=f"Đang kiểm tra {target_acc} & mở Project-only '{cfg.get('title_project_name', 'NHAT_TIM_TIEU_DE')}'...",
                 )
-                self.ensure_title_project(
+                proj_info = self.ensure_title_project(
                     acc_id=target_acc,
                     project_name=cfg.get("title_project_name"),
                     existing_session=active_sess,
                 )
+                target_acc = str(proj_info.get("acc_id") or target_acc)
 
             self._set_state(step="SYNC — Đồng bộ kho Kịch bản & Dàn ý hiện có", progress=5, message="Đang đồng bộ tiêu đề cũ từ projects_kho & KHO_PHAN_LOAI...")
             self.sync_existing_projects_and_kho()

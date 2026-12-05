@@ -195,6 +195,8 @@ class TitleEngineConfigReq(BaseModel):
     chatgpt_acc_id: Optional[str] = None
     title_project_name: Optional[str] = None
     title_project_url: Optional[str] = None
+    auto_rotate_account: Optional[bool] = None
+    auto_upload_archive_on_new_project: Optional[bool] = None
     seed_categories: Optional[List[str]] = None
     keywords: Optional[List[str]] = None
     competitor_channels: Optional[List[str]] = None
@@ -205,6 +207,9 @@ class TitleEnsureProjectReq(BaseModel):
     acc_id: Optional[str] = None
     project_name: Optional[str] = None
     force_new: bool = False
+    sync_archive: Optional[bool] = None
+    force_sync_archive: bool = False
+    auto_rotate: Optional[bool] = None
 
 
 class TitleShuffleSeedsReq(BaseModel):
@@ -537,7 +542,25 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     @app.post("/api/title-engine/ensure-project")
     def api_te_ensure_proj(req: TitleEnsureProjectReq):
         try:
-            return title_engine.ensure_title_project(acc_id=req.acc_id, project_name=req.project_name, force_new=req.force_new)
+            return title_engine.ensure_title_project(
+                acc_id=req.acc_id,
+                project_name=req.project_name,
+                force_new=req.force_new,
+                sync_archive=req.sync_archive,
+                force_sync_archive=req.force_sync_archive,
+                auto_rotate=req.auto_rotate,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/title-engine/sync-project-archive")
+    def api_te_sync_proj_archive(req: Optional[TitleEnsureProjectReq] = None):
+        try:
+            return title_engine.sync_archive_to_title_project(
+                acc_id=req.acc_id if req else None,
+                project_name=req.project_name if req else None,
+                force_new_project=bool(req.force_new) if req else False,
+            )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

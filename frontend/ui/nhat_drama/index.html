@@ -563,14 +563,24 @@
               <option value="acc_5">Acc #5</option>
             </select>
             <label>Tên Project</label>
-            <input id="te-project-name" type="text" value="NHAT_TIM_TIEU_DE" style="width:175px;" placeholder="NHAT_TIM_TIEU_DE" />
-            <input id="te-project-url" type="text" style="flex:1; min-width:250px;" placeholder="URL Project-only riêng (để trống App tự tạo trên ChatGPT Web)" />
-            <button class="btn btn-sm btn-blue" id="btn-te-create-project" type="button">✨ Tạo Project Tìm Tiêu Đề Mới Ngay</button>
+            <input id="te-project-name" type="text" value="NHAT_TIM_TIEU_DE" style="width:170px;" placeholder="NHAT_TIM_TIEU_DE" />
+            <input id="te-project-url" type="text" style="flex:1; min-width:230px;" placeholder="URL Project-only riêng của Nick đang chọn (trống -> tự tạo + nạp bảng tiêu đề)" />
+            <button class="btn btn-sm btn-blue" id="btn-te-create-project" type="button">✨ Tạo Project Mới</button>
+            <button class="btn btn-sm" id="btn-te-sync-project-archive" type="button" title="Xuất toàn bộ tiêu đề đã lưu ở máy (BANG_TIEU_DE_DA_LUU.txt) và tải lên Project này">📤 Nạp Bảng Tiêu Đề Lên Project</button>
+            <span class="pill pill-yellow" id="te-project-sync-pill">Chưa nạp bảng tiêu đề</span>
           </div>
-          <div class="row" style="margin-top:6px;">
+          <div class="row" style="margin-top:6px; gap:14px; flex-wrap:wrap;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input id="te-use-chatgpt-web" type="checkbox" checked />
               <span>Dùng Project ChatGPT Web riêng để Tìm kiếm &amp; Tạo/Repair tiêu đề (&gt;= 90đ); 9router chỉ làm Check Trùng 4 tầng</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-auto-rotate-acc" type="checkbox" checked />
+              <span>🔁 Tự xoay sang Nick khác khi Nick hiện tại hết hạn / Rate Limit</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-auto-upload-archive" type="checkbox" checked />
+              <span>📤 Tự tải bảng tiêu đề đã lưu ở máy lên Project mới (1 lần/Project)</span>
             </label>
           </div>
         </div>

@@ -27,6 +27,7 @@ from shared.shared_chatgpt_profiles import (
     has_existing_chrome_data,
     resolve_shared_chatgpt_profile_dir,
 )
+from shared import shared_title_project_sync as stps
 
 # Cấu hình 5 Tài khoản ChatGPT Web dùng chung 100% cho cả 2 App & cả 2 Kênh
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -179,6 +180,7 @@ _RATE_LIMIT_PATTERNS = re.compile(
     r"you(?:['’]?ve|\s+have)?\s+hit\s+(?:your|the)(?:\s+\w+){0,3}\s+(?:limit|cap|quota)|"
     r"rate\s+limit|"
     r"usage\s+cap|"
+    r"usage\s+limit|"
     r"message\s+cap|"
     r"too\s+many\s+requests|"
     r"requests\s+too\s+quickly|"
@@ -188,6 +190,8 @@ _RATE_LIMIT_PATTERNS = re.compile(
     r"try\s+again\s+in\s+\d+\s*(?:minute|minutes|hour|hours)|"
     r"please\s+wait\s+\d+\s*(?:minute|minutes|hour|hours)\s+before|"
     r"unusual\s+activity\s+from\s+your\s+system|"
+    r"subscription\s+(?:expired|inactive|ended)|"
+    r"session\s+has\s+expired|"
     r"đã\s+đạt\s+giới\s+hạn|"
     r"vượt\s+quá\s+giới\s+hạn"
     r")",
@@ -1478,6 +1482,75 @@ class ChatGPTWebSession:
         m = re.search(r"/g/(g-p-[A-Za-z0-9_-]+|[A-Za-z0-9_-]+)", self.cg_project_url)
         return m.group(1) if m else ""
 
+    def check_project_url_accessible(
+        self,
+        project_url: Optional[str] = None,
+        navigate_first: bool = True,
+    ) -> Dict[str, Any]:
+        """Kiểm tra Project URL có còn truy cập được trên tài khoản hiện tại hay đã hết hạn / 404."""
+        target = str(project_url or self.cg_project_url or "").strip()
+        if not self.ws_url and not self.open_session_tab(force_new_chat=True, lock_thinking_medium=False):
+            return {"accessible": False, "auth_expired": True, "not_found": False, "reason": "NO_TAB"}
+        return stps.cdp_check_project_url_accessible(
+            self.ws_url,
+            target,
+            eval_js_fn=_cdp_eval_js,
+            navigate_fn=_cdp_navigate,
+            guard_url_fn=_project_guard_url,
+            navigate_first=navigate_first,
+        )
+
+    def attach_local_file_cdp(
+        self,
+        file_path: str,
+        prefer_dialog_only: bool = False,
+        timeout_sec: float = 25.0,
+    ) -> Dict[str, Any]:
+        """Đính kèm file từ ổ cứng local qua CDP `DOM.setFileInputFiles`."""
+        if not self.ws_url:
+            return {"ok": False, "error": "NO_WS_URL"}
+        with _STATE_LOCK:
+            ws_lock = _WS_LOCKS.setdefault(self.ws_url, threading.Lock())
+        return stps.cdp_attach_local_file(
+            self.ws_url,
+            file_path,
+            ws_connect_fn=ws_connect,
+            send_cmd_fn=_cdp_send_cmd,
+            eval_js_fn=_cdp_eval_js,
+            ws_lock=ws_lock,
+            real_click_fn=_cdp_real_click_target,
+            prefer_dialog_only=prefer_dialog_only,
+            timeout_sec=timeout_sec,
+        )
+
+    def attach_file_to_project_sources(
+        self,
+        file_path: str,
+        project_url: Optional[str] = None,
+        should_stop_cb: Optional[Callable[[], bool]] = None,
+    ) -> Dict[str, Any]:
+        """Tải file bảng tiêu đề lên phần Project Files / Sources của Project ChatGPT hiện tại."""
+        target = str(project_url or self.cg_project_url or "").strip()
+        if target:
+            self.set_project_url(target)
+        if not self.ws_url and not self.open_session_tab(force_new_chat=True, lock_thinking_medium=False):
+            return {"ok": False, "auth_expired": True, "not_found": False, "error": "NO_TAB"}
+        with _STATE_LOCK:
+            ws_lock = _WS_LOCKS.setdefault(self.ws_url, threading.Lock())
+        return stps.cdp_attach_file_to_project_sources(
+            self.ws_url,
+            file_path,
+            target,
+            ws_connect_fn=ws_connect,
+            send_cmd_fn=_cdp_send_cmd,
+            eval_js_fn=_cdp_eval_js,
+            navigate_fn=_cdp_navigate,
+            guard_url_fn=_project_guard_url,
+            real_click_fn=_cdp_real_click_target,
+            ws_lock=ws_lock,
+            should_stop_cb=should_stop_cb,
+        )
+
     def switch_to_another_account(self, extra_exclude: Optional[set] = None) -> bool:
         """
         Đóng tab hiện tại trên tài khoản vừa bị Limit/Lỗi và chuyển ngay phiên làm việc sang tài khoản (nick) khác đang rảnh.
@@ -2106,6 +2179,7 @@ class ChatGPTWebSession:
         done_re: Optional["re.Pattern[str]"] = None,
         stall_sec: int = 600,
         timeout: Optional[int] = None,
+        attachment_path: Optional[str] = None,
     ) -> str:
         """
         `done_re` (chỉ chế độ Thẻ truyện dùng; mặc định None = giữ nguyên cách chờ cũ): mẫu nhận diện DẤU KẾT THÚC.
@@ -2189,6 +2263,21 @@ class ChatGPTWebSession:
             # BẮT BUỘC KHÓA MODEL VIẾT Ở CHẾ ĐỘ "Thinking effort: Medium" TRƯỚC MỖI LẦN GỬI LỆNH (nếu bật)
             if lock_thinking_medium:
                 self.ensure_thinking_effort_medium()
+
+            if attachment_path and os.path.exists(str(attachment_path)):
+                att_res = self.attach_local_file_cdp(str(attachment_path))
+                if att_res.get("ok"):
+                    log_info(
+                        f"[{self.project_id}] Đã đính kèm file {att_res.get('file_name')} vào khung chat ({self.cfg['label']}).",
+                        category="CHROME",
+                        project_id=self.project_id,
+                    )
+                else:
+                    log_warn(
+                        f"[{self.project_id}] Chưa xác nhận chip đính kèm {attachment_path}: {att_res.get('error', '')}",
+                        category="CHROME",
+                        project_id=self.project_id,
+                    )
 
             # Dùng ensure_ascii=True để mã hóa an toàn tuyệt đối mọi ký tự tiếng Nhật / Việt (\uXXXX)
             escaped_prompt_json = json.dumps(prompt_text, ensure_ascii=True)
@@ -2518,7 +2607,9 @@ class ChatGPTWebSession:
                 hasNewTurn: newNodes.length > 0,
                 isStreaming: isStreaming,
                 text: latestText,
-                alertText: alertText
+                alertText: alertText,
+                href: String(window.location.href || ''),
+                bodyHead: String((document.body && document.body.innerText) || '').slice(0, 500)
             }};
         }})()
         """
@@ -2562,10 +2653,19 @@ class ChatGPTWebSession:
             is_streaming = bool(state.get("isStreaming"))
             curr_text = str(state.get("text") or "").strip()
             alert_text = str(state.get("alertText") or "").strip()
+            curr_href = str(state.get("href") or "").strip()
+            body_head = str(state.get("bodyHead") or "").strip()
 
             rl_detected = _detect_rate_limit_in_text(alert_text, 500) or (
                 _detect_rate_limit_in_text(curr_text, 600) if not is_streaming else ""
             )
+            if not rl_detected:
+                if _is_login_page_url(curr_href):
+                    rl_detected = f"Phiên đăng nhập ChatGPT đã hết hạn ({curr_href})"
+                elif alert_text and stps.is_account_or_project_expiry_error(alert_text)[0]:
+                    rl_detected = alert_text[:180]
+                elif not has_new_turn and not is_streaming and stps.is_account_or_project_expiry_error(body_head)[1] in {"AUTH_EXPIRED", "PROJECT_INACCESSIBLE"}:
+                    rl_detected = body_head[:180].replace("\n", " ")
             if rl_detected:
                 mark_account_rate_limited(
                     self.acc_id,

@@ -989,6 +989,154 @@
   }
 
   // Tab 3: Title Engine V5.2
+  let teProjectsByAccMX = {};
+  let teSyncedProjectsMX = {};
+
+  function updateTitleProjectSyncBadgeMX(explicitUrl) {
+    const pill = $("te-project-sync-pill");
+    if (!pill) return;
+    const rawUrl = (explicitUrl !== undefined ? explicitUrl : ($("te-project-url") ? $("te-project-url").value : "")).trim().replace(/\/+$/, "");
+    if (!rawUrl) {
+      pill.className = "pill warn";
+      pill.textContent = "Chưa có Project cho Nick này (sẽ tự tạo + nạp bảng tiêu đề)";
+      return;
+    }
+    const rec = teSyncedProjectsMX[rawUrl];
+    if (rec && rec.synced_at) {
+      pill.className = "pill ok";
+      pill.textContent = `✅ Đã nạp ${rec.count || 0} tiêu đề (${rec.method || "synced"}) · ${rec.synced_at}`;
+    } else {
+      pill.className = "pill warn";
+      pill.textContent = "⚠️ Project mới chưa nạp bảng tiêu đề từ máy";
+    }
+  }
+
+  function collectTitleEngineConfigMX() {
+    return {
+      default_count: Math.max(5, Math.min(150, Number(($("te-count") && $("te-count").value) || 50))),
+      raw_generate_count: Math.max(5, Math.min(150, Number(($("te-count") && $("te-count").value) || 50))),
+      score_min: Math.max(60, Math.min(98, Number(($("te-score-min") && $("te-score-min").value) || 90))),
+      dup_max: Math.max(20, Math.min(80, Number(($("te-dup-max") && $("te-dup-max").value) || 50))),
+      use_chatgpt_web: $("te-use-chatgpt-web") ? $("te-use-chatgpt-web").checked : true,
+      auto_rotate_account: $("te-auto-rotate-acc") ? $("te-auto-rotate-acc").checked : true,
+      auto_upload_archive_on_new_project: $("te-auto-upload-archive") ? $("te-auto-upload-archive").checked : true,
+      chatgpt_acc_id: $("te-cg-acc") ? ($("te-cg-acc").value || "acc_1") : "acc_1",
+      title_project_name: $("te-proj-name") ? ($("te-proj-name").value.trim() || "MEXICO_TIM_TIEU_DE") : "MEXICO_TIM_TIEU_DE",
+      title_project_url: $("te-project-url") ? $("te-project-url").value.trim() : "",
+    };
+  }
+
+  async function refreshTitleEngineConfigMX() {
+    if (!$("te-proj-name") && !$("te-cg-acc")) return;
+    try {
+      const res = await api("/api/title-engine/config");
+      const cfg = res.config || {};
+      teProjectsByAccMX = cfg.title_projects_by_acc || {};
+      teSyncedProjectsMX = cfg.synced_title_projects || {};
+      if ($("te-count") && cfg.default_count) $("te-count").value = cfg.default_count;
+      if ($("te-score-min") && cfg.score_min) $("te-score-min").value = cfg.score_min;
+      if ($("te-dup-max") && cfg.dup_max) $("te-dup-max").value = cfg.dup_max;
+      if ($("te-use-chatgpt-web")) $("te-use-chatgpt-web").checked = cfg.use_chatgpt_web !== false;
+      if ($("te-auto-rotate-acc")) $("te-auto-rotate-acc").checked = cfg.auto_rotate_account !== false;
+      if ($("te-auto-upload-archive")) $("te-auto-upload-archive").checked = cfg.auto_upload_archive_on_new_project !== false;
+      if ($("te-cg-acc") && cfg.chatgpt_acc_id) $("te-cg-acc").value = cfg.chatgpt_acc_id;
+      if ($("te-proj-name")) $("te-proj-name").value = cfg.title_project_name || "MEXICO_TIM_TIEU_DE";
+      if ($("te-project-url")) $("te-project-url").value = cfg.title_project_url || "";
+      updateTitleProjectSyncBadgeMX(cfg.title_project_url || "");
+    } catch (_) {}
+  }
+
+  if ($("te-cg-acc")) {
+    $("te-cg-acc").addEventListener("change", async () => {
+      const newAcc = $("te-cg-acc").value || "acc_1";
+      const mappedUrl = teProjectsByAccMX[newAcc] || "";
+      if ($("te-project-url")) $("te-project-url").value = mappedUrl;
+      updateTitleProjectSyncBadgeMX(mappedUrl);
+      try {
+        const res = await api("/api/title-engine/config", "POST", {
+          chatgpt_acc_id: newAcc,
+          title_project_url: mappedUrl,
+        });
+        if (res && res.config) {
+          teProjectsByAccMX = res.config.title_projects_by_acc || teProjectsByAccMX;
+          teSyncedProjectsMX = res.config.synced_title_projects || teSyncedProjectsMX;
+          if ($("te-project-url")) $("te-project-url").value = res.config.title_project_url || "";
+          updateTitleProjectSyncBadgeMX(res.config.title_project_url || "");
+        }
+      } catch (_) {}
+    });
+  }
+  if ($("te-project-url")) {
+    $("te-project-url").addEventListener("input", () => updateTitleProjectSyncBadgeMX());
+  }
+  if ($("btn-te-save-cfg")) {
+    $("btn-te-save-cfg").addEventListener("click", async () => {
+      try {
+        const res = await api("/api/title-engine/config", "POST", collectTitleEngineConfigMX());
+        if (res && res.config) {
+          teProjectsByAccMX = res.config.title_projects_by_acc || teProjectsByAccMX;
+          teSyncedProjectsMX = res.config.synced_title_projects || teSyncedProjectsMX;
+        }
+        alert("✅ Đã lưu cấu hình Tạo Tiêu Đề PADRE MX.");
+      } catch (e) { alert(e.message); }
+    });
+  }
+  if ($("btn-te-create-project")) {
+    $("btn-te-create-project").addEventListener("click", async () => {
+      const cfg = collectTitleEngineConfigMX();
+      const btn = $("btn-te-create-project");
+      const oldTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang tạo Project & nạp bảng tiêu đề...";
+      try {
+        await api("/api/title-engine/config", "POST", cfg);
+        const res = await api("/api/title-engine/ensure-project", "POST", {
+          acc_id: cfg.chatgpt_acc_id,
+          project_name: cfg.title_project_name,
+          force_new: true,
+          sync_archive: cfg.auto_upload_archive_on_new_project,
+          auto_rotate: cfg.auto_rotate_account,
+        });
+        await refreshTitleEngineConfigMX();
+        const rotNote = res.auto_rotated ? `\n🔁 Đã tự xoay tài khoản: ${res.from_acc_id} → ${res.acc_id}` : "";
+        const syncNote = res.synced
+          ? `\n📤 Đã nạp ${res.synced_count || 0} tiêu đề từ máy (${res.sync_method || "ok"}) lên Project mới!`
+          : "";
+        alert(`✅ Đã tạo Project-only Tìm Tiêu Đề (${res.acc_id || cfg.chatgpt_acc_id}):\n${res.project_url}${rotNote}${syncNote}`);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    });
+  }
+  if ($("btn-te-sync-project-archive")) {
+    $("btn-te-sync-project-archive").addEventListener("click", async () => {
+      const cfg = collectTitleEngineConfigMX();
+      const btn = $("btn-te-sync-project-archive");
+      const oldTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang xuất & nạp lên Project...";
+      try {
+        await api("/api/title-engine/config", "POST", cfg);
+        const res = await api("/api/title-engine/sync-project-archive", "POST", {
+          acc_id: cfg.chatgpt_acc_id,
+          project_name: cfg.title_project_name,
+          force_new: false,
+        });
+        await refreshTitleEngineConfigMX();
+        const rotNote = res.auto_rotated ? `\n🔁 Đã tự xoay Nick: ${res.from_acc_id} → ${res.acc_id}` : "";
+        alert(`✅ Đã đồng bộ ${res.synced_count || 0} tiêu đề es-MX đã lưu ở máy lên Project (${res.sync_method || "ok"}):\n${res.project_url}${rotNote}`);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    });
+  }
+
   $("btn-te-shuffle").addEventListener("click", async () => {
     const res = await api("/api/title-engine/seeds/shuffle", "POST", {});
     alert(`Đã xáo ${res.count} từ khóa ngách Mexico mới!`);
@@ -997,12 +1145,29 @@
     const res = await api("/api/title-engine/seeds/preview-cards?count=8");
     alert(res.cards.map((c) => `${c.seed_card_id}: ${c.seed_summary}`).join("\n\n"));
   });
-  $("btn-te-research").addEventListener("click", () => api("/api/title-engine/research", "POST", {}).catch((e) => alert(e.message)));
-  $("btn-te-generate").addEventListener("click", () => api("/api/title-engine/generate", "POST", {
-    count: Number($("te-count").value || 50),
-    score_min: Number($("te-score-min").value || 90),
-    dup_max: Number($("te-dup-max").value || 50),
-  }).catch((e) => alert(e.message)));
+  $("btn-te-research").addEventListener("click", async () => {
+    const cfg = collectTitleEngineConfigMX();
+    try {
+      await api("/api/title-engine/config", "POST", cfg);
+      await api("/api/title-engine/research", "POST", {
+        use_chatgpt_web: cfg.use_chatgpt_web,
+        acc_id: cfg.chatgpt_acc_id,
+      });
+    } catch (e) { alert(e.message); }
+  });
+  $("btn-te-generate").addEventListener("click", async () => {
+    const cfg = collectTitleEngineConfigMX();
+    try {
+      await api("/api/title-engine/config", "POST", cfg);
+      await api("/api/title-engine/generate", "POST", {
+        count: cfg.default_count,
+        score_min: cfg.score_min,
+        dup_max: cfg.dup_max,
+        use_chatgpt_web: cfg.use_chatgpt_web,
+        acc_id: cfg.chatgpt_acc_id,
+      });
+    } catch (e) { alert(e.message); }
+  });
   $("btn-te-stop").addEventListener("click", () => api("/api/title-engine/stop", "POST"));
   $("btn-te-sync").addEventListener("click", async () => { await api("/api/title-engine/sync-kho", "POST"); refreshTitleArchive(); });
   $("te-filter-status").addEventListener("change", refreshTitleArchive);
@@ -1065,6 +1230,7 @@
   // Polling live states & logs
   let _wasClusterRunning = false;
   let _wasAdasRunning = false;
+  let _wasTitleRunning = false;
   async function poll() {
     try {
       const [ad, cl, te, lg] = await Promise.all([
@@ -1107,6 +1273,13 @@
 
       $("te-progress").style.width = `${te.progress || 0}%`;
       $("te-status-msg").textContent = te.message || "";
+      if ($("btn-te-create-project")) $("btn-te-create-project").disabled = !!te.running;
+      if ($("btn-te-sync-project-archive")) $("btn-te-sync-project-archive").disabled = !!te.running;
+      if (_wasTitleRunning && !te.running) {
+        refreshTitleEngineConfigMX();
+        refreshTitleArchive();
+      }
+      _wasTitleRunning = !!te.running;
       $("sys-logs").innerHTML = (lg.logs || []).map((l) => `<div>[${escapeHtml(l.ts || "")}] [${escapeHtml(l.category || "")}] ${escapeHtml(l.message || l.msg || "")}</div>`).join("");
     } catch (_) {}
   }
@@ -1116,6 +1289,7 @@
   refreshAccounts();
   refreshIdeas();
   refreshCluster();
+  refreshTitleEngineConfigMX();
   refreshTitleArchive();
   setInterval(poll, 2200);
   setInterval(refreshAccounts, 12000);

@@ -1568,6 +1568,27 @@
   let tePollTimer = null;
   let teWasRunning = false;
   let teSeedCatalogCache = null;
+  let teProjectsByAcc = {};
+  let teSyncedProjects = {};
+
+  function updateTitleProjectSyncBadge(explicitUrl) {
+    const pill = $("te-project-sync-pill");
+    if (!pill) return;
+    const rawUrl = (explicitUrl !== undefined ? explicitUrl : ($("te-project-url") ? $("te-project-url").value : "")).trim().replace(/\/+$/, "");
+    if (!rawUrl) {
+      pill.className = "pill pill-yellow";
+      pill.textContent = "Chưa có Project cho Nick này (sẽ tự tạo + nạp bảng tiêu đề)";
+      return;
+    }
+    const rec = teSyncedProjects[rawUrl];
+    if (rec && rec.synced_at) {
+      pill.className = "pill pill-green";
+      pill.textContent = `✅ Đã nạp ${rec.count || 0} tiêu đề (${rec.method || "synced"}) · ${rec.synced_at}`;
+    } else {
+      pill.className = "pill pill-yellow";
+      pill.textContent = "⚠️ Project mới chưa nạp bảng tiêu đề từ máy";
+    }
+  }
 
   function getSelectedSeedCategories() {
     const box = $("te-seed-categories");
@@ -1640,6 +1661,8 @@
       use_ytdlp_search: $("te-use-ytdlp") ? $("te-use-ytdlp").checked : true,
       auto_repair_after_check: $("te-auto-repair") ? $("te-auto-repair").checked : true,
       use_chatgpt_web: $("te-use-chatgpt-web") ? $("te-use-chatgpt-web").checked : true,
+      auto_rotate_account: $("te-auto-rotate-acc") ? $("te-auto-rotate-acc").checked : true,
+      auto_upload_archive_on_new_project: $("te-auto-upload-archive") ? $("te-auto-upload-archive").checked : true,
       chatgpt_acc_id: $("te-cg-acc") ? ($("te-cg-acc").value || "acc_1") : "acc_1",
       title_project_name: $("te-project-name") ? ($("te-project-name").value.trim() || "NHAT_TIM_TIEU_DE") : "NHAT_TIM_TIEU_DE",
       title_project_url: $("te-project-url") ? $("te-project-url").value.trim() : "",
@@ -1654,6 +1677,8 @@
     try {
       const res = await api("/api/title-engine/config");
       const cfg = res.config || {};
+      teProjectsByAcc = cfg.title_projects_by_acc || {};
+      teSyncedProjects = cfg.synced_title_projects || {};
       $("te-keywords").value = (cfg.keywords || []).join("\n");
       $("te-channels").value = (cfg.competitor_channels || []).join("\n");
       $("te-vidiq-raw").value = cfg.vidiq_raw_import || "";
@@ -1669,9 +1694,12 @@
       $("te-use-ytdlp").checked = cfg.use_ytdlp_search !== false;
       $("te-auto-repair").checked = cfg.auto_repair_after_check !== false;
       if ($("te-use-chatgpt-web")) $("te-use-chatgpt-web").checked = cfg.use_chatgpt_web !== false;
+      if ($("te-auto-rotate-acc")) $("te-auto-rotate-acc").checked = cfg.auto_rotate_account !== false;
+      if ($("te-auto-upload-archive")) $("te-auto-upload-archive").checked = cfg.auto_upload_archive_on_new_project !== false;
       if ($("te-cg-acc") && cfg.chatgpt_acc_id) $("te-cg-acc").value = cfg.chatgpt_acc_id;
       if ($("te-project-name")) $("te-project-name").value = cfg.title_project_name || "NHAT_TIM_TIEU_DE";
       if ($("te-project-url")) $("te-project-url").value = cfg.title_project_url || "";
+      updateTitleProjectSyncBadge(cfg.title_project_url || "");
       await refreshTitleEngineSeedCatalog(cfg.seed_categories);
     } catch (_) {}
   }
@@ -1917,6 +1945,7 @@
       if ($("btn-te-generate")) $("btn-te-generate").disabled = !!st.running;
       if ($("btn-te-research")) $("btn-te-research").disabled = !!st.running;
       if ($("btn-te-create-project")) $("btn-te-create-project").disabled = !!st.running;
+      if ($("btn-te-sync-project-archive")) $("btn-te-sync-project-archive").disabled = !!st.running;
       if (st.last_research) {
         renderResearchSummary(st.last_research);
         if (st.last_research.title_project_url && $("te-project-url") && !$("te-project-url").value.trim()) {
@@ -1948,24 +1977,79 @@
     ]);
   }
 
+  if ($("te-cg-acc")) {
+    $("te-cg-acc").addEventListener("change", async () => {
+      const newAcc = $("te-cg-acc").value || "acc_1";
+      const mappedUrl = teProjectsByAcc[newAcc] || "";
+      if ($("te-project-url")) $("te-project-url").value = mappedUrl;
+      updateTitleProjectSyncBadge(mappedUrl);
+      try {
+        const res = await api("/api/title-engine/config", "POST", {
+          chatgpt_acc_id: newAcc,
+          title_project_url: mappedUrl,
+        });
+        if (res && res.config) {
+          teProjectsByAcc = res.config.title_projects_by_acc || teProjectsByAcc;
+          teSyncedProjects = res.config.synced_title_projects || teSyncedProjects;
+          if ($("te-project-url")) $("te-project-url").value = res.config.title_project_url || "";
+          updateTitleProjectSyncBadge(res.config.title_project_url || "");
+        }
+      } catch (_) {}
+    });
+  }
+
+  if ($("te-project-url")) {
+    $("te-project-url").addEventListener("input", () => updateTitleProjectSyncBadge());
+  }
+
   if ($("btn-te-create-project")) {
     $("btn-te-create-project").addEventListener("click", async () => {
       const cfg = collectTitleEngineConfig();
       const btn = $("btn-te-create-project");
       const oldTxt = btn.textContent;
       btn.disabled = true;
-      btn.textContent = "⏳ Đang tạo Project-only trên ChatGPT...";
+      btn.textContent = "⏳ Đang tạo Project-only & nạp bảng tiêu đề...";
       try {
         await api("/api/title-engine/config", "POST", cfg);
         const res = await api("/api/title-engine/ensure-project", "POST", {
           acc_id: cfg.chatgpt_acc_id,
           project_name: cfg.title_project_name,
           force_new: true,
+          sync_archive: cfg.auto_upload_archive_on_new_project,
+          auto_rotate: cfg.auto_rotate_account,
         });
-        if ($("te-project-url") && res.project_url) {
-          $("te-project-url").value = res.project_url;
-        }
-        alert(`✅ Đã tạo Project-only riêng cho Tìm Tiêu Đề:\n${res.project_url}\n(Tách rời 100% khỏi nhóm viết kịch bản)`);
+        await refreshTitleEngineConfig();
+        const rotNote = res.auto_rotated ? `\n🔁 Đã tự xoay tài khoản: ${res.from_acc_id} → ${res.acc_id}` : "";
+        const syncNote = res.synced
+          ? `\n📤 Đã nạp ${res.synced_count || 0} tiêu đề từ máy (${res.sync_method || "ok"}) lên Project mới!`
+          : "";
+        alert(`✅ Đã tạo Project-only riêng cho Tìm Tiêu Đề (${res.acc_id || cfg.chatgpt_acc_id}):\n${res.project_url}${rotNote}${syncNote}`);
+      } catch (e) {
+        alert(e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    });
+  }
+
+  if ($("btn-te-sync-project-archive")) {
+    $("btn-te-sync-project-archive").addEventListener("click", async () => {
+      const cfg = collectTitleEngineConfig();
+      const btn = $("btn-te-sync-project-archive");
+      const oldTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳ Đang xuất & nạp lên Project...";
+      try {
+        await api("/api/title-engine/config", "POST", cfg);
+        const res = await api("/api/title-engine/sync-project-archive", "POST", {
+          acc_id: cfg.chatgpt_acc_id,
+          project_name: cfg.title_project_name,
+          force_new: false,
+        });
+        await refreshTitleEngineConfig();
+        const rotNote = res.auto_rotated ? `\n🔁 Đã tự xoay Nick: ${res.from_acc_id} → ${res.acc_id}` : "";
+        alert(`✅ Đã đồng bộ ${res.synced_count || 0} tiêu đề đã lưu ở máy lên Project (${res.sync_method || "ok"}):\n${res.project_url}${rotNote}`);
       } catch (e) {
         alert(e.message);
       } finally {

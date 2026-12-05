@@ -478,11 +478,44 @@
     <div id="tab-title-engine" class="tab-pane">
       <div class="card">
         <h3>🧬 Hệ sinh thái PADRE MX V5.2 (80 Trục • 545 Biến Thể • Anti-Repeat Triple Guard)</h3>
+        <div style="background:var(--card2); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:10px;">
+          <div class="row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+            <strong>🤖 Project ChatGPT Web Tìm Tiêu Đề (Project-only · Tách rời khỏi viết KB):</strong>
+            <label>Nick</label>
+            <select id="te-cg-acc" style="width:105px;">
+              <option value="acc_1" selected>Acc #1</option>
+              <option value="acc_2">Acc #2</option>
+              <option value="acc_3">Acc #3</option>
+              <option value="acc_4">Acc #4</option>
+              <option value="acc_5">Acc #5</option>
+            </select>
+            <label>Tên Project</label>
+            <input id="te-proj-name" value="MEXICO_TIM_TIEU_DE" style="width:165px;" />
+            <input id="te-project-url" type="text" style="flex:1; min-width:220px;" placeholder="URL Project riêng của Nick đang chọn (trống -> tự tạo + nạp bảng tiêu đề)" />
+            <button class="btn-blue" id="btn-te-create-project" type="button">✨ Tạo Project Mới</button>
+            <button id="btn-te-sync-project-archive" type="button" title="Xuất toàn bộ tiêu đề đã lưu ở máy (BANG_TIEU_DE_DA_LUU.txt) và tải lên Project này">📤 Nạp Bảng Tiêu Đề Lên Project</button>
+            <button id="btn-te-save-cfg" type="button">💾 Lưu</button>
+            <span class="pill warn" id="te-project-sync-pill">Chưa nạp bảng tiêu đề</span>
+          </div>
+          <div class="row" style="margin-top:8px; gap:16px; flex-wrap:wrap;">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-use-chatgpt-web" type="checkbox" checked />
+              <span>Dùng Project ChatGPT Web để tạo tiêu đề (tắt nếu chỉ dùng 9router API)</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-auto-rotate-acc" type="checkbox" checked />
+              <span>🔁 Tự xoay Nick khác khi Nick hiện tại hết hạn / Rate Limit</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input id="te-auto-upload-archive" type="checkbox" checked />
+              <span>📤 Tự tải bảng tiêu đề đã lưu ở máy lên Project mới (1 lần/Project)</span>
+            </label>
+          </div>
+        </div>
         <div class="row">
           <div style="width:110px;"><label>Số tiêu đề:</label><input type="number" id="te-count" min="5" max="150" value="50" /></div>
           <div style="width:110px;"><label>Điểm >=:</label><input type="number" id="te-score-min" min="60" max="98" value="90" /></div>
           <div style="width:110px;"><label>Trùng < (%):</label><input type="number" id="te-dup-max" min="20" max="80" value="50" /></div>
-          <div style="width:180px;"><label>Project ChatGPT:</label><input id="te-proj-name" value="MEXICO_TIM_TIEU_DE" /></div>
           <button class="btn-blue" id="btn-te-shuffle">🎲 Xáo Từ Khóa es-MX</button>
           <button class="btn-purple" id="btn-te-preview-v52">👁 Xem 8 Hạt Giống V5.2</button>
           <button class="btn-amber" id="btn-te-research">🔎 Nghiên Cứu MX</button>
@@ -490,7 +523,7 @@
           <button class="btn-red" id="btn-te-stop">⏹ Dừng</button>
         </div>
         <div class="progress-wrap"><div class="progress-bar" id="te-progress"></div></div>
-        <div id="te-status-msg" style="color:var(--muted);">Sẵn sàng nghiên cứu es-MX & tạo lô tiêu đề V5.2.</div>
+        <div id="te-status-msg" style="color:var(--muted);">Sẵn sàng nghiên cứu es-MX &amp; tạo lô tiêu đề V5.2.</div>
       </div>
 
       <div class="card">

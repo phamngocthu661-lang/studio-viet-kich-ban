@@ -316,6 +316,8 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         chatgpt_acc_id: Optional[str] = None
         title_project_url: Optional[str] = None
         title_project_name: Optional[str] = None
+        auto_rotate_account: Optional[bool] = None
+        auto_upload_archive_on_new_project: Optional[bool] = None
         keywords: Optional[List[str]] = None
         seed_categories: Optional[List[str]] = None
         rotate_research_keywords: Optional[bool] = None
@@ -328,6 +330,9 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         acc_id: Optional[str] = None
         project_name: Optional[str] = None
         force_new: bool = False
+        sync_archive: Optional[bool] = None
+        force_sync_archive: bool = False
+        auto_rotate: Optional[bool] = None
 
     class TitleResearchRunReq(BaseModel):
         keywords: Optional[List[str]] = None
@@ -702,6 +707,20 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
                 acc_id=req.acc_id,
                 project_name=req.project_name,
                 force_new=req.force_new,
+                sync_archive=req.sync_archive,
+                force_sync_archive=req.force_sync_archive,
+                auto_rotate=req.auto_rotate,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/title-engine/sync-project-archive")
+    def api_title_engine_sync_project_archive(req: Optional[TitleEnsureProjectReq] = None):
+        try:
+            return title_engine.sync_archive_to_title_project(
+                acc_id=req.acc_id if req else None,
+                project_name=req.project_name if req else None,
+                force_new_project=bool(req.force_new) if req else False,
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))

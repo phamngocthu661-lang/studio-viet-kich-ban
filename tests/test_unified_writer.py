@@ -2340,3 +2340,397 @@ def test_batch_approve_and_unapprove_outlines_syncs_report_and_disk(isolated_wri
 
 
 
+
+
+def test_title_project_per_account_isolation_and_archive_upload_both_channels(isolated_writer_env, monkeypatch):
+    """
+    Kiểm chứng cả nhat_drama & padre_mx:
+    - Sửa lỗi gọi sai create_project_only_on_chatgpt ở padre_mx.
+    - Đổi tài khoản (acc_1 -> acc_2) KHÔNG dùng nhầm Project URL của tài khoản cũ.
+    - Mỗi Project mới tạo chỉ tự động xuất & nạp BANG_TIEU_DE_DA_LUU.txt đúng 1 lần (Tier 1 project_files & Tier 2 seed_chat_attachment fallback).
+    - Nút đồng bộ thủ công POST /api/title-engine/sync-project-archive hoạt động trên cả 2 kênh.
+    """
+    from pathlib import Path
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, _ = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ch_key in ("nhat_drama", "padre_mx"):
+        ctx = app.state.contexts[ch_key]
+        te = ctx["title_engine"]
+        tre_mod = __import__(f"channels.{ch_key}.backend.title_research_engine", fromlist=["cgweb"])
+
+        # Nạp sẵn 3 tiêu đề đã lưu vào archive trên máy
+        t_field = "title_ja" if ch_key == "nhat_drama" else "title_es"
+        with te._lock:
+            te._archive["items"] = {
+                f"{ch_key.upper()}_001": {
+                    "story_id": f"{ch_key.upper()}_001",
+                    t_field: f"[{ch_key}] Tiêu đề cũ số 1 trong kho",
+                    "title_vi": "Ban dich tieng Viet 1",
+                    "pillar": "sacrificio_oculto",
+                    "score_total": 94,
+                    "status": "ACCEPTED",
+                    "created_at": "2026-12-01 10:00:00",
+                },
+                f"{ch_key.upper()}_002": {
+                    "story_id": f"{ch_key.upper()}_002",
+                    t_field: f"[{ch_key}] Tiêu đề cũ số 2 trong kho",
+                    "title_vi": "Ban dich tieng Viet 2",
+                    "pillar": "ingratitud_filial",
+                    "score_total": 92,
+                    "status": "LOCKED",
+                    "created_at": "2026-12-02 10:00:00",
+                },
+                f"{ch_key.upper()}_003": {
+                    "story_id": f"{ch_key.upper()}_003",
+                    t_field: f"[{ch_key}] Tiêu đề cũ số 3 trong kho",
+                    "title_vi": "Ban dich tieng Viet 3",
+                    "pillar": "herencia_trampa",
+                    "score_total": 91,
+                    "status": "PROVISIONAL",
+                    "created_at": "2026-12-03 10:00:00",
+                },
+            }
+            te._save_archive()
+
+        tracker = {"created": [], "tier1_uploads": [], "tier2_attachments": [], "tier2_files": []}
+
+        class _FakeCGWeb:
+            ACCOUNTS_CONFIG = {
+                "acc_1": {"label": "Acc #1", "port": 9222},
+                "acc_2": {"label": "Acc #2", "port": 9223},
+                "acc_3": {"label": "Acc #3", "port": 9224},
+            }
+
+            class AccountRateLimitError(RuntimeError):
+                def __init__(self, acc_id, message="", real_limit=True):
+                    super().__init__(message)
+                    self.acc_id = acc_id
+                    self.real_limit = real_limit
+
+            @staticmethod
+            def ensure_chrome_debug_browser_open(**kwargs):
+                return True
+
+            @staticmethod
+            def check_all_web_accounts_status(force_refresh=False):
+                return {
+                    "accounts": {
+                        "acc_1": {"acc_id": "acc_1", "label": "Acc #1", "browser_open": True, "logged_in": True},
+                        "acc_2": {"acc_id": "acc_2", "label": "Acc #2", "browser_open": True, "logged_in": True},
+                        "acc_3": {"acc_id": "acc_3", "label": "Acc #3", "browser_open": True, "logged_in": False},
+                    }
+                }
+
+            @staticmethod
+            def is_account_in_cooldown(acc_id):
+                return (False, 0, "")
+
+            @staticmethod
+            def mark_account_rate_limited(acc_id, reason="", cooldown_sec=1800):
+                return 0.0
+
+            class ChatGPTWebSession:
+                def __init__(self, project_id="TITLE_RESEARCH", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+                    self.project_id = project_id
+                    self.acc_id = acc_id
+                    self.excluded_accs = set(exclude_accs or set())
+                    self.cfg = _FakeCGWeb.ACCOUNTS_CONFIG[acc_id]
+                    self.port = self.cfg["port"]
+                    self.cg_project_url = cg_project_url
+                    self.tab_id = f"tab_{acc_id}"
+                    self.ws_url = f"ws://127.0.0.1:{self.port}/devtools/page/1"
+
+                def set_project_url(self, u):
+                    self.cg_project_url = u
+
+                def open_session_tab(self, **kwargs):
+                    self.tab_id = f"tab_{self.acc_id}"
+                    self.ws_url = f"ws://127.0.0.1:{self.port}/devtools/page/1"
+                    return True
+
+                def close_session_tab(self, keep_open=False):
+                    return True
+
+                def check_project_url_accessible(self, project_url=None, navigate_first=True):
+                    return {"accessible": True, "auth_expired": False, "not_found": False, "reason": "OK"}
+
+                def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+                    pid = f"g-p-{ch_key}-{self.acc_id}-{len(tracker['created']) + 1}"
+                    url = f"https://chatgpt.com/g/{pid}/project"
+                    tracker["created"].append((self.acc_id, url))
+                    self.cg_project_url = url
+                    return {"cg_project_id": pid, "project_url": url, "name": project_name, "memory_mode": "project-only"}
+
+                def attach_file_to_project_sources(self, file_path, project_url=None, should_stop_cb=None):
+                    # nhat_drama: thành công ở Tầng 1 Project Files; padre_mx: thử nghiệm rớt sang Tầng 2 Seed Chat!
+                    if ch_key == "nhat_drama":
+                        tracker["tier1_uploads"].append((self.acc_id, project_url, Path(file_path).read_text(encoding="utf-8")))
+                        return {"ok": True, "method": "project_files", "file_name": Path(file_path).name}
+                    return {"ok": False, "method": "project_files_unavailable", "error": "UI fallback test"}
+
+                def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+                    return True
+
+                def send_prompt_and_wait(self, prompt_text, **kwargs):
+                    att = kwargs.get("attachment_path")
+                    if att:
+                        tracker["tier2_attachments"].append((self.acc_id, self.cg_project_url, att))
+                        tracker["tier2_files"].append(Path(att).read_text(encoding="utf-8"))
+                        return "DA_TIEP_NHAN_BANG_TIEU_DE"
+                    return "OK"
+
+        monkeypatch.setattr(tre_mod, "cgweb", _FakeCGWeb)
+
+        # 1. Tạo Project cho acc_1 -> tự động tạo + tải 3 tiêu đề lên Project
+        r1 = client.post(
+            "/api/title-engine/ensure-project",
+            headers={"X-Studio-Channel": ch_key},
+            json={"acc_id": "acc_1", "project_name": "PROJ_TEST", "force_new": True},
+        )
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["ok"] is True
+        assert d1["created"] is True
+        assert d1["acc_id"] == "acc_1"
+        assert d1["synced"] is True
+        assert d1["synced_count"] == 3
+        url_acc1 = d1["project_url"]
+        assert f"{ch_key}-acc_1" in url_acc1
+
+        # Kiểm tra đúng phương thức 2 tầng
+        if ch_key == "nhat_drama":
+            assert d1["sync_method"] == "project_files"
+            assert len(tracker["tier1_uploads"]) == 1
+            assert "Tiêu đề cũ số 1 trong kho" in tracker["tier1_uploads"][0][2]
+        else:
+            assert d1["sync_method"] == "seed_chat_attachment"
+            assert len(tracker["tier2_attachments"]) == 1
+            assert "Tiêu đề cũ số 2 trong kho" in tracker["tier2_files"][0]
+
+        # 2. Gọi ensure-project lần nữa trên acc_1 (không force_new) -> KHÔNG tạo mới, KHÔNG nạp trùng
+        r1_again = client.post(
+            "/api/title-engine/ensure-project",
+            headers={"X-Studio-Channel": ch_key},
+            json={"acc_id": "acc_1", "project_name": "PROJ_TEST", "force_new": False},
+        )
+        assert r1_again.status_code == 200
+        assert r1_again.json()["created"] is False
+        assert r1_again.json()["project_url"] == url_acc1
+        assert len(tracker["created"]) == 1
+
+        # 3. Đổi từ acc_1 -> acc_2 (mô phỏng UI gửi kèm URL cũ của acc_1) -> không được giữ URL của acc_1!
+        r_cfg = client.post(
+            "/api/title-engine/config",
+            headers={"X-Studio-Channel": ch_key},
+            json={"chatgpt_acc_id": "acc_2", "title_project_url": url_acc1},
+        )
+        assert r_cfg.status_code == 200
+        cfg_after_switch = r_cfg.json()["config"]
+        assert cfg_after_switch["chatgpt_acc_id"] == "acc_2"
+        assert cfg_after_switch["title_project_url"] == ""
+        assert cfg_after_switch["title_projects_by_acc"]["acc_1"] == url_acc1
+
+        # 4. Ensure project cho acc_2 -> tự tạo Project riêng cho acc_2 + tự nạp bảng tiêu đề đã lưu ở máy!
+        r2 = client.post(
+            "/api/title-engine/ensure-project",
+            headers={"X-Studio-Channel": ch_key},
+            json={"acc_id": "acc_2", "project_name": "PROJ_TEST", "force_new": False},
+        )
+        assert r2.status_code == 200, r2.text
+        d2 = r2.json()
+        assert d2["created"] is True
+        assert d2["acc_id"] == "acc_2"
+        assert d2["project_url"] != url_acc1
+        assert f"{ch_key}-acc_2" in d2["project_url"]
+        assert d2["synced"] is True
+        assert d2["synced_count"] == 3
+
+        # 5. Bấm nút đồng bộ thủ công lại -> chạy thành công và cập nhật số lượng upload
+        prev_up_cnt = len(tracker["tier1_uploads"]) + len(tracker["tier2_attachments"])
+        r_sync = client.post(
+            "/api/title-engine/sync-project-archive",
+            headers={"X-Studio-Channel": ch_key},
+            json={"acc_id": "acc_2", "force_new": False},
+        )
+        assert r_sync.status_code == 200, r_sync.text
+        assert r_sync.json()["synced"] is True
+        assert (len(tracker["tier1_uploads"]) + len(tracker["tier2_attachments"])) == prev_up_cnt + 1
+
+
+def test_title_ai_auto_rotates_on_account_expiry_and_uploads_saved_titles(isolated_writer_env, monkeypatch):
+    """
+    Kiểm chứng tự động xoay tài khoản khi tài khoản cũ hết hạn / bị đăng xuất / Rate Limit giữa chừng:
+    1) acc_1 đăng xuất ngay đầu phiên -> tự xoay sang acc_2, tạo Project mới + tải BANG_TIEU_DE_DA_LUU.txt lên Project acc_2.
+    2) acc_1 gặp lỗi hết hạn giữa lúc gọi _ask_title_ai -> tự xoay sang acc_2, tạo Project acc_2, nạp bảng tiêu đề đã lưu, và hoàn tất prompt.
+    """
+    from pathlib import Path
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, _ = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ch_key in ("nhat_drama", "padre_mx"):
+        ctx = app.state.contexts[ch_key]
+        te = ctx["title_engine"]
+        tre_mod = __import__(f"channels.{ch_key}.backend.title_research_engine", fromlist=["cgweb"])
+
+        t_field = "title_ja" if ch_key == "nhat_drama" else "title_es"
+        with te._lock:
+            te._archive["items"] = {
+                f"OLD_{i}": {
+                    "story_id": f"OLD_{i}",
+                    t_field: f"[{ch_key}] Tieu de da luu #{i}",
+                    "title_vi": f"Nghia tieng Viet #{i}",
+                    "score_total": 90 + i,
+                    "status": "ACCEPTED",
+                }
+                for i in range(1, 6)
+            }
+            te._save_archive()
+
+        events = []
+        cooldowns = set()
+        acc1_logged_in = {"val": False}
+
+        class _FakeCGWebRotate:
+            ACCOUNTS_CONFIG = {
+                "acc_1": {"label": "Acc #1", "port": 9222},
+                "acc_2": {"label": "Acc #2", "port": 9223},
+            }
+
+            class AccountRateLimitError(RuntimeError):
+                def __init__(self, acc_id, message="", real_limit=True):
+                    super().__init__(message)
+                    self.acc_id = acc_id
+                    self.real_limit = real_limit
+
+            @staticmethod
+            def ensure_chrome_debug_browser_open(**kwargs):
+                return True
+
+            @staticmethod
+            def check_all_web_accounts_status(force_refresh=False):
+                return {
+                    "accounts": {
+                        "acc_1": {"acc_id": "acc_1", "label": "Acc #1", "browser_open": True, "logged_in": acc1_logged_in["val"]},
+                        "acc_2": {"acc_id": "acc_2", "label": "Acc #2", "browser_open": True, "logged_in": True},
+                    }
+                }
+
+            @staticmethod
+            def is_account_in_cooldown(acc_id):
+                return (acc_id in cooldowns, 1800 if acc_id in cooldowns else 0, "expired" if acc_id in cooldowns else "")
+
+            @staticmethod
+            def mark_account_rate_limited(acc_id, reason="", cooldown_sec=1800):
+                cooldowns.add(acc_id)
+                events.append(("cooldown", acc_id, reason))
+                return 9999999999.0
+
+            class ChatGPTWebSession:
+                def __init__(self, project_id="TITLE_RESEARCH", acc_id="acc_1", exclude_accs=None, cg_project_url=None):
+                    self.project_id = project_id
+                    self.acc_id = acc_id
+                    self.excluded_accs = set(exclude_accs or set())
+                    self.cfg = _FakeCGWebRotate.ACCOUNTS_CONFIG[acc_id]
+                    self.port = self.cfg["port"]
+                    self.cg_project_url = cg_project_url
+                    self.tab_id = f"tab_{acc_id}"
+                    self.ws_url = f"ws://127.0.0.1:{self.port}/devtools/page/1"
+
+                def set_project_url(self, u):
+                    self.cg_project_url = u
+
+                def open_session_tab(self, **kwargs):
+                    self.tab_id = f"tab_{self.acc_id}"
+                    self.ws_url = f"ws://127.0.0.1:{self.port}/devtools/page/1"
+                    return True
+
+                def close_session_tab(self, keep_open=False):
+                    return True
+
+                def check_project_url_accessible(self, project_url=None, navigate_first=True):
+                    if self.acc_id == "acc_1" and not acc1_logged_in["val"]:
+                        return {"accessible": False, "auth_expired": True, "not_found": False, "reason": "AUTH_EXPIRED"}
+                    return {"accessible": True, "auth_expired": False, "not_found": False, "reason": "OK"}
+
+                def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+                    url = f"https://chatgpt.com/g/g-p-rot-{ch_key}-{self.acc_id}/project"
+                    events.append(("create_proj", self.acc_id, url))
+                    self.cg_project_url = url
+                    return {"cg_project_id": f"g-p-rot-{self.acc_id}", "project_url": url, "name": project_name, "memory_mode": "project-only"}
+
+                def attach_file_to_project_sources(self, file_path, project_url=None, should_stop_cb=None):
+                    txt = Path(file_path).read_text(encoding="utf-8")
+                    events.append(("upload_t1", self.acc_id, project_url, "Tieu de da luu #5" in txt))
+                    return {"ok": True, "method": "project_files", "file_name": Path(file_path).name}
+
+                def start_fresh_chat(self, step_name="", lock_thinking_medium=True):
+                    return True
+
+                def send_prompt_and_wait(self, prompt_text, **kwargs):
+                    if self.acc_id == "acc_1":
+                        events.append(("expired_mid_run", self.acc_id))
+                        raise _FakeCGWebRotate.AccountRateLimitError("acc_1", "Phiên đăng nhập ChatGPT đã hết hạn (/auth/login)")
+                    events.append(("prompt_ok", self.acc_id, self.cg_project_url))
+                    return '{"items": [{"title_ok": true}]}'
+
+        monkeypatch.setattr(tre_mod, "cgweb", _FakeCGWebRotate)
+
+        # Case 1: acc_1 đã hết hạn ngay từ lúc ensure_title_project -> tự xoay sang acc_2 + nạp bảng tiêu đề
+        r_rot = te.ensure_title_project(acc_id="acc_1", project_name="TEST_ROTATE")
+        assert r_rot["ok"] is True
+        assert r_rot["auto_rotated"] is True
+        assert r_rot["from_acc_id"] == "acc_1"
+        assert r_rot["acc_id"] == "acc_2"
+        assert r_rot["created"] is True
+        assert r_rot["synced"] is True
+        assert r_rot["synced_count"] == 5
+        assert any(ev[0] == "upload_t1" and ev[1] == "acc_2" and ev[3] is True for ev in events)
+
+        # Case 2: Reset sạch state, giả lập acc_1 ban đầu đang sống & có Project riêng,
+        # nhưng đúng lúc _ask_title_ai chạy thì acc_1 bị hết hạn -> tự tạo Project cho acc_2 + nạp 5 tiêu đề + hoàn tất prompt!
+        events.clear()
+        cooldowns.clear()
+        acc1_logged_in["val"] = True
+        te.save_config(
+            {
+                "chatgpt_acc_id": "acc_1",
+                "title_project_acc_id": "acc_1",
+                "title_project_url": f"https://chatgpt.com/g/g-p-old-{ch_key}-acc1/project",
+                "title_projects_by_acc": {
+                    "acc_1": f"https://chatgpt.com/g/g-p-old-{ch_key}-acc1/project",
+                    "acc_2": "",
+                },
+                "synced_title_projects": {
+                    f"https://chatgpt.com/g/g-p-old-{ch_key}-acc1/project": {"synced_at": "2026-12-01 00:00:00", "count": 5}
+                },
+                "auto_rotate_account": True,
+                "auto_upload_archive_on_new_project": True,
+            }
+        )
+
+        # Kiểm tra rằng từ acc_1 chết giữa chừng, _ask_title_ai tự nhảy qua acc_2 và trả lời thành công
+        shared_sess = _FakeCGWebRotate.ChatGPTWebSession(
+            project_id="TITLE_RESEARCH",
+            acc_id="acc_1",
+            cg_project_url=f"https://chatgpt.com/g/g-p-old-{ch_key}-acc1/project",
+        )
+        ans = te._ask_title_ai("Hay tao 5 tieu de moi", step_label="GEN_ROTATE", cg_session=shared_sess, use_chatgpt_web=True, acc_id="acc_1")
+        assert '"title_ok": true' in ans
+        assert shared_sess.acc_id == "acc_2"
+        assert any(ev[0] == "expired_mid_run" and ev[1] == "acc_1" for ev in events)
+        assert any(ev[0] == "create_proj" and ev[1] == "acc_2" for ev in events)
+        assert any(ev[0] == "upload_t1" and ev[1] == "acc_2" and ev[3] is True for ev in events)
+        assert any(ev[0] == "prompt_ok" and ev[1] == "acc_2" and "acc_2" in (ev[2] or "") for ev in events)
+        # Config cũng đã lưu acc_2 & URL mới của acc_2 để lần kế tiếp chạy thẳng trên acc_2
+        cfg_now = te.get_config()
+        assert cfg_now["chatgpt_acc_id"] == "acc_2"
+        assert "acc_2" in cfg_now["title_project_url"]
