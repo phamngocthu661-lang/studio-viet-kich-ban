@@ -1713,18 +1713,24 @@ Trả DUY NHẤT JSON object chứa đủ các trường như bản gốc (`titl
         if not selected_recs:
             raise ValueError("Không tìm thấy tiêu đề hợp lệ.")
 
-        ideas = self.adas_engine.load_saved_ideas()
-        existing_ma = {str(x.get("ma_id") or "") for x in ideas}
         deleted_ma = self.adas_engine._load_deleted_ids() if hasattr(self.adas_engine, "_load_deleted_ids") else set()
         pushed_ma_ids: List[str] = []
         new_ideas: List[Dict[str, Any]] = []
         seq_num = 1
 
-        with self._lock:
+        engine_lock = getattr(self.adas_engine, "_lock", self._lock)
+        with self._lock, engine_lock:
+            ideas = self.adas_engine.load_saved_ideas()
+            existing_ma = {str(x.get("ma_id") or "") for x in ideas}
             for rec in selected_recs:
-                if rec.get("linked_ma_id") and rec["linked_ma_id"] in existing_ma:
-                    pushed_ma_ids.append(rec["linked_ma_id"])
-                    continue
+                linked_id = str(rec.get("linked_ma_id") or "").strip()
+                if linked_id and linked_id in existing_ma:
+                    linked_dir = self.adas_engine.projects_dir / linked_id
+                    if linked_dir.exists() and not (linked_dir / ".deleted_by_user").exists():
+                        if hasattr(self.adas_engine, "_unmark_ids_deleted"):
+                            self.adas_engine._unmark_ids_deleted([linked_id])
+                        pushed_ma_ids.append(linked_id)
+                        continue
                 while f"MX{seq_num:04d}" in existing_ma or f"MX{seq_num:04d}" in deleted_ma or (self.adas_engine.projects_dir / f"MX{seq_num:04d}").exists():
                     seq_num += 1
                 ma_id = f"MX{seq_num:04d}"
@@ -1781,6 +1787,7 @@ Trả DUY NHẤT JSON object chứa đủ các trường như bản gốc (`titl
                     self.adas_engine._unmark_ids_deleted([x["ma_id"] for x in new_ideas])
                 ideas = new_ideas + ideas
                 self.adas_engine.save_ideas_list(ideas)
+                self.adas_engine._last_disk_sync_ts = time.time()
                 self._save_archive()
 
         run_res = None
@@ -1792,4 +1799,15 @@ Trả DUY NHẤT JSON object chứa đủ các trường như bản gốc (`titl
                 ai_provider=ai_provider,
                 only_outline=True,
             )
-        return {"ok": True, "pushed_count": len(pushed_ma_ids), "ma_ids": pushed_ma_ids, "run_started": bool(run_res and run_res.get("ok")), "run_result": run_res}
+        run_started = bool(run_res and run_res.get("ok"))
+        run_error = ""
+        if run_outlines_now and pushed_ma_ids and not run_started:
+            run_error = str((run_res or {}).get("message") or "Không thể tự khởi chạy luồng viết Dàn Ý.")
+        return {
+            "ok": True,
+            "pushed_count": len(pushed_ma_ids),
+            "ma_ids": pushed_ma_ids,
+            "run_started": run_started,
+            "run_error": run_error,
+            "run_result": run_res,
+        }

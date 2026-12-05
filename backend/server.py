@@ -696,6 +696,11 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     def api_adas_ideas(channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
         adas = ctx["adas_engine"]
+        if ctx["channel_key"] == "nhat_drama" and hasattr(adas, "_sync_projects_disk_state"):
+            try:
+                adas._sync_projects_disk_state()
+            except Exception:
+                pass
         ideas = adas.load_saved_ideas()
         try:
             adas.cg_project_manager.sync_slot_statuses(ideas)

@@ -3978,19 +3978,25 @@ Trả DUY NHẤT JSON dạng `{{"items": [ ... ]}}` với đủ {len(items)} ph�
         if not selected_recs:
             raise ValueError("Không tìm thấy tiêu đề hợp lệ trong Kho.")
 
-        ideas = self.adas_engine.load_saved_ideas()
-        existing_ma_ids = {str(x.get("ma_id") or "") for x in ideas}
         pushed_ma_ids: List[str] = []
         new_ideas_to_add: List[Dict[str, Any]] = []
 
         # Gấp mã dự án mới gọn đẹp N0001.. tránh đè mã có sẵn hoặc mã từng xóa
         deleted_ma_ids = self.adas_engine._load_deleted_ids() if hasattr(self.adas_engine, "_load_deleted_ids") else set()
         seq_num = 1
-        with self._lock:
+        io_lock = getattr(self.adas_engine, "ideas_io_lock", self._lock)
+        with self._lock, io_lock:
+            ideas = self.adas_engine.load_saved_ideas()
+            existing_ma_ids = {str(x.get("ma_id") or "") for x in ideas}
             for rec in selected_recs:
-                if rec.get("linked_ma_id") and rec["linked_ma_id"] in existing_ma_ids:
-                    pushed_ma_ids.append(rec["linked_ma_id"])
-                    continue
+                linked_id = str(rec.get("linked_ma_id") or "").strip()
+                if linked_id and linked_id in existing_ma_ids:
+                    linked_dir = self.adas_engine.projects_dir / linked_id
+                    if linked_dir.exists() and not (linked_dir / ".deleted_by_user").exists():
+                        if hasattr(self.adas_engine, "_unmark_ids_deleted"):
+                            self.adas_engine._unmark_ids_deleted([linked_id])
+                        pushed_ma_ids.append(linked_id)
+                        continue
                 while (
                     f"N{seq_num:04d}" in existing_ma_ids
                     or f"N{seq_num:04d}" in deleted_ma_ids
@@ -4051,6 +4057,7 @@ Trả DUY NHẤT JSON dạng `{{"items": [ ... ]}}` với đủ {len(items)} ph�
                     self.adas_engine._unmark_ids_deleted([x["ma_id"] for x in new_ideas_to_add])
                 ideas = new_ideas_to_add + ideas
                 self.adas_engine.save_ideas_list(ideas)
+                self.adas_engine._last_disk_sync_ts = time.time()
                 self._save_archive()
 
         run_res = None
@@ -4063,10 +4070,16 @@ Trả DUY NHẤT JSON dạng `{{"items": [ ... ]}}` với đủ {len(items)} ph�
                 only_outline=True,
             )
 
+        run_started = bool(run_res and run_res.get("ok"))
+        run_error = ""
+        if run_outlines_now and pushed_ma_ids and not run_started:
+            run_error = str((run_res or {}).get("message") or "Không thể tự khởi chạy luồng viết Dàn Ý.")
+
         return {
             "ok": True,
             "pushed_count": len(pushed_ma_ids),
             "ma_ids": pushed_ma_ids,
-            "run_started": bool(run_res and run_res.get("ok")),
+            "run_started": run_started,
+            "run_error": run_error,
             "run_result": run_res,
         }

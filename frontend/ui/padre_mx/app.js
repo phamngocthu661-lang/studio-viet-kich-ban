@@ -20,6 +20,7 @@
       document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       $(btn.dataset.tab).classList.add("active");
+      if (btn.dataset.tab === "tab-writer") { refreshIdeas(); poll(); }
       if (btn.dataset.tab === "tab-cluster") refreshCluster();
       if (btn.dataset.tab === "tab-title-engine") refreshTitleArchive();
     });
@@ -107,13 +108,17 @@
     const banner = $("ideas-live-banner");
     if (!banner) return;
     if ((adState && adState.running) || cntRunning > 0) {
+      const runIds = ideasCache.filter((x) => x.status === "RUNNING").map((x) => x.ma_id).filter(Boolean);
+      const idsTag = runIds.length ? ` (${runIds.slice(0, 8).join(", ")}${runIds.length > 8 ? "..." : ""})` : "";
       const curId = adState && adState.current_ma_id ? `<strong>${escapeHtml(adState.current_ma_id)}</strong> · ` : "";
       const msgTxt = escapeHtml((adState && (adState.message || adState.current_step)) || "Đang xử lý...");
       banner.classList.remove("hidden");
       banner.style.borderColor = "#3b82f6";
       banner.style.background = "rgba(37, 99, 235, 0.14)";
       banner.style.color = "#dbeafe";
-      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã)</strong>: ${curId}${msgTxt} <span class="muted">· Tự cập nhật mỗi 2.2s</span>`;
+      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã${escapeHtml(idsTag)})</strong>: ${curId}${msgTxt} <span class="muted">· Tự cập nhật mỗi 2.2s</span> <button class="btn-blue" id="btn-banner-show-running-mx" type="button" style="margin-left:8px; padding:2px 8px; font-size:11px;">⏳ Xem đang chạy</button>`;
+      const jumpBtn = $("btn-banner-show-running-mx");
+      if (jumpBtn) jumpBtn.addEventListener("click", () => { if ($("ideas-filter")) { $("ideas-filter").value = "running_now"; renderIdeas(); } });
       return;
     }
     if (cntOutlineReady > 0) {
@@ -133,6 +138,12 @@
     const cntOutlineReady = ideasCache.filter((it) => !!it.has_outline && !it.has_script).length;
     updateIdeasLiveBannerMX(cntRunning, cntOutlineReady, lastAdasStateMX);
 
+    const _ideaRankMX = (it) => {
+      if (it.status === "RUNNING") return 0;
+      if (!it.has_outline && !it.has_script) return 1;
+      if (it.has_outline && !it.has_script) return 2;
+      return 3;
+    };
     const rows = ideasCache.filter((it) => {
       if (f === "running_now") return it.status === "RUNNING";
       if (f === "outline_ready") return !!it.has_outline && !it.has_script;
@@ -140,7 +151,7 @@
       if (f === "approved") return !!it.approved_for_script && !it.has_script;
       if (f === "queue_pending") return !it.has_script;
       return true;
-    }).slice().sort((a, b) => ((a.status === "RUNNING" ? 0 : 1) - (b.status === "RUNNING" ? 0 : 1)));
+    }).slice().sort((a, b) => _ideaRankMX(a) - _ideaRankMX(b));
 
     if (!rows.length) {
       $("ideas-tbody").innerHTML = '<tr><td colspan="9" class="muted">Không có dự án nào khớp bộ lọc.</td></tr>';
@@ -226,6 +237,10 @@
         only_outline: true,
       });
       await refreshIdeas();
+      if ($("ideas-filter") && !["all", "queue_pending", "running_now"].includes($("ideas-filter").value)) {
+        $("ideas-filter").value = "running_now";
+        renderIdeas();
+      }
       poll();
     } catch (e) { alert(e.message); }
   });
@@ -659,14 +674,40 @@
   $("te-filter-status").addEventListener("change", refreshTitleArchive);
   $("te-chk-all").addEventListener("change", (e) => { document.querySelectorAll(".te-chk").forEach((c) => { c.checked = e.target.checked; }); });
 
-  $("btn-te-push").addEventListener("click", async () => {
+  async function pushMexicoTitles(runNow) {
     const ids = Array.from(document.querySelectorAll(".te-chk:checked")).map((c) => c.value);
     if (!ids.length) return alert("Hãy chọn các tiêu đề Đạt cần đẩy sang Tab 1.");
-    const res = await api("/api/title-engine/push-to-outlines", "POST", { story_ids: ids });
-    refreshIdeas();
-    refreshTitleArchive();
-    alert(`Đã đẩy ${res.pushed_count} tiêu đề sang Tab 1 (${res.ma_ids.join(", ")})!`);
-  });
+    try {
+      const res = await api("/api/title-engine/push-to-outlines", "POST", {
+        story_ids: ids,
+        run_outlines_now: !!runNow,
+        ai_provider: ($("sel-ai-provider") && $("sel-ai-provider").value) || "chatgpt_web",
+      });
+      if ($("te-chk-all")) $("te-chk-all").checked = false;
+      const tab1Btn = document.querySelector('.tab-btn[data-tab="tab-writer"]');
+      if (tab1Btn) tab1Btn.click();
+      await Promise.all([refreshIdeas(), refreshTitleArchive()]);
+      const hasRunning = ideasCache.some((x) => x.status === "RUNNING");
+      if ($("ideas-filter")) {
+        $("ideas-filter").value = (runNow && (res.run_started || hasRunning)) ? "running_now" : "queue_pending";
+        renderIdeas();
+      }
+      if (runNow) await poll();
+      if ($("adas-status-msg")) {
+        $("adas-status-msg").textContent = res.run_error
+          ? `⚠️ Đã đẩy ${res.pushed_count} mã (${(res.ma_ids || []).join(", ")}) nhưng chưa tự chạy được: ${res.run_error}`
+          : `✅ Đã đẩy ${res.pushed_count} mã (${(res.ma_ids || []).join(", ")})${runNow ? " & đang chạy viết Dàn Ý 7 Part!" : " sang Tab 1!"}`;
+      }
+      if (res.run_error) alert(`Đã đẩy ${res.pushed_count} mã sang Tab 1, nhưng chưa khởi chạy được Dàn Ý:\n${res.run_error}`);
+    } catch (e) {
+      alert(e.message);
+    }
+  }
+
+  $("btn-te-push").addEventListener("click", () => pushMexicoTitles(false));
+  if ($("btn-te-push-and-run")) {
+    $("btn-te-push-and-run").addEventListener("click", () => pushMexicoTitles(true));
+  }
 
   async function refreshTitleArchive() {
     try {
@@ -704,7 +745,15 @@
       if (ad.running) {
         refreshIdeas();
       } else if (_wasAdasRunning) {
-        refreshIdeas();
+        await refreshIdeas();
+        if ($("ideas-filter") && $("ideas-filter").value === "running_now") {
+          const stillRun = ideasCache.some((x) => x.status === "RUNNING");
+          if (!stillRun) {
+            const hasOl = ideasCache.some((x) => !x.has_script && !!x.has_outline);
+            $("ideas-filter").value = hasOl ? "outline_ready" : "queue_pending";
+            renderIdeas();
+          }
+        }
         refreshCluster();
       }
       _wasAdasRunning = !!ad.running;

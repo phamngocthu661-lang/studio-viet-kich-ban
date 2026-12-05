@@ -34,6 +34,7 @@
       document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
       $(btn.dataset.tab).classList.add("active");
+      if (btn.dataset.tab === "tab-write") { refreshIdeas(); pollWriteStatus(); }
       if (btn.dataset.tab === "tab-cluster") refreshClusterSummary();
       if (btn.dataset.tab === "tab-title-engine" && typeof refreshTitleEngineAll === "function") refreshTitleEngineAll();
     });
@@ -103,13 +104,17 @@
     const banner = $("ideas-live-banner");
     if (!banner) return;
     if (latestWriteState.status === "running" || cntRunning > 0) {
+      const runningIds = ideasCache.filter((x) => x.status === "RUNNING").map((x) => x.ma_id).filter(Boolean);
+      const idsTag = runningIds.length ? ` (${runningIds.slice(0, 8).join(", ")}${runningIds.length > 8 ? "..." : ""})` : "";
       const curId = latestWriteState.current_ma_id ? `<strong>${escapeHtml(latestWriteState.current_ma_id)}</strong> · ` : "";
       const stepTxt = escapeHtml(latestWriteState.current_step || latestWriteState.message || "Đang xử lý...");
       banner.classList.remove("hidden");
       banner.style.borderColor = "#3b82f6";
       banner.style.background = "rgba(37, 99, 235, 0.14)";
       banner.style.color = "#dbeafe";
-      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã trong tiến trình)</strong>: ${curId}${stepTxt} <span class="muted">· Tự động làm mới mỗi 2.5s</span>`;
+      banner.innerHTML = `⏳ <strong>Đang chạy (${cntRunning} mã${escapeHtml(idsTag)})</strong>: ${curId}${stepTxt} <span class="muted">· Tự cập nhật mỗi 2.5s</span> <button class="btn btn-sm btn-blue" id="btn-banner-show-running-jp" type="button" style="margin-left:8px;">⏳ Xem Mã Đang Chạy</button>`;
+      const jumpBtn = $("btn-banner-show-running-jp");
+      if (jumpBtn) jumpBtn.addEventListener("click", () => setIdeasFilter("running_now"));
       return;
     }
     if (lastBatchFinishNotice || cntOutlineDone > 0) {
@@ -146,6 +151,12 @@
     if ($("ideas-cnt-all")) $("ideas-cnt-all").textContent = ideasCache.length;
     updateIdeasLiveBanner(cntRunning, cntOutlineDone, cntAwait);
 
+    const _ideaRankJP = (it) => {
+      if (it.status === "RUNNING") return 0;
+      if (!it.has_outline && !it.has_script) return 1;
+      if (it.has_outline && !it.has_script) return 2;
+      return 3;
+    };
     const rows = ideasCache.filter((it) => {
       const done = !!(it.has_script && it.has_seo);
       const isDispatched = !!it.has_script || it.approved_for_script === true;
@@ -157,11 +168,7 @@
       if (filter === "pending") return !done;
       if (filter === "awaiting_approval") return !done && !!it.has_outline && it.approved_for_script !== true;
       return true;
-    }).slice().sort((a, b) => {
-      const aRun = a.status === "RUNNING" ? 0 : 1;
-      const bRun = b.status === "RUNNING" ? 0 : 1;
-      return aRun - bRun;
-    });
+    }).slice().sort((a, b) => _ideaRankJP(a) - _ideaRankJP(b));
     const tbody = $("ideas-table-body");
     if (!rows.length) {
       const emptyMsg = filter === "queue_pending"
@@ -359,6 +366,9 @@
         only_outline: true,
       });
       await refreshIdeas();
+      if ($("ideas-filter") && !["queue_pending", "running_now", "pending", "all"].includes($("ideas-filter").value)) {
+        setIdeasFilter("running_now");
+      }
       pollWriteStatus();
     } catch (e) { alert(e.message); }
   });
@@ -424,7 +434,14 @@
         if (justFinished) {
           lastBatchFinishNotice = st.message || st.current_step || "✅ Đã hoàn tất đợt chạy!";
           refreshClusterSummary();
-          refreshIdeas();
+          await refreshIdeas();
+          if ($("ideas-filter") && $("ideas-filter").value === "running_now") {
+            const stillRunning = ideasCache.some((x) => x.status === "RUNNING");
+            if (!stillRunning) {
+              const hasOl = ideasCache.some((x) => !x.has_script && !!x.has_outline);
+              setIdeasFilter(hasOl ? "outline_done" : "queue_pending");
+            }
+          }
         } else if (!hasInitialWritePollSynced) {
           hasInitialWritePollSynced = true;
           renderIdeasTable();
@@ -457,7 +474,10 @@
         $("story-status-msg").textContent = msg;
       }
       if (state.running) storyPollTimer = setTimeout(refreshStoryStatus, 2500);
-      else refreshIdeas();
+      else {
+        await refreshIdeas();
+        pollWriteStatus();
+      }
     } catch (_) {}
   }
 
@@ -1836,12 +1856,23 @@
       });
       teSelectedIds.clear();
       if ($("te-chk-all")) $("te-chk-all").checked = false;
-      await refreshTitleEngineArchive();
-      await refreshIdeas();
+      const idsTxt = (res.ma_ids || []).join(", ");
+      const targetFilter = (runNow && res.run_started) ? "running_now" : "queue_pending";
+      lastBatchFinishNotice = res.run_error
+        ? `⚠️ Đã đẩy ${res.pushed_count || 0} mã (${idsTxt}) sang Tab 1 nhưng chưa tự chạy: ${res.run_error}`
+        : `✅ Đã đẩy ${res.pushed_count || 0} mã (${idsTxt}) sang Tab 1${runNow ? " — đang chạy STEP 3 Dàn Ý (dừng chờ kiểm tra trước khi viết KB)!" : " (ở trạng thái Chờ chạy Dàn Ý)."}`;
+      if ($("ideas-filter")) setIdeasFilter(targetFilter);
       const tabWriterBtn = document.querySelector('.tab-btn[data-tab="tab-write"]');
       if (tabWriterBtn) tabWriterBtn.click();
+      await Promise.all([refreshTitleEngineArchive(), refreshIdeas()]);
+      const hasRunning = ideasCache.some((x) => x.status === "RUNNING");
+      if ($("ideas-filter") && $("ideas-filter").value === "running_now" && !hasRunning && !res.run_started) {
+        setIdeasFilter("queue_pending");
+      }
       if (runNow) pollWriteStatus();
-      alert(`✅ Đã đẩy ${res.pushed_count || 0} mã (${(res.ma_ids || []).join(", ")}) sang Tab 1${runNow ? " & bắt đầu chạy STEP 3 Dàn ý (sẽ tự DỪNG chờ bạn kiểm tra trước khi cho viết Kịch bản)!" : " (ở trạng thái Chờ chạy Dàn ý)."}`);
+      if (res.run_error) {
+        alert(`Đã đẩy ${res.pushed_count || 0} mã (${idsTxt}) sang Tab 1, nhưng chưa tự chạy được Dàn Ý:\n${res.run_error}`);
+      }
     } catch (e) { alert(e.message); }
   }
 

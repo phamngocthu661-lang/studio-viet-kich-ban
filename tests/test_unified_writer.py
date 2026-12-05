@@ -907,3 +907,186 @@ def test_scan_kho_outlines_ignores_long_handoff_and_detects_short_outlines(isola
             break
         _time.sleep(0.05)
 
+
+def test_push_and_run_outlines_visibility_and_sync_across_both_channels(isolated_writer_env, monkeypatch: pytest.MonkeyPatch):
+    import threading as _threading
+    import time as _time
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # --- 1) NHẬT DRAMA: Đẩy & chạy luôn Dàn Ý -> Tab 1 /api/adas/ideas phải thấy ngay & tự hồi phục nếu index bị lệch ---
+    ctx_jp = app.state.contexts["nhat_drama"]
+    eng_jp = ctx_jp["adas_engine"]
+    te_jp = ctx_jp["title_engine"]
+    sb_jp = tmp_path / "nhat_drama"
+    te_jp.history_dir = sb_jp / "lich_su_truyen"
+    te_jp.archive_file = sb_jp / "lich_su_truyen" / "title_archive.json"
+    te_jp.batches_dir = sb_jp / "lich_su_truyen" / "batches_tieu_de"
+    te_jp.batches_dir.mkdir(parents=True, exist_ok=True)
+    te_jp.config_file = sb_jp / "config.json"
+    te_jp._archive = te_jp._load_archive()
+
+    te_jp._archive["items"]["ST-PUSH-JP-1"] = {
+        "story_id": "ST-PUSH-JP-1",
+        "batch_id": "BATCH-JP-PUSH",
+        "title_ja": "定年後、母が残した古い通帳の最後のページに書かれた名前",
+        "title_vi": "Sau nghỉ hưu, cái tên ở trang cuối sổ tiết kiệm cũ",
+        "mini_outline_vi": "Người con phát hiện sự thật qua trang cuối sổ tiết kiệm cũ.",
+        "status": "ACCEPTED",
+        "pillar": "secret_gratitude",
+        "style_id": "S02",
+        "mechanism_id": "found_object",
+        "seed_card_id": "S00099",
+        "seed_category": "A",
+        "seed_elements_brief": "Sổ tiết kiệm cũ",
+        "fingerprint": {},
+    }
+
+    gate_jp = _threading.Event()
+
+    def _fake_jp_pipe(ma_id: str, *_args, only_outline: bool = False, **_kwargs):
+        assert only_outline is True
+        gate_jp.wait(timeout=3.0)
+        pdir = eng_jp.projects_dir / ma_id
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "step3_architecture.txt").write_text(
+            "STORY BIBLE\nSCENE LIST\nPART A\n" + ("第1部から第7部までの短い構成。" * 24),
+            encoding="utf-8",
+        )
+        eng_jp._update_idea_record(ma_id, has_outline=True, status="OUTLINE_DONE", current_step="✅ Đã xong Dàn Ý Step 3 (900B)")
+        return {"ma_id": ma_id, "only_outline": True, "has_outline": True}
+
+    monkeypatch.setattr(eng_jp, "run_single_idea_pipeline_sync", _fake_jp_pipe)
+    monkeypatch.setattr(eng_jp.video_pipeline, "is_running", False, raising=False) if eng_jp.video_pipeline else None
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+
+    monkeypatch.setattr(jp_cgw, "ensure_all_saved_chatgpt_accounts_open", lambda **_kw: None)
+    monkeypatch.setattr(jp_cgw, "check_all_web_accounts_status", lambda **_kw: {"accounts": {"acc_1": {"logged_in": True}}})
+    monkeypatch.setattr(jp_cgw, "sweep_completed_and_idle_tabs_across_all_accounts", lambda **_kw: None)
+
+    r_jp = client.post(
+        "/api/title-engine/push-to-outlines",
+        headers={"X-Studio-Channel": "nhat_drama"},
+        json={"story_ids": ["ST-PUSH-JP-1"], "run_outlines_now": True, "ai_provider": "chatgpt_web"},
+    )
+    assert r_jp.status_code == 200, r_jp.text
+    d_jp = r_jp.json()
+    assert d_jp["ma_ids"] == ["N0001"]
+    assert d_jp["run_started"] is True
+    assert d_jp.get("run_error", "") == ""
+
+    ideas_live = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).json()["ideas"]
+    n1 = next((x for x in ideas_live if x["ma_id"] == "N0001"), None)
+    assert n1 is not None and n1["status"] == "RUNNING"
+
+    # Giả lập index bị ghi đè trống trong lúc chạy -> _update_idea_record & GET /api/adas/ideas vẫn tự khôi phục N0001
+    eng_jp.save_ideas_list([])
+    eng_jp._last_disk_sync_ts = 0.0
+    eng_jp._update_idea_record("N0001", current_step="STEP 3: Đang chạy lại từ idea_info")
+    ideas_healed = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).json()["ideas"]
+    assert any(x["ma_id"] == "N0001" for x in ideas_healed)
+
+    gate_jp.set()
+    for _ in range(80):
+        st_j = client.get("/api/adas/status", headers={"X-Studio-Channel": "nhat_drama"}).json()
+        if st_j.get("status") != "running":
+            break
+        _time.sleep(0.05)
+
+    ideas_done = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "nhat_drama"}).json()["ideas"]
+    n1_done = next(x for x in ideas_done if x["ma_id"] == "N0001")
+    assert n1_done["has_outline"] is True
+    assert n1_done["status"] == "OUTLINE_DONE"
+
+    # Kiểm tra trả run_error rõ khi dây chuyền bận Thumbnail riêng (không tự chạy được)
+    te_jp._archive["items"]["ST-PUSH-JP-2"] = {
+        "story_id": "ST-PUSH-JP-2",
+        "batch_id": "BATCH-JP-PUSH",
+        "title_ja": "二通目の遺言書に残された父の本当の住所",
+        "status": "ACCEPTED",
+        "fingerprint": {},
+    }
+    eng_jp.is_running = True
+    eng_jp._run_worker_active = False
+    try:
+        r_blk = client.post(
+            "/api/title-engine/push-to-outlines",
+            headers={"X-Studio-Channel": "nhat_drama"},
+            json={"story_ids": ["ST-PUSH-JP-2"], "run_outlines_now": True},
+        )
+        assert r_blk.status_code == 200
+        db = r_blk.json()
+        assert db["pushed_count"] == 1
+        assert db["run_started"] is False
+        assert db["run_error"]
+    finally:
+        eng_jp.is_running = False
+
+    # --- 2) ÔNG GIÀ MEXICO: Đẩy & Chạy Luôn Dàn Ý (run_outlines_now=True) ---
+    ctx_mx = app.state.contexts["padre_mx"]
+    eng_mx = ctx_mx["adas_engine"]
+    te_mx = ctx_mx["title_engine"]
+    sb_mx = tmp_path / "padre_mx"
+    te_mx.history_dir = sb_mx / "lich_su_truyen"
+    te_mx.archive_file = sb_mx / "lich_su_truyen" / "title_archive.json"
+    te_mx.batches_dir = sb_mx / "lich_su_truyen" / "batches_tieu_de"
+    te_mx.batches_dir.mkdir(parents=True, exist_ok=True)
+    te_mx.config_file = sb_mx / "config.json"
+    te_mx._archive = te_mx._load_archive()
+
+    te_mx._archive["items"]["ST-PUSH-MX-1"] = {
+        "story_id": "ST-PUSH-MX-1",
+        "batch_id": "BATCH-MX-PUSH",
+        "title_es": "Mi nuera cambió la cerradura mientras yo pagaba las deudas de la casa en Puebla",
+        "title_vi": "Con dâu đổi khóa nhà khi tôi đang trả nợ thay gia đình ở Puebla",
+        "status": "ACCEPTED",
+        "candidate_v52": {"branch": "herencia_oculta"},
+    }
+
+    gate_mx = _threading.Event()
+
+    def _fake_mx_proj(ma_id: str, *_args, only_outline: bool = False, **_kwargs):
+        assert only_outline is True
+        gate_mx.wait(timeout=3.0)
+        pdir = eng_mx.projects_dir / ma_id
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "step3_architecture.txt").write_text(
+            "CANON_TABLE\nPART 1-7\n" + ("Resumen breve de conflicto en Puebla. " * 20),
+            encoding="utf-8",
+        )
+        eng_mx._update_idea_record(ma_id, has_outline=True, status="OUTLINE_READY", current_step="👀 Đã xong Dàn ý — Chờ kiểm tra/Duyệt")
+        return {"ma_id": ma_id, "ok": True, "mode": "OUTLINE_ONLY"}
+
+    monkeypatch.setattr(eng_mx, "run_single_project", _fake_mx_proj)
+    r_mx = client.post(
+        "/api/title-engine/push-to-outlines",
+        headers={"X-Studio-Channel": "padre_mx"},
+        json={"story_ids": ["ST-PUSH-MX-1"], "run_outlines_now": True, "ai_provider": "chatgpt_web"},
+    )
+    assert r_mx.status_code == 200, r_mx.text
+    d_mx = r_mx.json()
+    assert d_mx["ma_ids"] == ["MX0001"]
+    assert d_mx["run_started"] is True
+    assert d_mx.get("run_error", "") == ""
+
+    ideas_mx_live = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "padre_mx"}).json()["ideas"]
+    mx1 = next((x for x in ideas_mx_live if x["ma_id"] == "MX0001"), None)
+    assert mx1 is not None and mx1["status"] == "RUNNING"
+
+    gate_mx.set()
+    for _ in range(80):
+        st_m = client.get("/api/adas/status", headers={"X-Studio-Channel": "padre_mx"}).json()
+        if not st_m.get("running"):
+            break
+        _time.sleep(0.05)
+
+    ideas_mx_done = client.get("/api/adas/ideas", headers={"X-Studio-Channel": "padre_mx"}).json()["ideas"]
+    mx1_done = next(x for x in ideas_mx_done if x["ma_id"] == "MX0001")
+    assert mx1_done["has_outline"] is True
+    assert mx1_done["status"] == "OUTLINE_READY"
+
+

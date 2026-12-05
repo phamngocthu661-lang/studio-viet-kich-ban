@@ -223,7 +223,8 @@ class ADASScriptEngine:
                     for k, v in disk_info.items():
                         if k not in rec or not rec[k]:
                             rec[k] = v
-                has_outline = (d / "step3_architecture.txt").exists()
+                step3_p = d / "step3_architecture.txt"
+                has_outline = bool(step3_p.exists() and step3_p.stat().st_size >= 500)
                 has_script = (d / "script_clean.txt").exists()
                 has_seo = (d / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").exists()
                 has_green = (d / "THUMBNAIL-NENXANH.png").exists()
@@ -558,7 +559,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         try:
             # --- BƯỚC 1: TẠO DÀN Ý 7 PART (STEP 2 + V5.2) ---
             outline_path = proj_dir / "step3_architecture.txt"
-            if force_rewrite_script or not outline_path.exists() or outline_path.stat().st_size < 1500:
+            if force_rewrite_script or not outline_path.exists() or outline_path.stat().st_size < 500:
                 self._update_idea_record(ma_id, status="RUNNING", current_step="📝 Đang viết Dàn ý 7 Part PADRE MX V5.2...")
                 self._set_state(current_ma_id=ma_id, current_step=f"Dàn ý 7 Part ({ma_id})", message=f"[{ma_id}] Đang tạo Dàn ý 7 Part PADRE MX V5.2...")
                 skill_02 = _load_skill_doc(self.root_dir, "02_gian_y_padre_mx", ("CANON_AND_LEDGER_TEMPLATES.md", "MEXICO_REALITY_GUARD.md"))

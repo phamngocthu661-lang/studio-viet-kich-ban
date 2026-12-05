@@ -3412,15 +3412,35 @@ class ADASScriptEngine:
     def _update_idea_record(self, ma_id: str, **fields):
         with self.ideas_io_lock:
             ideas = self.load_saved_ideas()
+            proj_dir = self.projects_dir / ma_id
+            proj_dir.mkdir(parents=True, exist_ok=True)
+            info_f = proj_dir / "idea_info.json"
+            target_it: Optional[Dict[str, Any]] = None
             for it in ideas:
                 if it.get("ma_id") == ma_id:
-                    for k, v in fields.items():
-                        it[k] = v
-                    it["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-                    proj_dir = self.projects_dir / ma_id
-                    proj_dir.mkdir(parents=True, exist_ok=True)
-                    (proj_dir / "idea_info.json").write_text(json.dumps(it, ensure_ascii=False, indent=2), encoding="utf-8")
+                    target_it = it
                     break
+            if target_it is None:
+                if info_f.exists():
+                    try:
+                        loaded_info = json.loads(info_f.read_text(encoding="utf-8-sig"))
+                        if isinstance(loaded_info, dict):
+                            target_it = loaded_info
+                    except Exception:
+                        target_it = None
+                if target_it is None:
+                    target_it = {"ma_id": ma_id}
+                else:
+                    target_it.setdefault("ma_id", ma_id)
+                ideas.insert(0, target_it)
+            for k, v in fields.items():
+                target_it[k] = v
+            target_it["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                (proj_dir / ".deleted_by_user").unlink(missing_ok=True)
+            except Exception:
+                pass
+            info_f.write_text(json.dumps(target_it, ensure_ascii=False, indent=2), encoding="utf-8")
             self.save_ideas_list(ideas)
 
     def _build_fallback_seo_pack(
@@ -5751,7 +5771,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
             part_a_precheck = proj_dir / "part_a.txt"
             has_existing_parts = not force_rewrite_script and part_a_precheck.exists() and part_a_precheck.stat().st_size > 15000
             step3_valid = False
-            if step3_file.exists() and (step3_file.stat().st_size > 2500 or has_existing_parts) and not force_rewrite_script:
+            if step3_file.exists() and (step3_file.stat().st_size >= 500 or has_existing_parts) and not force_rewrite_script:
                 try:
                     s3_probe = step3_file.read_text(encoding="utf-8", errors="ignore")
                     if has_existing_parts or any(k in s3_probe.upper() for k in ("STORY BIBLE", "SCENE", "PART_A", "PART A", "LOGIC LEDGER", "APPROVED_FOR_DRAFTING")):
@@ -5761,7 +5781,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         step3_file.unlink(missing_ok=True)
                 except Exception:
                     pass
-            elif step3_file.exists() and step3_file.stat().st_size <= 2500 and not has_existing_parts:
+            elif step3_file.exists() and step3_file.stat().st_size < 500 and not has_existing_parts:
                 try:
                     step3_file.unlink(missing_ok=True)
                 except Exception:
@@ -6863,22 +6883,47 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 with self.ideas_io_lock:
                     ideas_cur = self.load_saved_ideas()
                     changed_q = False
+                    seen_q = set()
                     for it in ideas_cur:
                         mid_q = str(it.get("ma_id") or "")
+                        if mid_q:
+                            seen_q.add(mid_q)
                         if mid_q not in added_set:
                             continue
                         if not force_rewrite_script:
                             if only_outline:
                                 s3_chk = self.projects_dir / mid_q / "step3_architecture.txt"
-                                if s3_chk.exists() and s3_chk.stat().st_size > 2500:
+                                if s3_chk.exists() and s3_chk.stat().st_size >= 500:
                                     continue
                             elif self.has_valid_script_on_disk(mid_q)[0]:
                                 continue
                         it["status"] = "RUNNING"
                         it["current_step"] = queue_step_msg
                         changed_q = True
+                    # Nếu vì race nào đó mã vừa đẩy chưa kịp có mặt trong saved_ideas.json -> nạp ngay từ idea_info.json để Tab 1 luôn hiển thị!
+                    for mid_add in added:
+                        if mid_add in seen_q:
+                            continue
+                        info_f = self.projects_dir / mid_add / "idea_info.json"
+                        rec_add: Optional[Dict[str, Any]] = None
+                        if info_f.exists():
+                            try:
+                                raw_rec = json.loads(info_f.read_text(encoding="utf-8-sig"))
+                                if isinstance(raw_rec, dict):
+                                    rec_add = raw_rec
+                            except Exception:
+                                rec_add = None
+                        if rec_add is None:
+                            rec_add = {"ma_id": mid_add}
+                        rec_add.setdefault("ma_id", mid_add)
+                        rec_add["status"] = "RUNNING"
+                        rec_add["current_step"] = queue_step_msg
+                        ideas_cur.insert(0, rec_add)
+                        seen_q.add(mid_add)
+                        changed_q = True
                     if changed_q:
                         self.save_ideas_list(ideas_cur)
+                        self._last_disk_sync_ts = time.time()
             except Exception:
                 pass
 
@@ -7103,7 +7148,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             )
                             if _opts(mid_item).get("only_outline"):
                                 s3_f = self.projects_dir / mid_item / "step3_architecture.txt"
-                                if s3_f.exists() and s3_f.stat().st_size > 2500:
+                                if s3_f.exists() and s3_f.stat().st_size >= 500:
                                     return
                                 raise RuntimeError("Chưa viết xong Dàn Ý Step 3 chuẩn trên ổ cứng.")
                             has_sc_ok, _, _ = self.has_valid_script_on_disk(mid_item)
@@ -7316,7 +7361,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         continue
                     if _opts(mid).get("only_outline"):
                         s3_p = self.projects_dir / mid / "step3_architecture.txt"
-                        if s3_p.exists() and s3_p.stat().st_size > 2500:
+                        if s3_p.exists() and s3_p.stat().st_size >= 500:
                             try:
                                 cur_i = self._get_idea_by_id(mid) or {}
                                 req_m = bool(cur_i.get("needs_manual_approval") and cur_i.get("approved_for_script") is not True)
@@ -7606,7 +7651,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             1
                             for m in processed_ids
                             if (self.projects_dir / m / "step3_architecture.txt").exists()
-                            and (self.projects_dir / m / "step3_architecture.txt").stat().st_size > 2500
+                            and (self.projects_dir / m / "step3_architecture.txt").stat().st_size >= 500
                         )
                         self._emit(
                             status="completed",

@@ -1,6 +1,6 @@
 {
-  "version": "V2.1.8-UNIFIED",
-  "build_number": 218,
+  "version": "V2.1.9-UNIFIED",
+  "build_number": 219,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 10:48",
-  "changelog": "Sua loi Tab 2 Check Trung Dan Y bao khong co dan y khi da xong Dan Y o Tab 1"
+  "released_at": "2026-12-05 13:14",
+  "changelog": "Sua loi Day & Chay Luon Dan Y tu chay nhung khong hien thi trong Kho Kich Ban Dan Y"
 }
