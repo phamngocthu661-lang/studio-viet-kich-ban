@@ -1194,6 +1194,7 @@
         if ($("cg-proj-tabs-acc")) $("cg-proj-tabs-acc").value = cfg.tabs_per_account || 3;
         if ($("cg-proj-directive")) $("cg-proj-directive").value = cfg.anti_dup_project_directive || "";
         if ($("chk-require-outline-approval")) $("chk-require-outline-approval").checked = cfg.require_manual_outline_approval !== false;
+        if ($("chk-auto-extract-d1-d10")) $("chk-auto-extract-d1-d10").checked = cfg.auto_extract_d1_d10_web !== false;
       }
       const projs = res.projects || [];
       if ($("cg-proj-summary-pill")) {
@@ -1245,10 +1246,12 @@
         $("cg-proj-cfg-status").textContent = "Đang lưu...";
         const enabled = $("cg-proj-enabled").checked;
         const reqApprove = !($("chk-require-outline-approval") && $("chk-require-outline-approval").checked === false);
+        const autoD1D10 = !($("chk-auto-extract-d1-d10") && $("chk-auto-extract-d1-d10").checked === false);
         await api("/api/projects/config", "POST", {
           use_project_only_workflow: enabled,
           skip_step2_in_project_mode: enabled,
           skip_step5_in_project_mode: enabled,
+          auto_extract_d1_d10_web: autoD1D10,
           require_manual_outline_approval: reqApprove,
           max_items_per_cg_project: Number($("cg-proj-max-items").value || 10),
           tabs_per_account: Number($("cg-proj-tabs-acc").value || 3),
@@ -1259,6 +1262,16 @@
       } catch (e) {
         $("cg-proj-cfg-status").textContent = "❌ " + e.message;
       }
+    });
+  }
+
+  if ($("chk-auto-extract-d1-d10")) {
+    $("chk-auto-extract-d1-d10").addEventListener("change", async () => {
+      try {
+        await api("/api/projects/config", "POST", {
+          auto_extract_d1_d10_web: $("chk-auto-extract-d1-d10").checked,
+        });
+      } catch (_) {}
     });
   }
 

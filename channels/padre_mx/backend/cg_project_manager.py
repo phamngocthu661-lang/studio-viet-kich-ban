@@ -34,6 +34,7 @@ DEFAULT_PROJECT_WORKFLOW_CONFIG: Dict[str, Any] = {
     "skip_step5_in_project_mode": True,
     "run_qa_step5": False,
     "generate_green_only_on_write": True,
+    "auto_extract_d1_d10_web": True,
     "require_manual_outline_approval": True,
     "max_items_per_cg_project": 10,
     "tabs_per_account": 3,

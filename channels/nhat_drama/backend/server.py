@@ -292,6 +292,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         use_project_only_workflow: Optional[bool] = None
         skip_step2_in_project_mode: Optional[bool] = None
         skip_step5_in_project_mode: Optional[bool] = None
+        auto_extract_d1_d10_web: Optional[bool] = None
         require_manual_outline_approval: Optional[bool] = None
         max_items_per_cg_project: Optional[int] = None
         tabs_per_account: Optional[int] = None

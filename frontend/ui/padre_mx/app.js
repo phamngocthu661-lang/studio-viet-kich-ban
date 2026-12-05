@@ -69,6 +69,7 @@
       $("chk-manual-approval").checked = !!cfg.require_manual_outline_approval;
       $("chk-qa-step5").checked = !!cfg.run_qa_step5;
       $("chk-green-only").checked = cfg.generate_green_only_on_write !== false;
+      if ($("chk-auto-extract-d1-d10")) $("chk-auto-extract-d1-d10").checked = cfg.auto_extract_d1_d10_web !== false;
       $("num-tabs-per-acc").value = cfg.tabs_per_account || 3;
       $("num-max-projects").value = cfg.max_projects_per_account || 10;
     } catch (_) {}
@@ -80,6 +81,7 @@
         require_manual_outline_approval: $("chk-manual-approval").checked,
         run_qa_step5: $("chk-qa-step5").checked,
         generate_green_only_on_write: $("chk-green-only").checked,
+        auto_extract_d1_d10_web: $("chk-auto-extract-d1-d10") ? $("chk-auto-extract-d1-d10").checked : true,
         tabs_per_account: Number($("num-tabs-per-acc").value || 3),
         max_projects_per_account: Number($("num-max-projects").value || 10),
       });

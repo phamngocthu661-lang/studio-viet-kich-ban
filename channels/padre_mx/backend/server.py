@@ -112,6 +112,7 @@ class WorkflowConfigReq(BaseModel):
     require_manual_outline_approval: Optional[bool] = None
     run_qa_step5: Optional[bool] = None
     generate_green_only_on_write: Optional[bool] = None
+    auto_extract_d1_d10_web: Optional[bool] = None
     project_name_prefix: Optional[str] = None
     project_instruction: Optional[str] = None
 

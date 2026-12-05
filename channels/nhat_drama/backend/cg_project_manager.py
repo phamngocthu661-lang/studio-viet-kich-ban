@@ -32,6 +32,7 @@ DEFAULT_PROJECT_WORKFLOW_CONFIG: Dict[str, Any] = {
     "use_project_only_workflow": True,
     "skip_step2_in_project_mode": True,
     "skip_step5_in_project_mode": True,
+    "auto_extract_d1_d10_web": True,
     "require_manual_outline_approval": False,
     "max_items_per_cg_project": 10,
     "tabs_per_account": 3,

@@ -15,6 +15,7 @@ Phễu Chống Trùng Đa Tầng Dùng Chung (`nhat_drama` & `padre_mx`) cho kho
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -822,3 +823,261 @@ def resolve_funnel_runtime(
     eff_batch = max(2, min(16, int(batch_size if batch_size is not None else cfg.get("batch_size", DEFAULT_BATCH_SIZE))))
     eff_core = max(20.0, min(95.0, float(core_lock_pct if core_lock_pct is not None else cfg.get("core_lock_pct", DEFAULT_CORE_LOCK_PCT))))
     return use_nine_router, eff_mode, eff_top_k, eff_batch, eff_core, cfg
+
+
+def _format_dims_spec_vi(dims: Sequence[Tuple[str, str, int]]) -> str:
+    return "\n".join(f"- {code} ({desc}, {weight}%)" for code, desc, weight in dims)
+
+
+def parse_d1_d10_fingerprint_json(
+    raw_reply: str,
+    dims: Sequence[Tuple[str, str, int]],
+    *,
+    min_dim_len: int = 4,
+) -> Dict[str, str]:
+    """Trích xuất & chuẩn hóa JSON dấu vân tay 10 trục D1..D10 + XƯƠNG_SỐNG từ phản hồi ChatGPT/Gemini Web."""
+    txt = str(raw_reply or "").strip()
+    txt = re.sub(r"```(?:json)?", "", txt, flags=re.IGNORECASE).replace("```", "").strip()
+    txt = re.sub(r"\s*END-OF-REPLY\s*$", "", txt, flags=re.IGNORECASE).strip()
+
+    obj: Optional[Dict[str, Any]] = None
+    try:
+        cand = json.loads(txt)
+        if isinstance(cand, dict):
+            obj = cand
+    except Exception:
+        pass
+    if obj is None:
+        dec = json.JSONDecoder()
+        dim_codes = {c for c, _, _ in dims}
+        for idx, ch in enumerate(txt):
+            if ch != "{":
+                continue
+            try:
+                cand, _ = dec.raw_decode(txt[idx:])
+                if isinstance(cand, dict) and any(k in cand for k in dim_codes):
+                    obj = cand
+                    break
+            except Exception:
+                continue
+    if not isinstance(obj, dict):
+        raise ValueError("Không tìm thấy khối JSON D1..D10 hợp lệ trong phản hồi.")
+
+    def _flat(val: Any) -> str:
+        if isinstance(val, list):
+            return " → ".join(str(x).strip() for x in val if str(x).strip())
+        if isinstance(val, dict):
+            return " | ".join(f"{k}: {v}" for k, v in val.items() if str(v).strip())
+        return str(val or "").strip()
+
+    res: Dict[str, str] = {}
+    filled = 0
+    for code, _, _ in dims:
+        v = _flat(obj.get(code) or obj.get(code.lower()) or "")
+        res[code] = v
+        if len(v) >= min_dim_len:
+            filled += 1
+    if filled < max(6, len(dims) - 2):
+        raise ValueError(f"JSON D1..D10 thiếu quá nhiều trục ({filled}/{len(dims)}).")
+
+    spine = _flat(
+        obj.get("XƯƠNG_SỐNG") or obj.get("XUONG_SONG") or obj.get("core_spine") or ""
+    )
+    res["XƯƠNG_SỐNG"] = spine or extract_core_spine(res)
+    return res
+
+
+def build_in_chat_d1_d10_followup_prompt(
+    *,
+    target_kind: str,
+    channel: str,
+    dims: Sequence[Tuple[str, str, int]],
+    title: str = "",
+    inline_excerpt: str = "",
+) -> str:
+    """Dựng prompt rút D1..D10 + XƯƠNG_SỐNG nối tiếp ngay trong đoạn chat vừa viết Dàn Ý / Kịch bản."""
+    is_outline = str(target_kind).lower() == "outline"
+    is_mx = str(channel).lower() == "padre_mx"
+    subject = "DÀN Ý" if is_outline else "KỊCH BẢN HOÀN CHỈNH"
+    channel_note = (
+        "kênh drama phụ thân Mexico (es-MX)"
+        if is_mx
+        else "kênh drama gia đình Nhật Bản (ja-JP)"
+    )
+    dims_spec = _format_dims_spec_vi(dims)
+    keys = ", ".join(f'"{c}": "..."' for c, _, _ in dims)
+    title_line = f"\nTiêu đề tham khảo: {title.strip()}" if str(title or "").strip() else ""
+
+    if inline_excerpt.strip():
+        ctx_intro = f"Đọc nội dung {subject} ({channel_note}) dưới đây:{title_line}"
+        ctx_tail = f"\n\n========== NỘI DUNG {subject}\n{inline_excerpt.strip()}"
+    else:
+        ctx_intro = (
+            f"Dựa trên TOÀN BỘ {subject} ({channel_note}) bạn vừa viết xong ở ngay phía trên "
+            f"trong cuộc trò chuyện này:{title_line}"
+        )
+        ctx_tail = ""
+
+    return (
+        f"{ctx_intro}\n"
+        f"Hãy trích xuất DẤU VÂN TAY NỘI DUNG để check trùng bằng TIẾNG VIỆT theo đúng 10 tiêu chí D1–D10 "
+        f"và mục `XƯƠNG_SỐNG` (~100–120 chữ).\n"
+        f"YÊU CẦU:\n"
+        f"- Không đánh giá hay/dở, không dùng tên riêng (gọi nhân vật theo vai trò), không viết chung chung sáo rỗng.\n"
+        f"- Nêu cụ thể âm mưu, hành động thật, nghề nghiệp/tài sản/vật chứng, cơ chế lật kèo và kết cục thực tế.\n"
+        f"- Riêng `D3` ghi 8–12 bước nhân quả ngắn nối tiếp bằng mũi tên `→` từ mở đầu đến kết cục.\n"
+        f"{dims_spec}\n"
+        f"- XƯƠNG_SỐNG: Hoàn cảnh thật → âm mưu/xung đột → bước ngoặt → chứng cứ lật kèo → kết cục.\n\n"
+        f"CHỈ trả về đúng 1 khối JSON hợp lệ (không giải thích thêm bên ngoài JSON):\n"
+        f"{{\"XƯƠNG_SỐNG\": \"...\", {keys}}}{ctx_tail}"
+    )
+
+
+def build_balanced_script_excerpt(
+    parts: Sequence[str] = (),
+    full_text: str = "",
+    max_chars: int = 32000,
+) -> str:
+    """Cắt trích đoạn cân đối Đầu / Giữa / Cuối kịch bản khi đoạn chat hiện tại không giữ đủ toàn văn."""
+    clean_parts = [str(p or "").strip() for p in parts if str(p or "").strip()]
+    if clean_parts:
+        joined = "\n\n".join(clean_parts)
+        if len(joined) <= max_chars:
+            return joined
+        each = max(3000, (max_chars - 200) // len(clean_parts))
+        snippets = [
+            f"[PHẦN {i + 1}]\n" + (p if len(p) <= each else f"{p[: int(each * 0.65)]}\n...\n{p[-int(each * 0.35):]}")
+            for i, p in enumerate(clean_parts)
+        ]
+        return "\n\n".join(snippets)
+    raw = str(full_text or "").strip()
+    if len(raw) <= max_chars:
+        return raw
+    head = int(max_chars * 0.40)
+    mid_len = int(max_chars * 0.25)
+    tail = max_chars - head - mid_len - 120
+    mid_start = max(head, (len(raw) - mid_len) // 2)
+    return (
+        f"{raw[:head]}\n\n[... PHẦN GIỮA ...]\n\n"
+        f"{raw[mid_start : mid_start + mid_len]}\n\n[... PHẦN CUỐI ...]\n\n{raw[-tail:]}"
+    )
+
+
+def _compute_source_sha256(source_file: Path, encoding: str = "utf-8") -> str:
+    txt = Path(source_file).read_text(encoding=encoding, errors="ignore")
+    return hashlib.sha256(txt.encode("utf-8")).hexdigest()
+
+
+def _atomic_write_fingerprint(fp_path: Path, payload: Dict[str, Any]) -> None:
+    fp_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fp_path.with_name(f".{fp_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, fp_path)
+
+
+def sync_fingerprint_sha256(
+    proj_dir: Path,
+    out_filename: str,
+    source_file: Path,
+    *,
+    read_encoding: str = "utf-8",
+) -> bool:
+    """Đồng bộ lại mã sha256 trong file vân tay khi script_clean chỉ vừa dọn dòng metadata rò rỉ."""
+    fp_path = Path(proj_dir) / out_filename
+    src = Path(source_file)
+    if not fp_path.exists() or not src.exists():
+        return False
+    try:
+        obj = json.loads(fp_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(obj, dict) or not isinstance(obj.get("noi_dung"), dict):
+            return False
+        new_sha = _compute_source_sha256(src, encoding=read_encoding)
+        if obj.get("sha256") != new_sha:
+            obj["sha256"] = new_sha
+            _atomic_write_fingerprint(fp_path, obj)
+        return True
+    except Exception:
+        return False
+
+
+def extract_and_persist_in_chat_fingerprint(
+    *,
+    proj_dir: Path,
+    ma_id: str,
+    source_file: Path,
+    out_filename: str,
+    target_kind: str,
+    channel: str,
+    dims: Sequence[Tuple[str, str, int]],
+    ask_in_chat_fn: Callable[[str, str], str],
+    title: str = "",
+    inline_excerpt: str = "",
+    provider_label: str = "chatgpt_web",
+    model_label: str = "chatgpt_web_in_chat",
+    read_encoding: str = "utf-8",
+    force: bool = False,
+    log_warn_fn: Optional[Callable[[str], None]] = None,
+) -> Optional[Dict[str, str]]:
+    """
+    Hỏi nối tiếp ngay trên tab ChatGPT/Gemini Web đang mở để rút sẵn D1..D10 + XƯƠNG_SỐNG,
+    lưu khớp SHA256 vào `dau_van_tay_dan_y.json` / `dau_van_tay_noi_dung.json`.
+    An toàn non-blocking: nếu thất bại chỉ cảnh báo, tuyệt đối không làm hỏng Dàn Ý/Kịch bản.
+    """
+    src = Path(source_file)
+    fp_path = Path(proj_dir) / out_filename
+    if not src.exists():
+        return None
+    try:
+        sha = _compute_source_sha256(src, encoding=read_encoding)
+    except Exception:
+        return None
+
+    if not force and fp_path.exists():
+        try:
+            old = json.loads(fp_path.read_text(encoding="utf-8-sig"))
+            if old.get("sha256") == sha and isinstance(old.get("noi_dung"), dict) and len(old["noi_dung"]) >= len(dims):
+                return {str(k): str(v) for k, v in old["noi_dung"].items()}
+        except Exception:
+            pass
+
+    prompt = build_in_chat_d1_d10_followup_prompt(
+        target_kind=target_kind,
+        channel=channel,
+        dims=dims,
+        title=title,
+        inline_excerpt=inline_excerpt,
+    )
+    step_lbl = f"{'D1_D10_DY' if target_kind == 'outline' else 'D1_D10_KB'}_{ma_id}"
+    last_err: Optional[Exception] = None
+    for attempt in range(2):
+        try:
+            cur_prompt = (
+                prompt
+                if attempt == 0
+                else (
+                    "Phản hồi vừa rồi chưa đúng định dạng JSON 10 trục D1..D10 + XƯƠNG_SỐNG bằng tiếng Việt. "
+                    "Hãy CHỈ trả về đúng 1 khối JSON hợp lệ {\"XƯƠNG_SỐNG\": \"...\", \"D1\": \"...\", ..., \"D10\": \"...\"}."
+                )
+            )
+            raw = ask_in_chat_fn(cur_prompt, f"{step_lbl}_{attempt + 1}")
+            parsed = parse_d1_d10_fingerprint_json(raw, dims)
+            payload = {
+                "ma_id": ma_id,
+                "sha256": sha,
+                "provider": provider_label,
+                "model": model_label,
+                "source": "in_chat_web_followup",
+                "target_kind": target_kind,
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "noi_dung": parsed,
+            }
+            _atomic_write_fingerprint(fp_path, payload)
+            return parsed
+        except Exception as exc:
+            last_err = exc
+    if log_warn_fn and last_err is not None:
+        try:
+            log_warn_fn(f"[{ma_id}] Rút sẵn D1-D10 trên Web chưa thành công (Check Trùng sẽ tự rút bù sau): {last_err}")
+        except Exception:
+            pass
+    return None

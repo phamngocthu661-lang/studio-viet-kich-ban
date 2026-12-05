@@ -4952,6 +4952,64 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
             + ("ĐẠT." if check["dat"] else f"KHÔNG ĐẠT (sai {', '.join(check['yeu_to_sai'])}), không cho render.")
         )
 
+    def _maybe_extract_web_d1_d10(
+        self,
+        *,
+        session: Any,
+        proj_dir: Path,
+        ma_id: str,
+        source_file: Path,
+        target_kind: str,
+        title: str = "",
+        inline_excerpt: str = "",
+        use_gemini: bool = False,
+        force: bool = False,
+    ) -> Optional[Dict[str, str]]:
+        """Nhờ ChatGPT/Gemini Web rút sẵn D1–D10 + XƯƠNG_SỐNG ngay trong tab đang mở để tiết kiệm 100% lúc Check Trùng."""
+        try:
+            wf_cfg = self.cg_project_manager.get_workflow_config()
+            if not wf_cfg.get("auto_extract_d1_d10_web", True) or self.should_stop:
+                return None
+        except Exception:
+            if self.should_stop:
+                return None
+
+        out_fn = "dau_van_tay_dan_y.json" if target_kind == "outline" else story_div.FINGERPRINT_FILE
+        prov_lbl = "gemini_web" if use_gemini else "chatgpt_web"
+        model_lbl = "gemini_web_in_chat" if use_gemini else "chatgpt_web_in_chat"
+        kind_vi = "Dàn Ý" if target_kind == "outline" else "Kịch bản"
+
+        def _ask_in_chat(prompt_txt: str, lbl: str) -> str:
+            return session.send_prompt_and_wait(
+                prompt_txt,
+                step_label=lbl,
+                timeout_sec=180,
+                should_stop_cb=lambda: self.should_stop,
+            )
+
+        res = story_div.df.extract_and_persist_in_chat_fingerprint(
+            proj_dir=proj_dir,
+            ma_id=ma_id,
+            source_file=source_file,
+            out_filename=out_fn,
+            target_kind=target_kind,
+            channel="nhat_drama",
+            dims=story_div.sc.CONTENT_DIMS,
+            ask_in_chat_fn=_ask_in_chat,
+            title=title,
+            inline_excerpt=inline_excerpt,
+            provider_label=prov_lbl,
+            model_label=model_lbl,
+            read_encoding="utf-8",
+            force=force,
+            log_warn_fn=lambda m: log_warn("SCRIPT", m),
+        )
+        if res is not None:
+            self._emit(
+                message=f"[{ma_id}] 🧬 Đã nhờ {'Gemini Web' if use_gemini else 'ChatGPT Web'} rút sẵn vân tay D1–D10 ({kind_vi}) -> {out_fn} (tiết kiệm 100% khi Check Trùng!)."
+            )
+        return res
+
     def _write_part_with_length_gate(
         self,
         session: ChatGPTWebSession,
@@ -5830,6 +5888,21 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 self.cg_project_manager.sync_slot_statuses(self.load_saved_ideas())
             except Exception:
                 pass
+            if not step3_file.exists() and step3_out:
+                try:
+                    step3_file.write_text(step3_out, encoding="utf-8")
+                except Exception:
+                    pass
+            self._maybe_extract_web_d1_d10(
+                session=session,
+                proj_dir=proj_dir,
+                ma_id=ma_id,
+                source_file=step3_file,
+                target_kind="outline",
+                title=locked_title,
+                inline_excerpt=(step3_out[:24000] if step3_valid else ""),
+                use_gemini=use_gemini_for_script,
+            )
             if only_outline:
                 req_manual_out = bool(
                     idea.get("needs_manual_approval")
@@ -6115,6 +6188,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
             # ------------------------------------------------------------------
             step5_file = proj_dir / "step5_audit_report.txt"
             step5_out = ""
+            step5_full_ctx_ready = False
+            card_fp_extracted_in_s51 = False
             if skip_step5_now:
                 full_clean_script, post_s5_rem = self._sanitize_and_note_script_text(
                     ma_id,
@@ -6174,6 +6249,21 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                     if _ex_try == 1:
                                         raise
 
+                            if (
+                                self._maybe_extract_web_d1_d10(
+                                    session=session,
+                                    proj_dir=proj_dir,
+                                    ma_id=ma_id,
+                                    source_file=clean_script_file,
+                                    target_kind="script",
+                                    title=locked_title,
+                                    inline_excerpt="",
+                                    use_gemini=use_gemini_for_script,
+                                )
+                                is not None
+                            ):
+                                card_fp_extracted_in_s51 = True
+
                             # Bước 5.2 (Chat #4B): Đối chiếu bản rút trích mù với Thẻ truyện
                             session.start_fresh_chat("STEP_5_CARD_COMPARE")
                             self._update_idea_record(ma_id, current_step="STEP 5.2 (Đối chiếu thẻ): Kiểm tra khớp thẻ & thông điệp")
@@ -6231,6 +6321,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 progress_cb=step5_cb,
                                 should_stop_cb=lambda: self.should_stop,
                             )
+                            step5_full_ctx_ready = True
                         step5_file.write_text(step5_out, encoding="utf-8")
 
                     if card_mode:
@@ -6283,6 +6374,29 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     self._emit(
                         message=f"[{ma_id}] ⚠️ Bước 5 (Audit) phản hồi chậm ({e_s5}) -> Giữ nguyên kịch bản gốc ({total_pure:,} chữ) để tiếp tục!"
                     )
+
+            # Rút sẵn D1-D10 + XƯƠNG_SỐNG ngay trên ChatGPT/Gemini Web cho bản script_clean.txt cuối cùng
+            if card_fp_extracted_in_s51:
+                story_div.df.sync_fingerprint_sha256(proj_dir, story_div.FINGERPRINT_FILE, clean_script_file, read_encoding="utf-8")
+            script_ctx_inline = (
+                ""
+                if step5_full_ctx_ready
+                else story_div.df.build_balanced_script_excerpt(
+                    (part_a_clean, part_b_clean, part_c_clean),
+                    full_text=full_clean_script,
+                    max_chars=32000,
+                )
+            )
+            self._maybe_extract_web_d1_d10(
+                session=session,
+                proj_dir=proj_dir,
+                ma_id=ma_id,
+                source_file=clean_script_file,
+                target_kind="script",
+                title=locked_title,
+                inline_excerpt=script_ctx_inline,
+                use_gemini=use_gemini_for_script,
+            )
 
             # ------------------------------------------------------------------
             # ĐOẠN CHAT #5 MỚI ĐỘC LẬP (STEP 6): SEO / METADATA (CÓ FALLBACK AN TOÀN)

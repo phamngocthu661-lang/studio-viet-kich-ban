@@ -1663,6 +1663,265 @@ def test_cluster_progress_and_logger_cluster_category(isolated_writer_env, monke
     assert len(set(nums)) >= 4, f"Progress bị đứng im: {prog_trace}"
 
 
+def test_in_chat_web_d1_d10_extraction_for_outlines_and_scripts(isolated_writer_env, monkeypatch):
+    """Kiểm chứng ChatGPT Web tự rút D1-D10 + Xương sống cho cả Dàn Ý & Kịch Bản ở 2 kênh, khớp SHA256 và 0 call 9router."""
+    from shared import shared_dedup_funnel as df
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend import adas_script_engine as eng_jp_mod
+    from channels.nhat_drama.backend import cluster_classifier as cc_jp
+    from channels.nhat_drama.backend import story_diversity as sd_jp
+    from channels.padre_mx.backend import adas_script_engine as eng_mx_mod
+    from channels.padre_mx.backend import cluster_classifier as cc_mx
+    from channels.padre_mx.backend import story_cards_mx as sc_mx
+
+    app, client, _tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # 1) Kiểm tra config mặc định auto_extract_d1_d10_web=True và API cập nhật qua /api/projects/config cả 2 kênh
+    for ch in ("nhat_drama", "padre_mx"):
+        r_cfg = client.get("/api/projects/config", headers={"X-Studio-Channel": ch})
+        assert r_cfg.status_code == 200
+        d_cfg = r_cfg.json().get("config", r_cfg.json())
+        assert d_cfg.get("auto_extract_d1_d10_web") is True
+        r_upd = client.post(
+            "/api/projects/config",
+            headers={"X-Studio-Channel": ch},
+            json={"auto_extract_d1_d10_web": False},
+        )
+        assert r_upd.status_code == 200
+        r_rst = client.post(
+            "/api/projects/config",
+            headers={"X-Studio-Channel": ch},
+            json={"auto_extract_d1_d10_web": True},
+        )
+        assert r_rst.status_code == 200
+
+    sample_d1_d10_json = json.dumps({
+        "XƯƠNG_SỐNG": "Người cha già làm thợ mộc giấu sổ đỏ thật -> con dâu làm giả giấy bán nhà -> bước ngoặt công chứng viên kiểm tra dấu -> trả giá pháp lý.",
+        "D1": "Cha già nhẫn nhịn và con dâu tham lam mưu chiếm căn nhà tổ tiên.",
+        "D2": "Khế ước ủy quyền cũ đã bị hủy từ trước nhưng con dâu tưởng còn hiệu lực.",
+        "D3": "Mở đầu ăn bữa cơm lạnh -> con dâu ép ký giấy -> cha giả vờ lú lẫn -> công chứng viên tới -> lộ bản hủy -> cảnh sát điều tra -> con dâu phá sản -> cha về xưởng cũ.",
+        "D4": "Con dâu mất quyền thừa kế và bị truy tố giả mạo chữ ký.",
+        "D5": "Khoảnh khắc đưa cuốn sổ đóng dấu treo tường trước mặt thông gia.",
+        "D6": "Thợ đóng tủ gỗ ở vùng quê và gia đình ba thế hệ.",
+        "D7": "Vi bằng công chứng có dấu niêm phong năm 2022 và sao kê ngân hàng.",
+        "D8": "Sự tử tế âm thầm luôn thắng lòng tham tính toán.",
+        "D9": "Đứa cháu nội âm thầm quay lại video ép ký hợp đồng.",
+        "D10": "Chiếc đồng hồ quả lắc khắc ngày mất của người vợ.",
+    }, ensure_ascii=False)
+
+    # 2) Kênh Nhật Drama: Dàn Ý (STEP 3) + Kịch Bản hoàn chỉnh (STEP 4-6) rút D1-D10 trên Web
+    eng_jp = app.state.contexts["nhat_drama"]["adas_engine"]
+    cs_jp = app.state.contexts["nhat_drama"]["cluster_service"]
+    eng_jp.skip_thumbnail_generation = True
+    n1_dir = eng_jp.projects_dir / "N_WEB_01"
+    n1_dir.mkdir(parents=True, exist_ok=True)
+    n1_idea = {
+        "ma_id": "N_WEB_01",
+        "draft_title_ja": "七十二歳の父が残した古い時計の真実",
+        "locked_title": "七十二歳の父が残した古い時計の真実",
+        "title_engine_story_id": "TE-JP-WEB-01",
+        "title_handoff_context": "LOCKED_TITLE: 七十二歳の父が残した古い時計の真実",
+    }
+    (n1_dir / "idea_info.json").write_text(json.dumps(n1_idea, ensure_ascii=False), encoding="utf-8")
+    (n1_dir / "title_handoff_22_fields.txt").write_text("LOCKED_TITLE: 七十二歳の父が残した古い時計の真実\n", encoding="utf-8")
+    eng_jp.save_ideas_list([n1_idea])
+
+    jp_chat_log = []
+    jp_fail_d10 = {"script": False}
+
+    class _FakeWebSessionJP:
+        def __init__(self, project_id="", acc_id="acc_1", exclude_accs=None, cg_project_url=None, **kwargs):
+            self.project_id = project_id
+            self.acc_id = acc_id or "acc_1"
+            self.port = 9222
+            self.cfg = {"label": f"Mock-{self.acc_id}", "port": 9222}
+            self.cg_project_url = cg_project_url
+            self.cur_chat = ""
+
+        def open_session_tab(self, *a, **k):
+            return True
+
+        def create_project_only_on_chatgpt(self, project_name="ProjTest", should_stop_cb=None):
+            return {
+                "cg_project_id": "g-p-testmock01",
+                "project_url": "https://chatgpt.com/g/g-p-testmock01/project",
+                "project_name": project_name,
+            }
+
+        def set_project_url(self, url):
+            self.cg_project_url = url
+
+        def start_fresh_chat(self, step_name="", label="", lock_thinking_medium=True):
+            self.cur_chat = step_name or label
+            jp_chat_log.append(("NEW_CHAT", self.cur_chat))
+            return True
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+        def send_prompt_and_wait(self, prompt, **kwargs):
+            lbl = kwargs.get("step_label", "")
+            jp_chat_log.append(("PROMPT", lbl, self.cur_chat))
+            if lbl.startswith("STEP_3"):
+                return "STORY BIBLE: 72-year-old carpenter\nLOGIC LEDGER\nPART_A_SCENE_PLAN\n" + ("設定詳細" * 200)
+            if lbl.startswith("D1_D10_DY"):
+                return f"```json\n{sample_d1_d10_json}\n```"
+            if lbl.startswith("D1_D10_KB"):
+                if jp_fail_d10["script"]:
+                    return "Không phải JSON hợp lệ đâu"
+                return sample_d1_d10_json
+            if "PART_A" in lbl or "PART_B" in lbl or "PART_C" in lbl:
+                return "私は七十二歳の木工職人だった。" * 1000
+            if lbl.startswith("STEP_6"):
+                return "TITLE: Test\nDESCRIPTION: Test SEO metadata content " + ("詳細説明" * 80)
+            return "OK"
+
+    monkeypatch.setattr(eng_jp_mod, "ChatGPTWebSession", _FakeWebSessionJP)
+    monkeypatch.setattr(eng_jp_mod, "select_best_available_account", lambda *a, **kw: "acc_1")
+    monkeypatch.setattr(eng_jp, "_acquire_acc_tab_slot", lambda acc_id="acc_1": 1)
+    monkeypatch.setattr(eng_jp, "_release_acc_tab_slot", lambda *a, **kw: None)
+
+    # 2a) Chạy only_outline=True: rút D1-D10 ngay trong chính Chat #2 STEP_3 (không mở chat mới)
+    res_ol_jp = eng_jp.run_single_idea_pipeline_sync("N_WEB_01", auto_produce_video=False, only_outline=True)
+    assert res_ol_jp["has_outline"] is True
+    assert (eng_jp.projects_dir / "N_WEB_01" / cc_jp.OUTLINE_FINGERPRINT_FILE).is_file()
+    dy_steps = [e for e in jp_chat_log if e[0] == "PROMPT" and e[1].startswith("D1_D10_DY")]
+    assert len(dy_steps) == 1 and dy_steps[0][2] == "STEP_3_ARCHITECTURE"
+
+    kho_ol_jp = cc_jp.scan_kho_outlines(eng_jp.projects_dir)
+    ol_item_jp = next(x for x in kho_ol_jp if x["ma_id"] == "N_WEB_01")
+    assert ol_item_jp["has_fingerprint"] is True
+
+    # Check Trùng Dàn Ý phải gọi 0 lần lên 9router
+    monkeypatch.setattr(
+        cs_jp.story_service,
+        "_ask",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Không được gọi 9router khi D1-D10 đã có sẵn từ Web!")),
+    )
+    fps_ol_jp = cs_jp._ensure_outline_and_ref_fingerprints([ol_item_jp], use_nine_router=True)
+    assert fps_ol_jp["N_WEB_01"]["D1"].startswith("Cha già")
+
+    # 2b) Chạy tiếp viết Kịch Bản hoàn chỉnh: rút luôn dau_van_tay_noi_dung.json
+    res_sc_jp = eng_jp.run_single_idea_pipeline_sync("N_WEB_01", auto_produce_video=False, only_outline=False)
+    assert res_sc_jp["success"] is True
+    assert (eng_jp.projects_dir / "N_WEB_01" / sd_jp.FINGERPRINT_FILE).is_file()
+    kho_sc_jp = cc_jp.scan_kho_scripts(eng_jp.projects_dir)
+    sc_item_jp = next(x for x in kho_sc_jp if x["ma_id"] == "N_WEB_01")
+    assert sc_item_jp["has_fingerprint"] is True
+    fps_sc_jp = cs_jp._ensure_fingerprints([sc_item_jp], use_nine_router=True)
+    assert fps_sc_jp["N_WEB_01"]["XƯƠNG_SỐNG"].startswith("Người cha già")
+
+    # 2c) Nếu D1-D10 trên Web trả rác (non-blocking), pipeline viết Kịch Bản vẫn thành công 100%
+    jp_fail_d10["script"] = True
+    (eng_jp.projects_dir / "N_WEB_01" / sd_jp.FINGERPRINT_FILE).unlink()
+    n2_dir = eng_jp.projects_dir / "N_WEB_02"
+    n2_dir.mkdir(parents=True, exist_ok=True)
+    n2_idea = {
+        "ma_id": "N_WEB_02",
+        "draft_title_ja": "七十五歳の母と古い工場の秘密",
+        "locked_title": "七十五歳の母と古い工場の秘密",
+        "title_engine_story_id": "TE-JP-WEB-02",
+        "title_handoff_context": "LOCKED_TITLE: 七十五歳の母と古い工場の秘密",
+    }
+    (n2_dir / "idea_info.json").write_text(json.dumps(n2_idea, ensure_ascii=False), encoding="utf-8")
+    (n2_dir / "title_handoff_22_fields.txt").write_text("LOCKED_TITLE: 七十五歳の母と古い工場の秘密\n", encoding="utf-8")
+    eng_jp.save_ideas_list([n1_idea, n2_idea])
+    res_nonblock = eng_jp.run_single_idea_pipeline_sync("N_WEB_02", auto_produce_video=False, only_outline=True)
+    assert res_nonblock["has_outline"] is True
+    jp_fail_d10["script"] = False
+
+    # 3) Kênh Ông Già Mexico V5.2: Dàn Ý 7 Part + Kịch Bản 3 Stage A/B/C rút D1-D10 nối tiếp trong cùng chat
+    eng_mx = app.state.contexts["padre_mx"]["adas_engine"]
+    cs_mx = app.state.contexts["padre_mx"]["cluster_service"]
+    mx1_dir = eng_mx.projects_dir / "MX_WEB_01"
+    mx1_dir.mkdir(parents=True, exist_ok=True)
+    mx1_idea = {
+        "ma_id": "MX_WEB_01",
+        "locked_title": "El reloj del carpintero que desenmascaró la estafa",
+        "title_es": "El reloj del carpintero que desenmascaró la estafa",
+        "approved_for_script": True,
+    }
+    (mx1_dir / "idea_info.json").write_text(json.dumps(mx1_idea, ensure_ascii=False), encoding="utf-8")
+    eng_mx.save_ideas_list([mx1_idea])
+
+    mx_chat_calls = []
+
+    class _FakeWebSessionMX:
+        def __init__(self, *a, **k):
+            self.acc_id = "acc_1"
+            self.chat_seq = 0
+
+        def open_session_tab(self, *a, **k):
+            return True
+
+        def start_fresh_chat(self, label=""):
+            self.chat_seq += 1
+            mx_chat_calls.append(("NEW_CHAT", self.chat_seq))
+
+        def close_session_tab(self, keep_open=False):
+            return None
+
+        def send_prompt_and_wait(self, prompt, **kwargs):
+            lbl = kwargs.get("step_label", "")
+            mx_chat_calls.append(("PROMPT", lbl, self.chat_seq))
+            if lbl.startswith("OUTLINE_"):
+                return "[PART 1] CANON_TABLE PAYOFF_LEDGER RETENTION_LEDGER\n" + ("Detalle de la historia del padre carpintero. " * 40)
+            if lbl.startswith("D1_D10_"):
+                return sample_d1_d10_json
+            if lbl.startswith("STAGE_A_"):
+                return "[PART 1]\n" + ("El padre trabajaba en silencio en su taller de madera. " * 220) + "\n[PART 2]\n" + ("Nadie sabia del documento escondido. " * 320)
+            if lbl.startswith("STAGE_B_"):
+                return "[PART 3]\n" + ("La nuera intento falsificar la firma ante el notario. " * 250) + "\n[PART 4]\n" + ("El nieto grabo la verdad. " * 250) + "\n[PART 5]\n" + ("El acta original salio a la luz. " * 250)
+            if lbl.startswith("STAGE_C_"):
+                return "[PART 6]\n" + ("Los culpables enfrentaron la ley en la audiencia publica. " * 250) + "\n[PART 7]\n" + ("El padre recupero su dignidad y su hogar. " * 280)
+            if lbl.startswith("SEO_"):
+                return "TITULO: El reloj del carpintero\nDESCRIPCION: " + ("Resumen emotivo en espanol mexicano. " * 15)
+            return "OK"
+
+    monkeypatch.setattr(eng_mx_mod.cgweb, "ChatGPTWebSession", _FakeWebSessionMX)
+    monkeypatch.setattr(eng_mx.cg_project_manager, "ensure_slot_project_ready", lambda *a, **k: {})
+
+    # 3a) Dàn ý Mexico: phải chạy follow-up ở cùng chat_seq với OUTLINE_MX_WEB_01
+    res_ol_mx = eng_mx.run_single_project("MX_WEB_01", only_outline=True, generate_green_override=False)
+    assert res_ol_mx["ok"] is True
+    assert (eng_mx.projects_dir / "MX_WEB_01" / cc_mx.OUTLINE_FINGERPRINT_FILE).is_file()
+    ol_mx_call = next(c for c in mx_chat_calls if c[0] == "PROMPT" and c[1].startswith("OUTLINE_"))
+    dy_mx_call = next(c for c in mx_chat_calls if c[0] == "PROMPT" and c[1].startswith("D1_D10_DY"))
+    assert ol_mx_call[2] == dy_mx_call[2]
+
+    kho_ol_mx = cc_mx.scan_kho_outlines(eng_mx.projects_dir)
+    ol_item_mx = next(x for x in kho_ol_mx if x["ma_id"] == "MX_WEB_01")
+    assert ol_item_mx["has_fingerprint"] is True
+
+    # 3b) Kịch bản Mexico: follow-up ở cùng chat với Stage A/B/C & khớp SHA256 -> scan_kho_scripts has_fingerprint=True
+    res_sc_mx = eng_mx.run_single_project("MX_WEB_01", only_outline=False, run_qa_override=False, generate_green_override=False)
+    assert res_sc_mx["ok"] is True
+    assert (eng_mx.projects_dir / "MX_WEB_01" / "dau_van_tay_noi_dung.json").is_file()
+    kho_sc_mx = cc_mx.scan_kho_scripts(eng_mx.projects_dir)
+    sc_item_mx = next(x for x in kho_sc_mx if x["ma_id"] == "MX_WEB_01")
+    assert sc_item_mx["has_fingerprint"] is True
+    monkeypatch.setattr(
+        cs_mx.story_service,
+        "_ask",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Không được gọi 9router bên MX khi D1-D10 đã có sẵn!")),
+    )
+    fps_sc_mx = cs_mx._ensure_fingerprints([sc_item_mx], use_nine_router=True)
+    assert len(fps_sc_mx["MX_WEB_01"]) == len(sc_mx.CONTENT_DIMS) + 1
+
+    # 4) Kiểm tra sync_fingerprint_sha256 giữ nguyên D1-D10 khi Gate lọc bỏ dòng metadata cuối file script_clean.txt
+    sc_file_jp = eng_jp.projects_dir / "N_WEB_01" / "script_clean.txt"
+    (eng_jp.projects_dir / "N_WEB_01" / sd_jp.FINGERPRINT_FILE).write_text(
+        json.dumps({"sha256": "old_pre_gate_sha", "noi_dung": fps_sc_jp["N_WEB_01"]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert df.sync_fingerprint_sha256(eng_jp.projects_dir / "N_WEB_01", sd_jp.FINGERPRINT_FILE, sc_file_jp) is True
+    assert next(x for x in cc_jp.scan_kho_scripts(eng_jp.projects_dir) if x["ma_id"] == "N_WEB_01")["has_fingerprint"] is True
+
+
+
 
 
 

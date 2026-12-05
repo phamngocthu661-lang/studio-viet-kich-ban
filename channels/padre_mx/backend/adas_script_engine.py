@@ -21,19 +21,27 @@ import datetime as dt
 import hashlib
 import json
 import re
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+_STUDIO_ROOT = Path(__file__).resolve().parents[3]
+if str(_STUDIO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_STUDIO_ROOT))
+
+from shared import shared_dedup_funnel as df
 from . import chatgpt_web_client as cgweb
 from . import gemini_web_client as gemweb
 from . import green_plate_utils as gpu
 from . import padre_v52_diversity as v52
 from . import script_quality_gate as sqg
+from . import story_cards_mx as sc
 from .cg_project_manager import CGProjectManager, _atomic_write_json
 from .cluster_classifier import (
+    OUTLINE_FINGERPRINT_FILE,
     pure_char_count,
     sync_script_bundle_to_outline_folder,
 )
@@ -425,6 +433,70 @@ class ADASScriptEngine:
             if session is None:
                 csess.close_session_tab(keep_open=False)
 
+    def _maybe_extract_web_d1_d10(
+        self,
+        *,
+        ma_id: str,
+        proj_dir: Path,
+        source_file: Path,
+        target_kind: str,
+        title: str = "",
+        inline_excerpt: str = "",
+        ai_provider: str = "chatgpt_web",
+        preferred_acc_id: Optional[str] = None,
+        session: Optional[Any] = None,
+        force: bool = False,
+    ) -> Optional[Dict[str, str]]:
+        """Hỏi nối tiếp ngay trên tab ChatGPT/Gemini Web đang mở để rút sẵn D1–D10 + XƯƠNG_SỐNG."""
+        try:
+            wf_cfg = self.cg_project_manager.get_workflow_config()
+            if not wf_cfg.get("auto_extract_d1_d10_web", True) or self.should_stop:
+                return None
+        except Exception:
+            if self.should_stop:
+                return None
+
+        prov = str(ai_provider or "chatgpt_web").lower()
+        prov_lbl = "gemini_web" if prov == "gemini_web" else "chatgpt_web"
+        model_lbl = "gemini_web_in_chat" if prov == "gemini_web" else "chatgpt_web_in_chat"
+        out_fn = OUTLINE_FINGERPRINT_FILE if target_kind == "outline" else "dau_van_tay_noi_dung.json"
+        kind_vi = "Dàn Ý" if target_kind == "outline" else "Kịch bản"
+
+        def _ask_in_chat(prompt_txt: str, lbl: str) -> str:
+            return self._ask_writer_ai(
+                ma_id=ma_id,
+                prompt=prompt_txt,
+                step_label=lbl,
+                ai_provider=ai_provider,
+                preferred_acc_id=preferred_acc_id,
+                session=session,
+                force_new_chat=False,
+            )
+
+        res = df.extract_and_persist_in_chat_fingerprint(
+            proj_dir=proj_dir,
+            ma_id=ma_id,
+            source_file=source_file,
+            out_filename=out_fn,
+            target_kind=target_kind,
+            channel="padre_mx",
+            dims=sc.CONTENT_DIMS,
+            ask_in_chat_fn=_ask_in_chat,
+            title=title,
+            inline_excerpt=inline_excerpt,
+            provider_label=prov_lbl,
+            model_label=model_lbl,
+            read_encoding="utf-8-sig",
+            force=force,
+            log_warn_fn=lambda m: log_warn("SCRIPT", m),
+        )
+        if res is not None:
+            eng_vi = "Gemini Web" if prov == "gemini_web" else "ChatGPT Web"
+            msg = f"[{ma_id}] 🧬 Đã nhờ {eng_vi} rút sẵn D1–D10 ({kind_vi}) -> {out_fn} (tiết kiệm 100% lúc Check Trùng!)."
+            log_info("SCRIPT", msg)
+            self._set_state(message=msg)
+        return res
+
     def _generate_green_only_image(
         self,
         *,
@@ -559,6 +631,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         try:
             # --- BƯỚC 1: TẠO DÀN Ý 7 PART (STEP 2 + V5.2) ---
             outline_path = proj_dir / "step3_architecture.txt"
+            outline_freshly_written = False
             if force_rewrite_script or not outline_path.exists() or outline_path.stat().st_size < 500:
                 self._update_idea_record(ma_id, status="RUNNING", current_step="📝 Đang viết Dàn ý 7 Part PADRE MX V5.2...")
                 self._set_state(current_ma_id=ma_id, current_step=f"Dàn ý 7 Part ({ma_id})", message=f"[{ma_id}] Đang tạo Dàn ý 7 Part PADRE MX V5.2...")
@@ -575,6 +648,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
 YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_LEDGER`, `RETENTION_LEDGER`) cho tiêu đề trên bằng es-MX chuẩn (nghe bằng tai 70.000-80.000 ký tự). Tuyệt đối không viết kịch bản chi tiết lúc này."""
                 outline_txt = self._ask_writer_ai(ma_id=ma_id, prompt=p_outline, step_label=f"OUTLINE_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=True)
                 outline_path.write_text(outline_txt, encoding="utf-8")
+                outline_freshly_written = True
                 v52.persist_outline_handoff_lock(proj_dir, ma_id, outline_txt, cand_v52)
                 self._update_idea_record(ma_id, has_outline=True, status="OUTLINE_READY", current_step="👀 Đã xong Dàn ý — Chờ kiểm tra/Duyệt")
             else:
@@ -593,6 +667,18 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
                         ),
                     )
 
+            self._maybe_extract_web_d1_d10(
+                ma_id=ma_id,
+                proj_dir=proj_dir,
+                source_file=outline_path,
+                target_kind="outline",
+                title=title_es,
+                inline_excerpt=("" if outline_freshly_written else outline_txt[:22000]),
+                ai_provider=ai_provider,
+                preferred_acc_id=target_acc,
+                session=session,
+            )
+
             if only_outline:
                 return {"ma_id": ma_id, "ok": True, "mode": "OUTLINE_ONLY", "outline_chars": len(outline_txt)}
 
@@ -604,7 +690,9 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
 
             # --- BƯỚC 2: VIẾT KỊCH BẢN 3 STAGE A / B / C (70.000 - 80.000 KÝ TỰ es-MX) ---
             script_path = proj_dir / "script_clean.txt"
+            stages_freshly_written = False
             if force_rewrite_script or not script_path.exists() or pure_char_count(script_path.read_text(encoding="utf-8-sig", errors="ignore")) < 58000:
+                stages_freshly_written = True
                 skill_03 = _load_skill_doc(self.root_dir, "03_viet_kich_ban_padre_mx", ("ES_MX_TTS_STYLE_GUIDE.md", "MEXICO_REALITY_GUARD.md"))
                 v52_stage_b = v52.build_stage_b_v52_prompt_block(self.root_dir, cand_v52, outline_sha256=act_sha)
                 outline_cut = outline_txt[:24000]
@@ -647,6 +735,7 @@ NHIỆM VỤ STAGE C: Viết trọn vẹn `[PART 6]` và `[PART 7]` bằng es-MX
 
             # --- BƯỚC 3: CÔNG TẮC QA STEP 4-5 (Mặc định TẮT cho nhanh; BẬT chạy Forensic QA + tối đa 1 sửa) ---
             metrics = sqg.count_script_metrics(full_script)
+            qa_freshly_asked = False
             if run_qa_step5:
                 self._set_state(current_ma_id=ma_id, current_step=f"QA Step 4-5 ({ma_id})", message=f"[{ma_id}] Đang chạy Forensic QA Step 4-5 (V4/V5.2)...")
                 skill_04 = _load_skill_doc(self.root_dir, "04_kiem_dinh_kich_ban_padre_mx", ("MEXICO_REALITY_GUARD.md", "ROUND2_LISTENER_CHECKLIST.md"))
@@ -662,6 +751,7 @@ NHIỆM VỤ STAGE C: Viết trọn vẹn `[PART 6]` và `[PART 7]` bằng es-MX
 
 Hãy rà soát logic, thời gian, nhân chứng, vật chứng, chính tả es-MX. Trả về báo cáo ngắn và danh sách lỗi cần vá (nếu `NEED_REPAIR`, ghi rõ vị trí và cách vá; nếu đạt chuẩn, ghi `QA_VERDICT: READY`)."""
                 qa_rep = self._ask_writer_ai(ma_id=ma_id, prompt=p_qa, step_label=f"QA_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=True)
+                qa_freshly_asked = True
                 (proj_dir / "step4_audit_report.txt").write_text(qa_rep, encoding="utf-8")
                 if "NEED_REPAIR" in qa_rep.upper() and "QA_VERDICT: READY" not in qa_rep.upper():
                     p_fix = f"""Thực hiện ĐÚNG 1 lượt sửa có phạm vi (Step 5) theo báo cáo QA sau mà không rút ngắn độ dài:\n{qa_rep[:6000]}\n\nHãy xuất lại toàn bộ kịch bản 7 Part đầy đủ sau khi sửa."""
@@ -673,6 +763,19 @@ Hãy rà soát logic, thời gian, nhân chứng, vật chứng, chính tả es-
                 # Kiểm tra nhanh chỉ số cơ bản không tốn token AI
                 det_res = sqg.run_machine_script_gate(full_script, "padre_mx", self.root_dir)
                 log_info("SCRIPT", f"[{ma_id}] Bỏ qua QA AI (run_qa_step5=False). Gate={det_res.get('gate')} | metrics={det_res.get('metrics')}")
+
+            has_script_ctx_mx = qa_freshly_asked or (not run_qa_step5 and stages_freshly_written)
+            self._maybe_extract_web_d1_d10(
+                ma_id=ma_id,
+                proj_dir=proj_dir,
+                source_file=script_path,
+                target_kind="script",
+                title=title_es,
+                inline_excerpt=("" if has_script_ctx_mx else df.build_balanced_script_excerpt(full_text=full_script, max_chars=32000)),
+                ai_provider=ai_provider,
+                preferred_acc_id=target_acc,
+                session=session,
+            )
 
             # --- BƯỚC 4: TẠO SEO es-MX (GIỮ PROMPT 16:9 CHỈ THAM KHẢO, KHÔNG TẠO THUMBNAIL.png) ---
             seo_path = proj_dir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt"
