@@ -1110,6 +1110,7 @@ class ClusterClassifierService:
         max_pct_of: Dict[str, float] = {m: 0.0 for m in ids}
         matches_of: Dict[str, List[Tuple[str, float]]] = defaultdict(list)
         pair_scores: Dict[Tuple[str, str], float] = {}
+        core_scores: Dict[Tuple[str, str], Optional[float]] = {}
         core_lock_hits: List[Dict[str, Any]] = []
 
         for i, ma in enumerate(ids):
@@ -1120,6 +1121,8 @@ class ClusterClassifierService:
                 pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
                 pair_scores[(ma, mb)] = pct
                 pair_scores[(mb, ma)] = pct
+                core_scores[(ma, mb)] = core_pct
+                core_scores[(mb, ma)] = core_pct
                 matches_of[ma].append((mb, pct))
                 matches_of[mb].append((ma, pct))
                 max_pct_of[ma] = max(max_pct_of[ma], pct)
@@ -1133,26 +1136,14 @@ class ClusterClassifierService:
                     if dup_reason == "core_lock":
                         core_lock_hits.append({"cap": [ma, mb], "pct": pct, "core_pct": core_pct})
 
-        visited: Set[str] = set()
-        clusters: List[List[str]] = []
-        singles: List[str] = []
-        for m in ids:
-            if m in visited:
-                continue
-            comp: List[str] = []
-            q = deque([m])
-            visited.add(m)
-            while q:
-                cur = q.popleft()
-                comp.append(cur)
-                for nxt in adj[cur]:
-                    if nxt not in visited:
-                        visited.add(nxt)
-                        q.append(nxt)
-            if len(comp) >= 2:
-                clusters.append(sorted(comp))
-            else:
-                singles.append(m)
+        clusters_meta, singles = df.cluster_tight_groups(
+            ids,
+            pair_scores,
+            core_scores,
+            cluster_threshold=cluster_threshold,
+            core_lock_pct=eff_core,
+        )
+        clusters = [cl["members"] for cl in clusters_meta]
 
         out_root = self.get_classify_output_dir()
         out_root.mkdir(parents=True, exist_ok=True)
@@ -1169,21 +1160,27 @@ class ClusterClassifierService:
             d.mkdir(parents=True, exist_ok=True)
 
         groups_report: List[Dict[str, Any]] = []
-        for idx, comp in enumerate(clusters, 1):
-            max_c = max((pair_scores.get((a, b), 0.0) for i, a in enumerate(comp) for b in comp[i + 1 :]), default=0.0)
+        for idx, cl_meta in enumerate(clusters_meta, 1):
+            comp = cl_meta["members"]
+            anchor = cl_meta["anchor"]
+            max_c = float(cl_meta["max_pct"])
+            max_core_cl = float(cl_meta.get("max_core_pct") or 0.0)
             best_mid = sorted(comp, key=lambda m: (round(sum(s for _, s in matches_of[m]) / max(1, len(matches_of[m])), 2), m))[0]
-            folder_name = f"CUM_{idx:03d}_{comp[0]}_{len(comp)}BAI_MAX_{int(round(max_c))}PCT"
+            loi_suffix = f"_LOI_{int(round(max_core_cl))}PCT" if (max_core_cl >= eff_core and max_c <= cluster_threshold) else ""
+            folder_name = f"CUM_{idx:03d}_{anchor}_{len(comp)}BAI_MAX_{int(round(max_c))}PCT{loi_suffix}"
             c_dir = dir_cluster / folder_name
             for m in comp:
                 _copy_project_bundle_files(Path(by_id[m]["dir"]), c_dir / m, m)
             pair_lines = [
-                f"- {a} <-> {b}: {pair_scores[(a, b)]:.1f}%"
+                f"- {a} <-> {b}: Tổng {pair_scores[(a, b)]:.1f}%"
+                + (f" | Lõi D1..D3: {core_scores[(a, b)]:.1f}%" if core_scores.get((a, b)) is not None else "")
                 for i, a in enumerate(comp)
                 for b in comp[i + 1 :]
                 if (a, b) in pair_scores
             ]
             (c_dir / "_CHON_1_BAI_TOT_NHAT.txt").write_text(
                 f"CHỌN 1 BÀI TỐT NHẤT: {best_mid}\nTiêu đề: {by_id[best_mid]['title_ja']}\n"
+                f"Max trùng trong cụm: {max_c:.1f}% (Lõi D1..D3 max: {max_core_cl:.1f}%)\n"
                 f"Các bài còn lại nên đổi bối cảnh/tách kênh.\n\n" + "\n".join(pair_lines),
                 encoding="utf-8",
             )
@@ -1485,6 +1482,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
         items: List[Dict[str, Any]],
         cache: Dict[str, Dict[str, Any]],
         *,
+        low_threshold: float = 20.0,
         cluster_threshold: float = OUTLINE_DEFAULT_THRESHOLD,
         max_scripts: int = 0,
         core_lock_pct: Optional[float] = None,
@@ -1500,129 +1498,53 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             existing_scripts = existing_scripts[:eff_max]
         by_id = {it["ma_id"]: it for it in items}
         new_ids = sorted(it["ma_id"] for it in new_outlines)
-        max_pct_of: Dict[str, float] = {m: 0.0 for m in new_ids}
-        max_core_of: Dict[str, float] = {m: 0.0 for m in new_ids}
-        best_match_of: Dict[str, str] = {m: "" for m in new_ids}
-        hit_old_of: Dict[str, List[Tuple[str, float, str]]] = defaultdict(list)
-        adj_new: Dict[str, List[str]] = defaultdict(list)
-        all_pairs: Dict[str, float] = {}
-        core_lock_pairs: List[Dict[str, Any]] = []
 
-        for i, a in enumerate(new_outlines):
-            for b in new_outlines[i + 1 :]:
-                ma, mb = sorted((a["ma_id"], b["ma_id"]))
-                rec = cache.get(_pair_key(a["sha256"], b["sha256"]))
-                if rec is None:
-                    continue
-                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
-                all_pairs[f"{ma}|{mb}"] = pct
-                is_dup, dup_reason = df.pair_is_duplicate(
-                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
-                )
-                if core_pct is not None:
-                    max_core_of[ma] = max(max_core_of[ma], core_pct)
-                    max_core_of[mb] = max(max_core_of[mb], core_pct)
-                if pct > max_pct_of[ma] or (dup_reason == "core_lock" and not best_match_of[ma]):
-                    max_pct_of[ma] = max(max_pct_of[ma], pct)
-                    best_match_of[ma] = mb
-                if pct > max_pct_of[mb] or (dup_reason == "core_lock" and not best_match_of[mb]):
-                    max_pct_of[mb] = max(max_pct_of[mb], pct)
-                    best_match_of[mb] = ma
-                if is_dup:
-                    adj_new[ma].append(mb)
-                    adj_new[mb].append(ma)
-                    if dup_reason == "core_lock":
-                        core_lock_pairs.append({"cap": [ma, mb], "pct": pct, "core_pct": core_pct})
-
-        for a in new_outlines:
-            ma = a["ma_id"]
-            for sc_it in existing_scripts:
-                rid = sc_it["ma_id"]
-                rec = cache.get(_pair_key(a["sha256"], sc_it["sha256"]))
-                if rec is None:
-                    continue
-                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
-                all_pairs[f"{ma}|{rid}"] = pct
-                is_dup, dup_reason = df.pair_is_duplicate(
-                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
-                )
-                if core_pct is not None:
-                    max_core_of[ma] = max(max_core_of[ma], core_pct)
-                if pct > max_pct_of[ma] or (dup_reason == "core_lock" and not best_match_of[ma]):
-                    max_pct_of[ma] = max(max_pct_of[ma], pct)
-                    best_match_of[ma] = rid
-                if is_dup:
-                    tag = f"Khóa Lõi {core_pct:.0f}%" if dup_reason == "core_lock" and core_pct is not None else f"{pct:.0f}%"
-                    hit_old_of[ma].append((rid, pct, tag))
-                    if dup_reason == "core_lock":
-                        core_lock_pairs.append({"cap": sorted([ma, rid]), "pct": pct, "core_pct": core_pct})
-
-        # Kiểm tra Hard Triple V5.2 + Khóa Tổng + Khóa Lõi D1..D3
+        # Kiểm tra Hard Triple V5.2 trước khi phân cụm chặt
         portfolio_rows = v52.load_portfolio_dna_rows(self.root_dir)
-        outline_pass: Dict[str, bool] = {}
-        outline_reason: Dict[str, str] = {}
+        hard_triple_hits: Dict[str, str] = {}
         for mid in new_ids:
-            m_pct = max_pct_of[mid]
-            c_pct = max_core_of[mid]
-            triple_hit_ref: Optional[str] = None
             cand_p = Path(by_id[mid]["dir"]) / "candidate_v52.json"
             if cand_p.exists() and portfolio_rows:
                 try:
                     c_obj = json.loads(cand_p.read_text(encoding="utf-8-sig"))
-                    collided, ref_hit = v52.check_hard_triple_collision(c_obj, portfolio_rows, branch=c_obj.get("primary_branch", c_obj.get("branch", "")))
+                    collided, ref_hit = v52.check_hard_triple_collision(
+                        c_obj, portfolio_rows, branch=c_obj.get("primary_branch", c_obj.get("branch", ""))
+                    )
                     if collided:
-                        triple_hit_ref = ref_hit or "PORTFOLIO"
+                        hard_triple_hits[mid] = str(ref_hit or "PORTFOLIO")
                 except Exception:
-                    triple_hit_ref = None
-            if hit_old_of[mid]:
-                old_str = ", ".join(f"{r} ({tg})" for r, _, tg in sorted(hit_old_of[mid], key=lambda x: -x[1])[:3])
-                outline_pass[mid] = False
-                outline_reason[mid] = f"Trùng kho cũ (>{cluster_threshold:.0f}% hoặc Lõi >= {eff_core:.0f}%): {old_str}"
-            elif m_pct > cluster_threshold:
-                outline_pass[mid] = False
-                outline_reason[mid] = f"Trùng {m_pct:.1f}% > {cluster_threshold:.0f}% với {best_match_of[mid]}"
-            elif c_pct >= eff_core:
-                outline_pass[mid] = False
-                outline_reason[mid] = f"Khóa Lõi D1..D3 đạt {c_pct:.1f}% >= {eff_core:.0f}% với {best_match_of[mid]} (tổng {m_pct:.1f}%)"
-            elif triple_hit_ref:
-                outline_pass[mid] = False
-                outline_reason[mid] = f"Trùng Hard Triple V5.2 với {triple_hit_ref}"
-            else:
-                outline_pass[mid] = True
-                outline_reason[mid] = f"Đạt chuẩn <= {cluster_threshold:.0f}% (cao nhất {m_pct:.1f}%, lõi {c_pct:.1f}%)"
+                    pass
 
-        # Chia vào DAN_Y_CHIA_FOLDER
-        split_root = self.get_classify_output_dir() / OUTLINE_SPLIT_DIRNAME
-        if split_root.exists():
-            shutil.rmtree(split_root, ignore_errors=True)
-        pass_root = split_root / f"01_DAN_Y_DAT_DUOI_{int(round(cluster_threshold))}"
-        dup_root = split_root / f"02_DAN_Y_TRUNG_TREN_{int(round(cluster_threshold))}"
-        sent_root = split_root / OUTLINE_SENT_DIRNAME
-        for d in (pass_root, dup_root, sent_root):
-            d.mkdir(parents=True, exist_ok=True)
+        plan = df.plan_outline_clusters(
+            new_outlines=new_outlines,
+            existing_scripts=existing_scripts,
+            cache=cache,
+            content_dims=sc.CONTENT_DIMS,
+            low_threshold=low_threshold,
+            cluster_threshold=cluster_threshold,
+            core_lock_pct=eff_core,
+            hard_triple_hits=hard_triple_hits,
+        )
+        outline_pass = plan["outline_pass"]
+        outline_reason = plan["outline_reason"]
+        max_pct_of = plan["max_pct_of"]
+        max_core_of = plan["max_core_of"]
+        best_match_of = plan["best_match_of"]
+        all_pairs = plan["all_pairs_map"]
+        core_lock_pairs = plan["core_lock_pairs"]
+        cluster_of_new = plan["cluster_of_new"]
 
-        folder_by_id: Dict[str, str] = {}
-        for mid in new_ids:
-            src_dir = Path(by_id[mid]["dir"])
-            approved = bool(by_id[mid].get("approved_for_script"))
-            if approved:
-                dst = sent_root / mid
-            elif outline_pass[mid]:
-                dst = pass_root / mid
-            else:
-                dst = dup_root / mid
-            _copy_project_bundle_files(src_dir, dst, mid)
-            (dst / "TRANG_THAI_DAN_Y.txt").write_text(
-                f"Mã: {mid}\nTiêu đề: {by_id[mid]['title_ja']}\nKết quả: {outline_reason[mid]}\n",
-                encoding="utf-8",
-            )
-            folder_by_id[mid] = str(dst)
-
-        for ref in existing_scripts:
-            rmid = ref["ma_id"]
-            dst = sent_root / rmid
-            _copy_project_bundle_files(Path(ref["dir"]), dst, rmid)
-            folder_by_id[rmid] = str(dst)
+        split_root, folder_by_id, clusters_summary = df.export_outline_split_folders(
+            split_root=self.get_classify_output_dir() / OUTLINE_SPLIT_DIRNAME,
+            sent_dirname=OUTLINE_SENT_DIRNAME,
+            items_by_id=by_id,
+            new_ids=new_ids,
+            existing_scripts=existing_scripts,
+            plan=plan,
+            cluster_threshold=cluster_threshold,
+            copy_bundle_fn=_copy_project_bundle_files,
+            title_field="title_ja",
+        )
 
         pass_cnt = sum(1 for v in outline_pass.values() if v)
         fail_cnt = len(new_ids) - pass_cnt
@@ -1638,6 +1560,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
                 "core_blocked": bool((not outline_pass[m]) and float(max_core_of[m]) >= eff_core),
                 "best_match": best_match_of[m],
                 "match_with": best_match_of[m],
+                "cluster_id": cluster_of_new.get(m, ""),
                 "reason": outline_reason[m],
                 "folder": folder_by_id.get(m, ""),
                 "folder_path": folder_by_id.get(m, ""),
@@ -1654,6 +1577,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             "max_compare_scripts": eff_max,
             "so_dan_y_dat": pass_cnt,
             "so_dan_y_trung": fail_cnt,
+            "so_cum_trung": len(clusters_summary),
             "so_cap_vuot_nguong": sum(1 for v in all_pairs.values() if float(v) > cluster_threshold),
             "core_lock_hits": core_lock_pairs[:50],
             "prefilter_stats": prefilter_stats or {},
@@ -1662,6 +1586,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             "trung_trung_binh_pct": round(sum(max_pct_of.values()) / len(max_pct_of), 1) if max_pct_of else 0.0,
             "split_dir": str(split_root),
             "outline_split_dir": str(split_root),
+            "clusters_summary": clusters_summary,
             "folder_by_id": folder_by_id,
             "items": chi_tiet_rows,
             "chi_tiet_bai": chi_tiet_rows,

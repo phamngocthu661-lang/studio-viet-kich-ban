@@ -1235,28 +1235,15 @@ class ClusterClassifierService:
                     if dup_reason == "core_lock":
                         core_lock_hits.append({"cap": sorted([ma, mb]), "pct": pct, "core_pct": core_pct})
 
-        # Connected Components trên các cạnh > cluster_threshold
-        seen: Set[str] = set()
-        clusters: List[List[str]] = []
-        singles: List[str] = []
-        for mid in ids:
-            if mid in seen:
-                continue
-            q = deque([mid])
-            comp: List[str] = []
-            seen.add(mid)
-            while q:
-                cur = q.popleft()
-                comp.append(cur)
-                for nxt in adj[cur]:
-                    if nxt not in seen:
-                        seen.add(nxt)
-                        q.append(nxt)
-            comp.sort()
-            if len(comp) >= 2:
-                clusters.append(comp)
-            else:
-                singles.append(comp[0])
+        # Gom cụm chặt theo Tâm cụm (chặn bắc cầu domino gom hàng chục bài khác nhau vào 1 cụm)
+        clusters_meta, singles = df.cluster_tight_groups(
+            ids,
+            pair_scores,
+            core_scores,
+            cluster_threshold=cluster_threshold,
+            core_lock_pct=eff_core,
+        )
+        clusters = [cl["members"] for cl in clusters_meta]
 
         # Kế thừa tên gốc nhóm cũ từ cluster_registry.json để ổn định tên khi tăng dần
         registry = self.load_registry()
@@ -1304,13 +1291,12 @@ class ClusterClassifierService:
         new_by_id: Dict[str, Any] = {}
         groups_report: List[Dict[str, Any]] = []
 
-        # 1) Xuất các Cụm trùng > cluster_threshold
-        for idx, comp in enumerate(clusters, 1):
+        # 1) Xuất các Cụm trùng > cluster_threshold (hoặc dính Khóa Lõi D1..D3)
+        for idx, cl_meta in enumerate(clusters_meta, 1):
+            comp = cl_meta["members"]
             anchor = _resolve_group_anchor(comp)
-            max_in_cluster = max(
-                (pair_scores.get((a, b), 0.0) for i, a in enumerate(comp) for b in comp[i + 1 :]),
-                default=0.0,
-            )
+            max_in_cluster = float(cl_meta["max_pct"])
+            max_core_cl = float(cl_meta.get("max_core_pct") or 0.0)
             # Chọn 1 bài đại diện tốt nhất: trùng trung bình với tất cả bài khác thấp nhất + ưu tiên có SEO & đủ dài
             def _pick_key(m: str) -> Tuple[float, int, int, str]:
                 all_scores = [s for _, s in matches_of[m]]
@@ -1321,7 +1307,8 @@ class ClusterClassifierService:
 
             best_mid = sorted(comp, key=_pick_key)[0]
             band_tag = "TREN_50PCT" if max_in_cluster > 50.0 else ("40_50PCT" if max_in_cluster > 40.0 else f"TREN_{high_tag}PCT")
-            folder_name = f"CUM_{idx:03d}_{anchor}_{len(comp)}BAI_MAX_{int(round(max_in_cluster))}PCT_{band_tag}"
+            loi_suffix = f"_LOI_{int(round(max_core_cl))}PCT" if (max_core_cl >= eff_core and max_in_cluster <= cluster_threshold) else ""
+            folder_name = f"CUM_{idx:03d}_{anchor}_{len(comp)}BAI_MAX_{int(round(max_in_cluster))}PCT_{band_tag}{loi_suffix}"
             c_dir = dir_cluster / folder_name
             c_dir.mkdir(parents=True, exist_ok=True)
             for m in comp:
@@ -1335,11 +1322,13 @@ class ClusterClassifierService:
                 for b in comp[i + 1 :]:
                     s = pair_scores.get((a, b))
                     if s is not None:
-                        pair_lines.append(f"- {a} <-> {b}: {s:.1f}%")
+                        cs = core_scores.get((a, b))
+                        c_info = f" | Lõi D1..D3: {cs:.1f}%" if cs is not None else ""
+                        pair_lines.append(f"- {a} <-> {b}: Tổng {s:.1f}%{c_info}")
             best_note = (
                 f"CHỌN 1 BÀI TỐT NHẤT ĐỂ ĐĂNG KÊNH CHÍNH: {best_mid}\n"
                 f"Tiêu đề: {by_id[best_mid]['title_ja']}\n"
-                f"Lý do: Trùng trung bình với kho thấp nhất trong nhóm {len(comp)} bài.\n"
+                f"Lý do: Trùng trung bình với kho thấp nhất trong cụm {len(comp)} bài (Max: {max_in_cluster:.1f}%, Lõi max: {max_core_cl:.1f}%).\n"
                 f"Các bài còn lại ({', '.join(m for m in comp if m != best_mid)}) nên tách sang các kênh khác nhau hoặc viết lại.\n\n"
                 f"CHI TIẾT MỨC TRÙNG TRONG CỤM:\n" + "\n".join(pair_lines)
             )
@@ -1752,146 +1741,37 @@ Tiêu đề tham khảo: {title_ja}
         outline_reason: Dict[str, str],
         max_pct_of: Dict[str, float],
         best_match_of: Dict[str, str],
-        adj_new: Dict[str, List[str]],
-        hit_old_of: Dict[str, List[Tuple[str, float]]],
-        cluster_threshold: float,
+        adj_new: Optional[Dict[str, List[str]]] = None,
+        hit_old_of: Optional[Dict[str, List[Tuple[str, float]]]] = None,
+        cluster_threshold: float = OUTLINE_DEFAULT_THRESHOLD,
         existing_scripts: Optional[List[Dict[str, Any]]] = None,
+        plan: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Path, Dict[str, str]]:
         """
         Tự động chia các Dàn Ý thành các Folder tách biệt rõ tại `<classify_output_dir>/DAN_Y_CHIA_FOLDER/`:
         - `01_DAN_Y_DAT_DUOI_30/<ma_id>/`: CHỈ chứa Dàn Ý Đạt (<= 30%) CHƯA đưa đi tạo kịch bản.
-        - `02_DAN_Y_TRUNG_TREN_30/CUM_.../`: Các Dàn Ý giống nhau > 30% được gom theo từng cụm trùng.
-        - `03_DA_DUA_DI_TAO_KICH_BAN/<ma_id>/`: Các Dàn Ý đã duyệt đưa đi viết KB hoặc đã có Kịch bản xong (vẫn giữ ở kho để Check trùng).
+        - `02_DAN_Y_TRUNG_TREN_30/CUM_001_.../`: Mỗi nhóm trùng > 30% vào 1 folder cụm riêng chứa TRỌN BỘ Dàn ý + KB trùng nhau.
+        - `03_DA_DUA_DI_TAO_KICH_BAN/<ma_id>/`: Các bài đã duyệt đưa đi viết KB hoặc đã có Kịch bản xong.
         """
-        split_root = self.get_classify_output_dir() / OUTLINE_SPLIT_DIRNAME
-        if split_root.exists():
-            shutil.rmtree(split_root, ignore_errors=True)
-        pass_root = split_root / f"01_DAN_Y_DAT_DUOI_{int(round(cluster_threshold))}"
-        dup_root = split_root / f"02_DAN_Y_TRUNG_TREN_{int(round(cluster_threshold))}"
-        sent_root = split_root / OUTLINE_SENT_DIRNAME
-        pass_root.mkdir(parents=True, exist_ok=True)
-        dup_root.mkdir(parents=True, exist_ok=True)
-        sent_root.mkdir(parents=True, exist_ok=True)
-
-        folder_by_id: Dict[str, str] = {}
-        summary_lines = [
-            "=========================================================================",
-            f"BẢNG CHIA FOLDER DÀN Ý (CẬP NHẬT: {time.strftime('%Y-%m-%d %H:%M:%S')})",
-            f"Ngưỡng khóa Dàn Ý: <= {cluster_threshold:.0f}% ĐẠT | > {cluster_threshold:.0f}% CHẶN TRÙNG",
-            "=========================================================================",
-            "",
-        ]
-
-        def _copy_outline_bundle(mid: str, dst_dir: Path, is_pass: bool, dispatched_lbl: str = "") -> None:
-            it = items_by_id.get(mid) or {}
-            src_dir = Path(it.get("dir") or "")
-            if src_dir.exists() and src_dir.is_dir():
-                _copy_project_bundle_files(src_dir, dst_dir, mid)
-            else:
-                dst_dir.mkdir(parents=True, exist_ok=True)
-            st_lbl = dispatched_lbl or (
-                "ĐẠT — CHỜ BẠN KIỂM TRA & DUYỆT VIẾT KỊCH BẢN"
-                if is_pass
-                else "TRÙNG > NGƯỠNG (CẦN ĐỔI DÀN Ý)"
-            )
-            status_txt = "\n".join([
-                f"Mã dự án: {mid}",
-                f"Tiêu đề Nhật: {it.get('title_ja', '')}",
-                f"Đánh giá Dàn Ý: {st_lbl}",
-                f"Độ trùng cốt truyện cao nhất: {max_pct_of.get(mid, 0.0):.1f}% (so với {best_match_of.get(mid) or 'Không'})",
-                f"Lý do: {outline_reason.get(mid, '')}",
-                f"Thư mục gốc dự án (vẫn lưu Check trùng): {src_dir}",
-            ])
-            (dst_dir / "TRANG_THAI_DAN_Y.txt").write_text(status_txt, encoding="utf-8")
-            folder_by_id[mid] = str(dst_dir)
-
-        dispatched_ids = [m for m in new_ids if bool((items_by_id.get(m) or {}).get("approved_for_script"))]
-        dispatched_set = set(dispatched_ids)
-        pending_ids = [m for m in new_ids if m not in dispatched_set]
-
-        # 1) Xuất từng Dàn Ý ĐẠT (<= 30%) CHƯA đưa đi tạo KB
-        summary_lines.append("1. CÁC FOLDER DÀN Ý ĐẠT CHỜ DUYỆT VIẾT KỊCH BẢN (<= 30%):")
-        pass_ids = [m for m in pending_ids if outline_pass.get(m, False)]
-        for mid in pass_ids:
-            sub = pass_root / mid
-            _copy_outline_bundle(mid, sub, True)
-            summary_lines.append(f"  - [{mid}] ({max_pct_of.get(mid, 0.0):.1f}%) -> {sub.name}")
-        if not pass_ids:
-            summary_lines.append("  (Chưa có Dàn Ý nào đạt <= ngưỡng đang chờ)")
-
-        # 2) Gom các Dàn Ý bị chặn (> 30%) CHƯA đưa đi theo từng Cụm trùng hoặc trùng kho cũ
-        summary_lines.append("")
-        summary_lines.append(f"2. CÁC FOLDER DÀN Ý TRÙNG (> {cluster_threshold:.0f}% — BỊ CHẶN):")
-        seen_dup: Set[str] = set()
-        cum_idx = 1
-        fail_ids = [m for m in pending_ids if not outline_pass.get(m, False)]
-        for mid in fail_ids:
-            if mid in seen_dup:
-                continue
-            comp_mems: List[str] = []
-            q = deque([mid])
-            seen_comp: Set[str] = {mid}
-            while q:
-                cur = q.popleft()
-                comp_mems.append(cur)
-                for nxt in adj_new.get(cur, []):
-                    if nxt not in seen_comp and nxt not in dispatched_set:
-                        seen_comp.add(nxt)
-                        q.append(nxt)
-            for m in comp_mems:
-                seen_dup.add(m)
-
-            if len(comp_mems) >= 2:
-                anchor = comp_mems[0]
-                cdir = dup_root / f"CUM_{cum_idx:02d}_{anchor}_{len(comp_mems)}BAI"
-                cum_idx += 1
-                cdir.mkdir(parents=True, exist_ok=True)
-                notes = [f"Cụm Dàn Ý giống nhau > {cluster_threshold:.0f}%:"]
-                for m in sorted(comp_mems):
-                    is_p = bool(outline_pass.get(m, False))
-                    if not is_p:
-                        _copy_outline_bundle(m, cdir / m, False)
-                    notes.append(f"- {m}: {'[ĐẠI DIỆN ĐẠT]' if is_p else '[BỊ CHẶN TRÙNG]'} | max={max_pct_of.get(m, 0.0):.1f}% | {outline_reason.get(m, '')}")
-                    summary_lines.append(f"  - [{cdir.name}] {m} ({max_pct_of.get(m, 0.0):.1f}%)")
-                (cdir / "_TOM_TAT_CUM.txt").write_text("\n".join(notes), encoding="utf-8")
-            else:
-                hits = hit_old_of.get(mid) or []
-                ref_tag = hits[0][0] if hits else (best_match_of.get(mid) or "REF")
-                cdir = dup_root / f"TRUNG_{mid}_vs_{ref_tag}"
-                _copy_outline_bundle(mid, cdir, False)
-                summary_lines.append(f"  - [{mid}] vs {ref_tag} ({max_pct_of.get(mid, 0.0):.1f}%) -> {cdir.name}")
-
-        # 3) Xuất riêng các bài ĐÃ ĐƯA ĐI TẠO KỊCH BẢN (đã duyệt KB hoặc đã có script_clean.txt)
-        summary_lines.append("")
-        summary_lines.append(f"3. CÁC BÀI ĐÃ ĐƯA ĐI TẠO KỊCH BẢN (TÁCH RIÊNG SANG {OUTLINE_SENT_DIRNAME} — VẪN GIỮ CHECK TRÙNG):")
-        scripted_refs = list(existing_scripts or [])
-        for mid in dispatched_ids:
-            sub = sent_root / mid
-            _copy_outline_bundle(mid, sub, True, dispatched_lbl="ĐÃ DUYỆT ĐƯA ĐI VIẾT KỊCH BẢN (VẪN GIỮ CHECK TRÙNG)")
-            summary_lines.append(f"  - [{mid}] (Đã duyệt viết KB) -> {OUTLINE_SENT_DIRNAME}/{mid}")
-        for ref in scripted_refs:
-            rmid = str(ref.get("ma_id") or "").strip()
-            if not rmid:
-                continue
-            sub = sent_root / rmid
-            src_dir = Path(ref.get("dir") or "")
-            if src_dir.exists() and src_dir.is_dir():
-                _copy_project_bundle_files(src_dir, sub, rmid)
-                (sub / "TRANG_THAI_DAN_Y.txt").write_text(
-                    "\n".join([
-                        f"Mã dự án: {rmid}",
-                        f"Tiêu đề Nhật: {ref.get('title_ja', '')}",
-                        "Trạng thái: ĐÃ HOÀN THÀNH KỊCH BẢN (TÁCH KHỎI CHỜ · VẪN LƯU CHECK TRÙNG)",
-                        f"Thư mục gốc dự án: {src_dir}",
-                    ]),
-                    encoding="utf-8",
-                )
-                folder_by_id[rmid] = str(sub)
-                summary_lines.append(f"  - [{rmid}] (Đã có kịch bản) -> {OUTLINE_SENT_DIRNAME}/{rmid}")
-        if not dispatched_ids and not scripted_refs:
-            summary_lines.append("  (Chưa có bài nào đưa đi tạo kịch bản)")
-
-        (split_root / "TOM_TAT_CHIA_DAN_Y.txt").write_text("\n".join(summary_lines), encoding="utf-8")
+        eff_plan = plan or {
+            "outline_pass": outline_pass,
+            "outline_reason": outline_reason,
+            "max_pct_of": max_pct_of,
+            "best_match_of": best_match_of,
+            "planned_clusters": [],
+            "hard_triple_only_ids": [],
+        }
+        split_root, folder_by_id, _ = df.export_outline_split_folders(
+            split_root=self.get_classify_output_dir() / OUTLINE_SPLIT_DIRNAME,
+            sent_dirname=OUTLINE_SENT_DIRNAME,
+            items_by_id=items_by_id,
+            new_ids=new_ids,
+            existing_scripts=existing_scripts or [],
+            plan=eff_plan,
+            cluster_threshold=cluster_threshold,
+            copy_bundle_fn=_copy_project_bundle_files,
+            title_field="title_ja",
+        )
         return split_root, folder_by_id
 
     def evaluate_outlines_from_cache(
@@ -1904,7 +1784,7 @@ Tiêu đề tham khảo: {title_ja}
         core_lock_pct: Optional[float] = None,
         prefilter_stats: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """Phân loại toàn bộ Dàn Ý mới thành ĐẠT (<= 30% & lõi < 50%) / TRÙNG, tự chia Folder và lưu kết quả."""
+        """Phân loại toàn bộ Dàn Ý mới theo cụm chặt (<= 30% & lõi < 50% ĐẠT, mỗi cụm trùng vào 1 folder riêng)."""
         cluster_threshold = min(float(cluster_threshold or OUTLINE_DEFAULT_THRESHOLD), OUTLINE_DEFAULT_THRESHOLD)
         eff_core = float(core_lock_pct if core_lock_pct is not None else nr.load_nine_router_config(self.root_dir).get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))
         eff_max = max(0, min(OUTLINE_MAX_COMPARE_SCRIPTS, int(max_scripts or 0)))
@@ -1915,116 +1795,34 @@ Tiêu đề tham khảo: {title_ja}
         new_ids = sorted(it["ma_id"] for it in new_outlines)
         by_id = {it["ma_id"]: it for it in items}
 
-        all_pairs_map: Dict[str, float] = {}
-        max_pct_of: Dict[str, float] = {m: 0.0 for m in new_ids}
-        max_core_of: Dict[str, float] = {m: 0.0 for m in new_ids}
-        best_match_of: Dict[str, str] = {m: "" for m in new_ids}
-        hit_old_of: Dict[str, List[Tuple[str, float, str]]] = defaultdict(list)
-        adj_new: Dict[str, List[str]] = defaultdict(list)
-        core_lock_pairs: List[Dict[str, Any]] = []
+        plan = df.plan_outline_clusters(
+            new_outlines=new_outlines,
+            existing_scripts=existing_scripts,
+            cache=cache,
+            content_dims=sc.CONTENT_DIMS,
+            low_threshold=low_threshold,
+            cluster_threshold=cluster_threshold,
+            core_lock_pct=eff_core,
+        )
+        outline_pass = plan["outline_pass"]
+        outline_reason = plan["outline_reason"]
+        max_pct_of = plan["max_pct_of"]
+        max_core_of = plan["max_core_of"]
+        best_match_of = plan["best_match_of"]
+        all_pairs_map = plan["all_pairs_map"]
+        core_lock_pairs = plan["core_lock_pairs"]
+        cluster_of_new = plan["cluster_of_new"]
 
-        # 1) So Dàn Ý mới với nhau (Tổng > threshold HOẶC Khóa Lõi D1..D3 >= 50%)
-        for i, a in enumerate(new_outlines):
-            for b in new_outlines[i + 1 :]:
-                ma, mb = sorted((a["ma_id"], b["ma_id"]))
-                rec = cache.get(_pair_key(a["sha256"], b["sha256"]))
-                if rec is None:
-                    continue
-                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
-                all_pairs_map[f"{ma}|{mb}"] = pct
-                is_dup, dup_reason = df.pair_is_duplicate(
-                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
-                )
-                if core_pct is not None:
-                    max_core_of[ma] = max(max_core_of[ma], core_pct)
-                    max_core_of[mb] = max(max_core_of[mb], core_pct)
-                if pct > max_pct_of[ma] or (dup_reason == "core_lock" and not best_match_of[ma]):
-                    max_pct_of[ma] = max(max_pct_of[ma], pct)
-                    best_match_of[ma] = mb
-                if pct > max_pct_of[mb] or (dup_reason == "core_lock" and not best_match_of[mb]):
-                    max_pct_of[mb] = max(max_pct_of[mb], pct)
-                    best_match_of[mb] = ma
-                if is_dup:
-                    adj_new[ma].append(mb)
-                    adj_new[mb].append(ma)
-                    if dup_reason == "core_lock":
-                        core_lock_pairs.append({"cap": [ma, mb], "pct": pct, "core_pct": core_pct})
-
-        # 2) So Dàn Ý mới với toàn bộ Kịch Bản kho cũ (hoặc giới hạn nếu eff_max > 0)
-        for ol in new_outlines:
-            mid = ol["ma_id"]
-            for ref in existing_scripts:
-                rid = ref["ma_id"]
-                rec = cache.get(_pair_key(ol["sha256"], ref["sha256"]))
-                if rec is None:
-                    continue
-                pct, core_pct = df.load_cached_pair_metrics(rec, sc.CONTENT_DIMS)
-                p_sorted = sorted((mid, rid))
-                all_pairs_map[f"{p_sorted[0]}|{p_sorted[1]}"] = pct
-                is_dup, dup_reason = df.pair_is_duplicate(
-                    pct, core_pct, cluster_threshold=cluster_threshold, core_lock_pct=eff_core
-                )
-                if core_pct is not None:
-                    max_core_of[mid] = max(max_core_of[mid], core_pct)
-                if pct > max_pct_of[mid] or (dup_reason == "core_lock" and not best_match_of[mid]):
-                    max_pct_of[mid] = max(max_pct_of[mid], pct)
-                    best_match_of[mid] = rid
-                if is_dup:
-                    tag = f"Khóa Lõi {core_pct:.0f}%" if dup_reason == "core_lock" and core_pct is not None else f"{pct:.0f}%"
-                    hit_old_of[mid].append((rid, pct, tag))
-                    if dup_reason == "core_lock":
-                        core_lock_pairs.append({"cap": list(p_sorted), "pct": pct, "core_pct": core_pct})
-
-        # 3) Quyết định bài Đạt vs Trùng:
-        outline_pass: Dict[str, bool] = {}
-        outline_reason: Dict[str, str] = {}
-        seen_n: Set[str] = set()
-        for mid in new_ids:
-            if mid in seen_n:
-                continue
-            q = deque([mid])
-            comp = []
-            seen_n.add(mid)
-            while q:
-                cur = q.popleft()
-                comp.append(cur)
-                for nxt in adj_new[cur]:
-                    if nxt not in seen_n:
-                        seen_n.add(nxt)
-                        q.append(nxt)
-            comp.sort()
-            clean_cands = [m for m in comp if not hit_old_of[m]]
-            for m in comp:
-                if hit_old_of[m]:
-                    old_str = ", ".join(f"{r} ({tg})" for r, _, tg in sorted(hit_old_of[m], key=lambda x: -x[1])[:3])
-                    outline_pass[m] = False
-                    outline_reason[m] = f"Trùng cốt truyện kho cũ (>{cluster_threshold:.0f}% hoặc Lõi D1..D3 >= {eff_core:.0f}%): {old_str}"
-            if len(clean_cands) == 1:
-                m = clean_cands[0]
-                outline_pass[m] = True
-                outline_reason[m] = "Độc lập sạch" if max_pct_of[m] <= low_threshold else f"Đạt (cốt truyện khác, trùng {max_pct_of[m]:.0f}% <= {cluster_threshold:.0f}%)"
-            elif len(clean_cands) >= 2:
-                clean_cands.sort(key=lambda m: (0 if by_id[m].get("approved_for_script") else 1, max_pct_of[m], m))
-                keep = clean_cands[0]
-                outline_pass[keep] = True
-                outline_reason[keep] = f"Giữ đại diện nhóm ({len(clean_cands)} dàn ý giống ngưỡng/Lõi D1..D3)"
-                for drop in clean_cands[1:]:
-                    outline_pass[drop] = False
-                    c_note = f", Lõi {max_core_of[drop]:.0f}%" if max_core_of[drop] >= eff_core else ""
-                    outline_reason[drop] = f"Trùng dàn ý trong đợt với {keep} ({max_pct_of[drop]:.0f}%{c_note})"
-
-        # 4) Tự động chia toàn bộ Dàn Ý thành các Folder riêng
-        split_root, folder_by_id = self._export_outlines_to_folders(
+        split_root, folder_by_id, clusters_summary = df.export_outline_split_folders(
+            split_root=self.get_classify_output_dir() / OUTLINE_SPLIT_DIRNAME,
+            sent_dirname=OUTLINE_SENT_DIRNAME,
             items_by_id=by_id,
             new_ids=new_ids,
-            outline_pass=outline_pass,
-            outline_reason=outline_reason,
-            max_pct_of=max_pct_of,
-            best_match_of=best_match_of,
-            adj_new=adj_new,
-            hit_old_of=defaultdict(list, {k: [(r, p) for r, p, _ in v] for k, v in hit_old_of.items()}),
-            cluster_threshold=cluster_threshold,
             existing_scripts=existing_scripts,
+            plan=plan,
+            cluster_threshold=cluster_threshold,
+            copy_bundle_fn=_copy_project_bundle_files,
+            title_field="title_ja",
         )
 
         # Cập nhật trạng thái + đường dẫn folder lên saved_ideas.json
@@ -2038,6 +1836,7 @@ Tiêu đề tham khảo: {title_ja}
             m_with = best_match_of[mid]
             reason = outline_reason.get(mid, "")
             fpath = folder_by_id.get(mid, "")
+            cname = cluster_of_new.get(mid, "")
             if ok:
                 ds_dat.append(mid)
                 step_txt = f"🟢 DY ĐẠT ({pct:.0f}%)" if pct <= low_threshold else f"🟡 DY ĐẠT ({pct:.0f}%)"
@@ -2067,6 +1866,7 @@ Tiêu đề tham khảo: {title_ja}
                     "core_max_pct": cpct,
                     "core_blocked": bool((not ok) and float(cpct) >= eff_core),
                     "match_with": m_with,
+                    "cluster_id": cname,
                     "reason": reason,
                     "folder_path": fpath,
                 }
@@ -2085,6 +1885,7 @@ Tiêu đề tham khảo: {title_ja}
             "so_kho_cu_doi_chieu": len(existing_scripts),
             "so_dan_y_dat": len(ds_dat),
             "so_dan_y_trung": len(ds_trung),
+            "so_cum_trung": len(clusters_summary),
             "ty_le_trung_dan_y_pct": round(100.0 * len(ds_trung) / len(new_ids), 1) if new_ids else 0.0,
             "so_cap_vuot_nguong": pair_vals_over,
             "core_lock_hits": core_lock_pairs[:50],
@@ -2092,6 +1893,7 @@ Tiêu đề tham khảo: {title_ja}
             "trung_cao_nhat_pct": round(max(vals_of_new, default=0.0), 1),
             "trung_trung_binh_pct": round(sum(vals_of_new) / len(vals_of_new), 1) if vals_of_new else 0.0,
             "outline_split_dir": str(split_root),
+            "clusters_summary": clusters_summary,
             "ds_dat": ds_dat,
             "ds_trung": ds_trung,
             "chi_tiet_bai": detail_rows,

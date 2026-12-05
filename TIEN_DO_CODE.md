@@ -188,3 +188,16 @@
 - **Kiểm định & Test sau nâng cấp:**
   - `node --check` trên cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python).
   - `pytest tests/test_unified_writer.py -v`: **`17 passed`** (thêm `test_in_chat_web_d1_d10_extraction_for_outlines_and_scripts` chứng minh 0 lượt gọi `9router` khi Check Trùng sau khi Web đã viết Dàn Ý & Kịch Bản ở cả 2 kênh).
+
+## Cập nhật V2.4.0-UNIFIED — 05/12/2026: Gom Cụm Chặt Chống Bắc Cầu & Chia Đúng Từng Folder Cụm Trùng (Dàn Ý + Kịch Bản) Cả 2 Kênh
+- **Thuật toán Gom Cụm Chặt theo Tâm Cụm dùng chung ([`shared/shared_dedup_funnel.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_dedup_funnel.py)):**
+  - Bổ sung `cluster_tight_groups()`, `plan_outline_clusters()` và `export_outline_split_folders()` thay thế hoàn toàn phép nối bắc cầu dây chuyền (`BFS Connected Components`) dễ hút hàng chục/trăm bài khác chủ đề vào chung 1 folder khi có bài cầu nối.
+  - Mọi thành viên trong mỗi cụm `CUM_001`, `CUM_002`... bắt buộc trùng trực tiếp với Tâm cụm (`> ngưỡng%` hoặc `Khóa Lõi D1..D3 >= core_lock%`) và vượt qua chốt chặn chống mâu thuẫn ngữ nghĩa (`contradict_floor`), tách rạch ròi từng nhóm 10 bài trùng nhau sang folder cụm riêng.
+- **Sửa chia Folder Check Dàn Ý & Check Kho Kịch Bản đồng bộ 2 kênh ([`channels/nhat_drama/backend/cluster_classifier.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/cluster_classifier.py), [`channels/padre_mx/backend/cluster_classifier.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/cluster_classifier.py), [`channels/padre_mx/backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/padre_mx/backend/server.py)):**
+  - Khắc phục triệt để lỗi Mexico đổ toàn bộ Dàn Ý trùng vào chung 1 cấp `02_DAN_Y_TRUNG_TREN_30/` và nối đầy đủ API `/api/cluster/run`, `/api/cluster/check-outlines` (`reclassify_only`, `top_k`, `core_lock_pct`, `provider_mode`, bỏ giới hạn 50).
+  - Trong `DAN_Y_CHIA_FOLDER/02_DAN_Y_TRUNG_TREN_30/CUM_xxx/`: chứa **trọn bộ tất cả Dàn Ý mới + Kịch Bản kho cũ trùng nhau** (kèm `_TOM_TAT_CUM.txt` ghi rõ vai trò `[KỊCH BẢN CŨ — TÂM]`, `[ĐẠI DIỆN GIỮ LẠI BÊN 01_DAT]`, `[BỊ CHẶN TRÙNG]` và bảng điểm cặp), đồng thời bài đại diện sạch vẫn đưa sang `01_DAN_Y_DAT_DUOI_30/` để viết kịch bản.
+- **Nâng cấp UI Tab 2 cả 2 kênh ([`frontend/ui/nhat_drama/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html), [`frontend/ui/padre_mx/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html)):**
+  - Hiển thị bảng tổng hợp từng Cụm (`CUM_001...`) với các thành viên bên trong, nút `📂 Mở Cụm` và nút mới **`♻️ Chia Lại Cụm Dàn Ý (0 AI)`** (`#btn-reclassify-outlines`, cùng nút `⚡ Chia Lại Thư Mục` tự nhận diện chế độ đang xem để chia lại ngay lô 300 dàn ý đã chấm mà không tốn thêm 1 lượt AI nào).
+- **Kiểm định & Test sau nâng cấp:**
+  - `node --check` cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python).
+  - `pytest tests/test_unified_writer.py -v`: **`18 passed`** (thêm `test_tight_clustering_separates_distinct_groups_and_exports_folders` kiểm chứng tách 2 cụm 10+10 bất chấp cầu nối 31%, gom trọn `K_REF_01 + OL_01 + OL_02` vào chung `CUM_`, gom `OL_03..OL_05` vào `CUM_` riêng khác và API `reclassify_only` cả 2 kênh).

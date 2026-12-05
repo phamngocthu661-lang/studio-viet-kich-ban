@@ -1,6 +1,6 @@
 {
-  "version": "V2.3.2-UNIFIED",
-  "build_number": 223,
+  "version": "V2.4.0-UNIFIED",
+  "build_number": 224,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-05 22:34",
-  "changelog": "Tu dong hoi noi tiep ChatGPT/Gemini Web rut san dau van tay D1-D10 + Xuong song ngay sau khi viet xong Dan Y va Kich Ban o ca 2 kenh (tiet kiem 100% buoc doc mu khi Check Trung)"
+  "released_at": "2026-12-05 23:42",
+  "changelog": "Nang cap gom cum chat chong bac cau domino: tach rieng tung folder CUM_001, CUM_002... chua tron bo Dan Y + Kich Ban trung nhau (>30% / Khoa Loi) o ca 2 kenh, ho tro Chia Lai Cum Dan Y (0 AI)"
 }

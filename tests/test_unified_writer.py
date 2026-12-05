@@ -1397,14 +1397,14 @@ def test_no_50_outline_limit_core_lock_provider_switch_and_api(isolated_writer_e
             by_mid = {x["ma_id"]: x for x in rep.get("chi_tiet_bai", [])}
             assert by_mid[f"{prefix}D0058"]["outline_pass"] is False
             assert by_mid[f"{prefix}D0058"].get("core_blocked") is True
-            if ch_key == "nhat_drama":
-                assert by_mid["JPD0001"]["outline_pass"] is True
-                assert rep.get("so_dan_y_dat") == 59
-                assert rep.get("so_dan_y_trung") == 1
-            else:
-                assert by_mid["MXD0001"]["outline_pass"] is False
-                assert rep.get("so_dan_y_dat") == 58
-                assert rep.get("so_dan_y_trung") == 2
+            # V2.4.0 đồng bộ cả 2 kênh: cụm Dàn Ý không đụng Kịch Bản cũ sẽ giữ 1 đại diện ở 01_DAT (59 Đạt / 1 Bị chặn)
+            # đồng thời gom cả 2 bài trùng nhau vào chung 1 folder CUM_ ở 02_TRUNG.
+            assert by_mid[f"{prefix}D0001"]["outline_pass"] is True
+            assert by_mid[f"{prefix}D0001"].get("cluster_id")
+            assert by_mid[f"{prefix}D0001"].get("cluster_id") == by_mid[f"{prefix}D0058"].get("cluster_id")
+            assert rep.get("so_dan_y_dat") == 59
+            assert rep.get("so_dan_y_trung") == 1
+            assert rep.get("so_cum_trung") == 1
 
             # Kiểm chứng Backtest API trên chính cache vừa tạo
             bt_res = client.post(
@@ -1919,6 +1919,164 @@ def test_in_chat_web_d1_d10_extraction_for_outlines_and_scripts(isolated_writer_
     )
     assert df.sync_fingerprint_sha256(eng_jp.projects_dir / "N_WEB_01", sd_jp.FINGERPRINT_FILE, sc_file_jp) is True
     assert next(x for x in cc_jp.scan_kho_scripts(eng_jp.projects_dir) if x["ma_id"] == "N_WEB_01")["has_fingerprint"] is True
+
+
+def test_tight_clustering_separates_distinct_groups_and_exports_folders(isolated_writer_env):
+    """Kiểm chứng gom cụm chặt tách riêng từng nhóm trùng (chống bắc cầu) & xuất cụm Kịch bản + Dàn ý cả 2 kênh."""
+    import hashlib
+    from pathlib import Path
+    from shared import shared_dedup_funnel as df
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend import cluster_classifier as cc_jp
+    from channels.padre_mx.backend import cluster_classifier as cc_mx
+
+    # 1) Chống bắc cầu domino: Nhóm A (10 bài) + Nhóm B (10 bài) có cầu nối yếu A10<->B01=31%, nhưng A<->B khác = 5%
+    g1 = [f"A{i:02d}" for i in range(1, 11)]
+    g2 = [f"B{i:02d}" for i in range(1, 11)]
+    pair_scores = {}
+    for i, u in enumerate(g1):
+        for v in g1[i + 1 :]:
+            pair_scores[(u, v)] = 42.0
+    for i, u in enumerate(g2):
+        for v in g2[i + 1 :]:
+            pair_scores[(u, v)] = 45.0
+    for u in g1:
+        for v in g2:
+            pair_scores[(u, v)] = 31.0 if (u == "A10" and v == "B01") else 5.0
+
+    clusters_meta, singles = df.cluster_tight_groups(
+        g1 + g2,
+        pair_scores,
+        cluster_threshold=30.0,
+        core_lock_pct=50.0,
+    )
+    assert singles == []
+    assert len(clusters_meta) == 2, f"Phải tách đúng 2 cụm 10+10, thay vì dồn hết: {clusters_meta}"
+    assert sorted(len(c["members"]) for c in clusters_meta) == [10, 10]
+
+    # 2) Kiểm chứng Check Dàn Ý & Check Kho Kịch Bản tách cụm chuẩn + chứa trọn bộ bài trùng ở CẢ 2 kênh
+    app, client, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ch_key, cc_mod, body_sample in (
+        ("nhat_drama", cc_jp, "七十二歳の父は古い工場で毎日真面目に働き続けていた。" * 60),
+        ("padre_mx", cc_mx, "El anciano padre guardaba el documento original debajo de la mesa del taller. " * 60),
+    ):
+        ctx = app.state.contexts[ch_key]
+        eng = ctx["adas_engine"]
+        cs = ctx["cluster_service"]
+        pdir = eng.projects_dir
+        out_cls = cs.get_classify_output_dir()
+
+        def _mk_outline(mid: str, title: str):
+            d = pdir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            ol_txt = f"STORY BIBLE CANON_TABLE {mid}\n" + ("Chi tiet dan y " * 60)
+            (d / "step3_architecture.txt").write_text(ol_txt, encoding="utf-8")
+            (d / "idea_info.json").write_text(
+                json.dumps({"ma_id": mid, "locked_title": title, "has_outline": True}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            return hashlib.sha256(ol_txt.encode("utf-8")).hexdigest()
+
+        def _mk_script(mid: str, title: str):
+            d = pdir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "script_clean.txt").write_text(body_sample + f"\n{mid}", encoding="utf-8")
+            (d / "idea_info.json").write_text(
+                json.dumps({"ma_id": mid, "locked_title": title, "has_script": True}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            return hashlib.sha256((body_sample + f"\n{mid}").encode("utf-8")).hexdigest()
+
+        sha_k1 = _mk_script("K_REF_01", "Script K_REF_01")
+        sha_o1 = _mk_outline("OL_01", "Outline 1")
+        sha_o2 = _mk_outline("OL_02", "Outline 2")
+        sha_o3 = _mk_outline("OL_03", "Outline 3")
+        sha_o4 = _mk_outline("OL_04", "Outline 4")
+        sha_o5 = _mk_outline("OL_05", "Outline 5")
+        sha_clean = _mk_outline("OL_CLEAN", "Outline Clean")
+
+        def _pk(a, b):
+            sa, sb = sorted((a, b))
+            return f"{sa}|{sb}"
+
+        # Cụm 1: K_REF_01 trùng 44% với OL_01 & OL_02 -> cả 3 bài phải chung 1 folder CUM_
+        # Cụm 2: OL_03, OL_04, OL_05 trùng 48% với nhau (nhóm khác) -> chung 1 folder CUM_ khác + 1 đại diện sang 01_DAT
+        # OL_CLEAN: <= 15% -> vào riêng 01_DAN_Y_DAT
+        ol_cache = {}
+        for o_sha in (sha_o1, sha_o2):
+            ol_cache[_pk(sha_k1, o_sha)] = {"pct": 44.0, "core_pct": 60.0}
+        ol_cache[_pk(sha_o1, sha_o2)] = {"pct": 41.0, "core_pct": 55.0}
+
+        c2_shas = [sha_o3, sha_o4, sha_o5]
+        for i in range(len(c2_shas)):
+            for j in range(i + 1, len(c2_shas)):
+                ol_cache[_pk(c2_shas[i], c2_shas[j])] = {"pct": 48.0, "core_pct": 62.0}
+        # Cầu nối yếu 31% từ OL_02 sang OL_03 nhưng các cặp khác chỉ 6% -> không được dồn thành 1 cụm
+        ol_cache[_pk(sha_o2, sha_o3)] = {"pct": 31.0, "core_pct": 25.0}
+        for s_a in (sha_k1, sha_o1, sha_o2):
+            for s_b in (sha_o4, sha_o5):
+                ol_cache[_pk(s_a, s_b)] = {"pct": 6.0, "core_pct": 10.0}
+        for s_any in (sha_k1, sha_o1, sha_o2, sha_o3, sha_o4, sha_o5):
+            ol_cache[_pk(sha_clean, s_any)] = {"pct": 12.0, "core_pct": 15.0}
+
+        items_ol = cc_mod.scan_kho_outlines(pdir)
+        cs.save_outline_cache(ol_cache)
+        rep = cs.evaluate_outlines_from_cache(items_ol, ol_cache, cluster_threshold=30.0, core_lock_pct=50.0)
+        assert rep["so_cum_trung"] == 2, f"{ch_key} phải tách đúng 2 cụm trùng: {rep['clusters_summary']}"
+        assert rep["outline_split_dir"]
+
+        dup_dir = Path(rep["outline_split_dir"]) / "02_DAN_Y_TRUNG_TREN_30"
+        cum_dirs = sorted(d for d in dup_dir.iterdir() if d.is_dir() and d.name.startswith("CUM_"))
+        assert len(cum_dirs) == 2
+        # Cụm chứa K_REF_01 phải có trọn bộ K_REF_01 + OL_01 + OL_02 trong cùng 1 folder CUM_
+        c_k1 = next(d for d in cum_dirs if (d / "K_REF_01").is_dir())
+        assert sorted(p.name for p in c_k1.iterdir() if p.is_dir()) == ["K_REF_01", "OL_01", "OL_02"]
+        assert (c_k1 / "_TOM_TAT_CUM.txt").is_file()
+        # Cụm kia chứa đủ cả 3 dàn ý trùng OL_03, OL_04, OL_05
+        c_o3 = next(d for d in cum_dirs if d != c_k1)
+        assert sorted(p.name for p in c_o3.iterdir() if p.is_dir()) == ["OL_03", "OL_04", "OL_05"]
+
+        # 01_DAN_Y_DAT_DUOI_30 phải có OL_CLEAN + đúng 1 đại diện từ cụm 2
+        dat_dir = Path(rep["outline_split_dir"]) / "01_DAN_Y_DAT_DUOI_30"
+        dat_names = sorted(p.name for p in dat_dir.iterdir() if p.is_dir())
+        assert "OL_CLEAN" in dat_names
+        assert len(dat_names) == 2
+
+        # 3) Test API chia lại không tốn AI (/api/cluster/check-outlines với reclassify_only=True)
+        r_re = client.post(
+            "/api/cluster/check-outlines",
+            headers={"X-Studio-Channel": ch_key},
+            json={"cluster_threshold": 30, "reclassify_only": True, "core_lock_pct": 50},
+        )
+        assert r_re.status_code == 200, r_re.text
+
+        # 4) Check Kho Kịch Bản cũng chia 2 cụm riêng biệt không bắc cầu
+        sk_shas = {mid: _mk_script(mid, f"Title {mid}") for mid in ("S1", "S2", "S3", "S4", "S5", "S6")}
+        sc_cache = {
+            _pk(sk_shas["S1"], sk_shas["S2"]): {"pct": 50.0, "core_pct": 65.0},
+            _pk(sk_shas["S1"], sk_shas["S3"]): {"pct": 48.0, "core_pct": 60.0},
+            _pk(sk_shas["S2"], sk_shas["S3"]): {"pct": 46.0, "core_pct": 58.0},
+            _pk(sk_shas["S4"], sk_shas["S5"]): {"pct": 52.0, "core_pct": 70.0},
+            _pk(sk_shas["S4"], sk_shas["S6"]): {"pct": 49.0, "core_pct": 65.0},
+            _pk(sk_shas["S5"], sk_shas["S6"]): {"pct": 51.0, "core_pct": 68.0},
+            _pk(sk_shas["S3"], sk_shas["S4"]): {"pct": 36.0, "core_pct": 25.0},  # cầu nối yếu
+        }
+        for sa in ("S1", "S2"):
+            for sb in ("S4", "S5", "S6"):
+                sc_cache[_pk(sk_shas[sa], sk_shas[sb])] = {"pct": 6.0, "core_pct": 10.0}
+        items_sc = cc_mod.scan_kho_scripts(pdir)
+        sc_items_only = [it for it in items_sc if it["ma_id"].startswith("S")]
+        rep_sc = cs.classify_and_export_from_cache(
+            sc_items_only, sc_cache, low_threshold=20.0, cluster_threshold=35.0, core_lock_pct=50.0
+        )
+        assert rep_sc["so_cum_trung"] == 2
+        sc_cluster_dirs = [d for d in (out_cls / "03_CUM_TRUNG_TREN_35").iterdir() if d.is_dir()]
+        assert len(sc_cluster_dirs) == 2
+
 
 
 

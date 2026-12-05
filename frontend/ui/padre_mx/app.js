@@ -485,28 +485,44 @@
     } catch (e) { alert(e.message); }
   }
 
-  $("btn-cluster-run").addEventListener("click", () => startCluster(false));
-  if ($("btn-cluster-reclassify")) $("btn-cluster-reclassify").addEventListener("click", () => startCluster(true));
-  $("btn-check-outlines").addEventListener("click", async () => {
+  async function startCheckOutlinesMX(reclassifyOnly = false) {
     try {
-      const forceRescore = !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
+      const isReclassify = reclassifyOnly === true;
+      const forceRescore = !isReclassify && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
       const rawMax = $("inp-max-scripts") ? $("inp-max-scripts").value : "0";
       const parsedMax = parseInt(rawMax === "" || rawMax === undefined ? "0" : rawMax, 10);
       const maxKb = Number.isFinite(parsedMax) ? Math.max(0, Math.min(5000, parsedMax)) : 0;
-      const { prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
+      const { low, high, prefilterMode, topK, batchSize, coreLockPct, providerMode } = _readClusterThresholdsFromUI();
       await api("/api/cluster/check-outlines", "POST", {
-        cluster_threshold: 30,
+        low_threshold: low,
+        cluster_threshold: Math.min(high || 30, 30),
         max_scripts: maxKb,
         mode: prefilterMode,
         top_k: topK,
         batch_size: batchSize,
         core_lock_pct: coreLockPct,
         provider_mode: providerMode,
+        reclassify_only: isReclassify,
         force_rescore_all: forceRescore,
       });
       setActiveClusterFilter("outline_report");
     } catch (e) { alert(e.message); }
-  });
+  }
+
+  $("btn-cluster-run").addEventListener("click", () => startCluster(false));
+  if ($("btn-cluster-reclassify")) {
+    $("btn-cluster-reclassify").addEventListener("click", () => {
+      if (activeClusterFilter === "outline_report" || (!latestClusterReport && latestOutlineItemsInKho.length > 0)) {
+        startCheckOutlinesMX(true);
+        return;
+      }
+      startCluster(true);
+    });
+  }
+  $("btn-check-outlines").addEventListener("click", () => startCheckOutlinesMX(false));
+  if ($("btn-reclassify-outlines")) {
+    $("btn-reclassify-outlines").addEventListener("click", () => startCheckOutlinesMX(true));
+  }
 
   document.querySelectorAll("[data-cfilter]").forEach((b) => {
     b.addEventListener("click", () => setActiveClusterFilter(b.dataset.cfilter));
@@ -584,20 +600,34 @@
       const pfNote = pf.total_possible_pairs
         ? ` · <span class="pill ok">Phễu ${escapeHtml((pf.mode || "hybrid").toUpperCase())}: chấm ${pf.selected_pairs || 0}/${pf.total_possible_pairs} cặp (tiết kiệm ${pf.savings_pct || 0}%)</span>`
         : "";
+      const clList = Array.isArray(outRep.clusters_summary) ? outRep.clusters_summary : [];
+      const cumCnt = outRep.so_cum_trung ?? clList.length;
       const coreNote = ` · Khóa lõi D1-D3: <strong>&ge; ${outRep.core_lock_pct ?? 50}%</strong>`;
-      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · <span class="pill warn">${cumCnt} Cụm riêng</span> · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
+      const clusterSummaryRows = clList.map((cl) => {
+        const mems = (cl.members || []).map((m) => {
+          if ((cl.refs || []).includes(m)) return `<span class="pill">${escapeHtml(m)} (KB gốc)</span>`;
+          if (cl.keep_id === m) return `<span class="pill ok">${escapeHtml(m)} (Giữ)</span>`;
+          return `<span class="pill bad">${escapeHtml(m)}</span>`;
+        }).join(" ");
+        const openClBtn = cl.folder
+          ? `<button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(cl.folder)}" data-mid="${escapeHtml(cl.anchor || "")}" type="button" style="padding:2px 7px;">📂 Mở Cụm</button>`
+          : "";
+        return `<tr style="background:#172033;"><td class="mono"><span class="pill bad">${escapeHtml(cl.cluster_name || "CỤM")}</span></td><td colspan="2">${mems}</td><td><strong>${cl.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(cl.anchor || "—")}</td><td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td></tr>`;
+      }).join("");
       if (!items.length) {
         tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
         return;
       }
-      tbody.innerHTML = bannerRow + items.map((it) => {
+      tbody.innerHTML = bannerRow + clusterSummaryRows + items.map((it) => {
         const passed = it.outline_pass !== undefined ? !!it.outline_pass : !!it.pass;
         const cls = passed ? "ok" : "bad";
         const coreTag = it.core_blocked ? " (Khóa Lõi)" : (it.core_max_pct > 0 ? ` · Lõi ${it.core_max_pct}%` : "");
+        const clBadge = it.cluster_id ? ` <span class="pill warn">${escapeHtml(it.cluster_id)}</span>` : "";
         const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : `🔴 Trùng${coreTag}`);
         const fpath = it.folder_path || it.folder || "";
         const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
-        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span></td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
+        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span>${clBadge}</td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
       }).join("");
       tbody.querySelectorAll(".btn-open-sub-folder").forEach((b) => {
         b.addEventListener("click", () => openFolder(b.dataset.fpath || "", "", b.dataset.mid || ""));

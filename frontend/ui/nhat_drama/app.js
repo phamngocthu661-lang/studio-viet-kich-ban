@@ -856,15 +856,36 @@
       const cmpLbl = (outRep.max_compare_scripts && outRep.max_compare_scripts > 0)
         ? `${outRep.so_kho_cu_doi_chieu}/${outRep.max_compare_scripts}`
         : `${outRep.so_kho_cu_doi_chieu} (100% kho)`;
+      const clList = Array.isArray(outRep.clusters_summary) ? outRep.clusters_summary : [];
+      const cumCnt = outRep.so_cum_trung ?? clList.length;
       const bannerRow = `
         <tr style="background:#0f172a;">
           <td colspan="6">
             <strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? 30}% · Khóa Lõi &ge; ${outRep.core_lock_pct ?? 50}%):</strong> ${outRep.tong_dan_y_moi} dàn ý mới (đối chiếu ${cmpLbl} kịch bản)
             · <span class="pill pill-green">Đạt: ${outRep.so_dan_y_dat}</span>
             · <span class="pill pill-red">Trùng: ${outRep.so_dan_y_trung} (${outRep.ty_le_trung_dan_y_pct}%)</span>
+            · <span class="pill pill-yellow">${cumCnt} Cụm riêng</span>
             · Cặp vượt ngưỡng: <strong>${outRep.so_cap_vuot_nguong}</strong> · Max: <strong>${outRep.trung_cao_nhat_pct}%</strong> · TB: <strong>${outRep.trung_trung_binh_pct}%</strong>${pf}${unchkNote}
           </td>
         </tr>`;
+      const clusterSummaryRows = clList.map((cl) => {
+        const mems = (cl.members || []).map((m) => {
+          if ((cl.refs || []).includes(m)) return `<span class="pill pill-blue">${escapeHtml(m)} (KB gốc)</span>`;
+          if (cl.keep_id === m) return `<span class="pill pill-green">${escapeHtml(m)} (Giữ)</span>`;
+          return `<span class="pill pill-red">${escapeHtml(m)}</span>`;
+        }).join(" ");
+        const openClBtn = cl.folder
+          ? `<button class="btn btn-sm btn-open-sub-folder" data-fpath="${escapeHtml(cl.folder)}" data-mid="${escapeHtml(cl.anchor || "")}" type="button" style="padding:2px 6px;">📂 Mở Cụm</button>`
+          : "";
+        return `
+          <tr style="background:#172033;">
+            <td class="mono"><span class="pill pill-red">${escapeHtml(cl.cluster_name || "CỤM")}</span></td>
+            <td colspan="2">${mems}</td>
+            <td><strong>${cl.max_pct ?? 0}%</strong></td>
+            <td class="mono">${escapeHtml(cl.anchor || "—")}</td>
+            <td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td>
+          </tr>`;
+      }).join("");
       if (!items.length) {
         tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào chưa viết kịch bản để kiểm tra.</td></tr>';
         return;
@@ -872,6 +893,7 @@
       const rowsHtml = items.map((it) => {
         const cls = it.outline_pass ? "pill-green" : "pill-red";
         const lbl = it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (it.outline_pass ? "🟢 Đạt (Viết KB)" : "🔴 Trùng (>30%)");
+        const clBadge = it.cluster_id ? `<span class="pill pill-yellow" style="margin-left:4px;">${escapeHtml(it.cluster_id)}</span>` : "";
         const openBtn = it.folder_path
           ? ` <button class="btn btn-sm btn-open-sub-folder" data-fpath="${escapeHtml(it.folder_path)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 6px;">📂 Mở Folder</button>`
           : "";
@@ -879,13 +901,13 @@
           <tr>
             <td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td>
             <td>${escapeHtml((it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td>
-            <td><span class="pill ${cls}">${lbl}</span></td>
+            <td><span class="pill ${cls}">${lbl}</span>${clBadge}</td>
             <td><strong>${it.max_pct ?? 0}%</strong></td>
             <td class="mono">${escapeHtml(it.match_with || "—")}</td>
             <td class="muted">${escapeHtml(it.reason || "")}${openBtn}</td>
           </tr>`;
       }).join("");
-      tbody.innerHTML = bannerRow + rowsHtml;
+      tbody.innerHTML = bannerRow + clusterSummaryRows + rowsHtml;
       tbody.querySelectorAll(".btn-open-sub-folder").forEach((b) => {
         b.addEventListener("click", () => {
           openFolder(b.dataset.fpath || "", "", b.dataset.mid || "");
@@ -1061,9 +1083,10 @@
     } catch (e) { alert(e.message); }
   }
 
-  async function startCheckOutlines() {
+  async function startCheckOutlines(reclassifyOnly = false) {
     try {
-      const forceRescore = !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
+      const isReclassify = reclassifyOnly === true;
+      const forceRescore = !isReclassify && !!($("chk-force-rescore-all") && $("chk-force-rescore-all").checked);
       if (forceRescore && !confirm("Chấm lại toàn bộ Dàn Ý từ đầu (bỏ qua cache điểm cũ)?")) {
         return;
       }
@@ -1071,13 +1094,15 @@
       const outlineThresh = Math.min(rawThresh, 30);
       const rawMax = parseInt(($("inp-max-scripts") && $("inp-max-scripts").value) || "0", 10);
       const maxKb = Number.isFinite(rawMax) ? Math.max(0, Math.min(5000, rawMax)) : 0;
-      await saveNineRouterFromUI(true);
+      if (!isReclassify) {
+        await saveNineRouterFromUI(true);
+      }
       await api("/api/cluster/check-outlines", "POST", {
         low_threshold: parseFloat($("inp-low-threshold").value) || 20,
         cluster_threshold: outlineThresh,
         recheck_from: parseFloat($("inp-recheck-from").value) || 25,
         mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
-        reclassify_only: false,
+        reclassify_only: isReclassify,
         force_rescore_all: forceRescore,
         max_scripts: maxKb,
         top_k: parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16,
@@ -1090,7 +1115,10 @@
   }
 
   if ($("btn-cluster-check-outlines")) {
-    $("btn-cluster-check-outlines").addEventListener("click", startCheckOutlines);
+    $("btn-cluster-check-outlines").addEventListener("click", () => startCheckOutlines(false));
+  }
+  if ($("btn-reclassify-outlines")) {
+    $("btn-reclassify-outlines").addEventListener("click", () => startCheckOutlines(true));
   }
   if ($("btn-open-outline-split-dir")) {
     $("btn-open-outline-split-dir").addEventListener("click", () => openFolder(outlineSplitDir || "", "outline_split"));
@@ -1099,7 +1127,13 @@
     $("btn-open-outline-sent-dir").addEventListener("click", () => openFolder(outlineSentDir || "", "outline_sent"));
   }
   $("btn-cluster-run").addEventListener("click", () => startCluster(false));
-  $("btn-cluster-reclassify").addEventListener("click", () => startCluster(true));
+  $("btn-cluster-reclassify").addEventListener("click", () => {
+    if (activeClusterFilter === "outline_report" || (!latestClusterReport && latestOutlineItemsInKho.length > 0)) {
+      startCheckOutlines(true);
+      return;
+    }
+    startCluster(true);
+  });
   $("btn-cluster-stop").addEventListener("click", () => api("/api/cluster/stop", "POST", {}).catch((e) => alert(e.message)));
 
   // -------------------- Detail Modal --------------------

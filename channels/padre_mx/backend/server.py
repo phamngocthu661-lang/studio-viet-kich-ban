@@ -144,10 +144,14 @@ class ClusterRunReq(BaseModel):
     low_threshold: float = 20.0
     cluster_threshold: float = 35.0
     recheck_from: Optional[float] = 25.0
-    mode: str = "full"
+    mode: str = "hybrid"
     reclassify_only: bool = False
     force_rescore_all: bool = False
-    max_scripts: Optional[int] = 50
+    max_scripts: Optional[int] = 0
+    top_k: Optional[int] = None
+    batch_size: Optional[int] = None
+    core_lock_pct: Optional[float] = None
+    provider_mode: Optional[str] = None
 
 
 class SetDirsReq(BaseModel):
@@ -649,6 +653,9 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             mode=req.mode,
             reclassify_only=req.reclassify_only,
             force_rescore_all=req.force_rescore_all,
+            top_k=req.top_k,
+            core_lock_pct=req.core_lock_pct,
+            provider_mode=req.provider_mode,
         )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])
@@ -656,7 +663,17 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
 
     @app.post("/api/cluster/check-outlines")
     def api_cluster_check_outlines(req: ClusterRunReq):
-        res = cluster_service.start_check_outlines_async(cluster_threshold=min(float(req.cluster_threshold or 30.0), 30.0), max_scripts=min(max(1, int(req.max_scripts or 50)), 50), force_rescore_all=req.force_rescore_all)
+        eff_max = max(0, min(5000, int(req.max_scripts or 0)))
+        res = cluster_service.start_check_outlines_async(
+            cluster_threshold=min(float(req.cluster_threshold or 30.0), 30.0),
+            max_scripts=eff_max,
+            force_rescore_all=req.force_rescore_all,
+            mode=req.mode,
+            reclassify_only=req.reclassify_only,
+            top_k=req.top_k,
+            core_lock_pct=req.core_lock_pct,
+            provider_mode=req.provider_mode,
+        )
         if not res.get("ok"):
             raise HTTPException(status_code=400, detail=res["message"])
         return res

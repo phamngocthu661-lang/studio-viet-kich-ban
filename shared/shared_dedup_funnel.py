@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import shutil
 import threading
 import time
 import unicodedata
@@ -1081,3 +1082,566 @@ def extract_and_persist_in_chat_fingerprint(
         except Exception:
             pass
     return None
+
+
+def cluster_tight_groups(
+    node_ids: Sequence[str],
+    pair_scores: Dict[Tuple[str, str], float],
+    core_scores: Optional[Dict[Tuple[str, str], Optional[float]]] = None,
+    *,
+    cluster_threshold: float = 30.0,
+    core_lock_pct: float = DEFAULT_CORE_LOCK_PCT,
+    anchor_priority_ids: Optional[Iterable[str]] = None,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Gom cụm chặt theo Tâm cụm (Greedy Anchor Star + Kiểm tra chống mâu thuẫn),
+    chặn hiệu ứng bắc cầu dây chuyền (BFS domino) gom hàng chục/trăm bài khác chủ đề vào 1 folder.
+
+    - Mỗi cụm luôn quay quanh 1 Tâm (`anchor`) thực sự trùng trực tiếp > ngưỡng (hoặc dính Khóa Lõi D1..D3)
+      với các thành viên trong cụm, không kéo dài dây chuyền vô tận.
+    - Trả về `(clusters_meta, singles)`:
+      * `clusters_meta`: danh sách dict `{"anchor", "members", "max_pct", "max_core_pct", "pair_edges"}`
+      * `singles`: các mã không trùng > ngưỡng (hoặc Lõi) với bất kỳ mã nào khác.
+    """
+    ids = sorted({str(m) for m in node_ids if str(m).strip()})
+    prio_set = {str(x) for x in (anchor_priority_ids or ()) if str(x).strip()}
+    c_map = core_scores or {}
+
+    def _get_scores(u: str, v: str) -> Tuple[Optional[float], Optional[float]]:
+        pct = pair_scores.get((u, v))
+        if pct is None:
+            pct = pair_scores.get((v, u))
+        cpct = c_map.get((u, v))
+        if cpct is None:
+            cpct = c_map.get((v, u))
+        return pct, cpct
+
+    # Đồ thị cạnh trùng hợp lệ: dup_adj[u][v] = (pct, core_pct, dup_reason)
+    dup_adj: Dict[str, Dict[str, Tuple[float, Optional[float], str]]] = {m: {} for m in ids}
+    for i, a in enumerate(ids):
+        for b in ids[i + 1 :]:
+            pct, cpct = _get_scores(a, b)
+            if pct is None:
+                continue
+            is_dup, reason = pair_is_duplicate(
+                float(pct), cpct, cluster_threshold=float(cluster_threshold), core_lock_pct=float(core_lock_pct)
+            )
+            if is_dup:
+                dup_adj[a][b] = (float(pct), cpct, reason)
+                dup_adj[b][a] = (float(pct), cpct, reason)
+
+    unassigned: Set[str] = {m for m in ids if dup_adj[m]}
+    singles: List[str] = [m for m in ids if not dup_adj[m]]
+    raw_clusters: List[Tuple[str, List[str]]] = []
+
+    contradict_floor = max(12.0, float(cluster_threshold) * 0.45)
+
+    def _conflicts_with_group(cand: str, members: Sequence[str]) -> bool:
+        for ex in members:
+            pct_em, cpct_em = _get_scores(cand, ex)
+            if pct_em is not None:
+                if float(pct_em) < contradict_floor and (cpct_em is None or float(cpct_em) < float(core_lock_pct) * 0.65):
+                    return True
+        return False
+
+    while unassigned:
+        # Chỉ xét các node còn tối thiểu 1 hàng xóm cũng đang unassigned
+        active_cands = [
+            u for u in unassigned if any(v in unassigned for v in dup_adj[u])
+        ]
+        if not active_cands:
+            break
+
+        def _anchor_rank(u: str) -> Tuple[int, int, float, str]:
+            un_deg = sum(1 for v in dup_adj[u] if v in unassigned)
+            un_sum = sum(dup_adj[u][v][0] for v in dup_adj[u] if v in unassigned)
+            return (1 if u in prio_set else 0, un_deg, round(un_sum, 3), u)
+
+        anchor = max(active_cands, key=lambda u: (_anchor_rank(u)[:3], -ord(u[0]) if u else 0, u))
+        # Chọn hàng xóm trực tiếp của anchor đang unassigned theo điểm trùng giảm dần
+        nbrs = sorted(
+            (v for v in dup_adj[anchor] if v in unassigned),
+            key=lambda v: (
+                dup_adj[anchor][v][0],
+                float(dup_adj[anchor][v][1] or 0.0),
+                v,
+            ),
+            reverse=True,
+        )
+        group = [anchor]
+        for v in nbrs:
+            if not _conflicts_with_group(v, group):
+                group.append(v)
+        if len(group) == 1 and nbrs:
+            # Ít nhất ghép bạn trùng mạnh nhất với anchor (vì 2 bài này trực tiếp trùng > ngưỡng)
+            group.append(nbrs[0])
+
+        if len(group) >= 2:
+            for m in group:
+                unassigned.discard(m)
+            raw_clusters.append((anchor, group))
+        else:
+            break
+
+    # Xử lý các node bị sót lại (tức toàn bộ hàng xóm của node đó đều đã vào cụm khác):
+    # Gắn vào cụm chứa hàng xóm trực tiếp trùng cao nhất để không bao giờ đánh nhầm bài trùng thành "độc lập sạch".
+    if unassigned:
+        member_to_cidx: Dict[str, int] = {}
+        for cidx, (_anc, grp) in enumerate(raw_clusters):
+            for m in grp:
+                member_to_cidx[m] = cidx
+
+        leftovers = sorted(
+            unassigned,
+            key=lambda u: max((v[0] for v in dup_adj[u].values()), default=0.0),
+            reverse=True,
+        )
+        for u in leftovers:
+            best_cidx = -1
+            best_score = -1.0
+            for nb, (pct_v, cpct_v, _) in dup_adj[u].items():
+                if nb in member_to_cidx:
+                    eff_sc = pct_v + (0.25 * float(cpct_v) if cpct_v is not None else 0.0)
+                    if eff_sc > best_score:
+                        best_score = eff_sc
+                        best_cidx = member_to_cidx[nb]
+            if best_cidx >= 0:
+                raw_clusters[best_cidx][1].append(u)
+                member_to_cidx[u] = best_cidx
+                unassigned.discard(u)
+
+        # Trường hợp còn cặp đôi sót nối với nhau
+        rem_nodes = sorted(unassigned)
+        still_used: Set[str] = set()
+        for a in rem_nodes:
+            if a in still_used:
+                continue
+            mates = [b for b in sorted(dup_adj[a]) if b in unassigned and b not in still_used and b != a]
+            if mates:
+                grp = [a, *mates]
+                for x in grp:
+                    still_used.add(x)
+                raw_clusters.append((a, grp))
+        for x in rem_nodes:
+            if x not in still_used:
+                singles.append(x)
+
+    clusters_meta: List[Dict[str, Any]] = []
+    for anchor, raw_mems in raw_clusters:
+        mems = sorted(set(raw_mems))
+        edges: List[Tuple[str, str, float, Optional[float]]] = []
+        max_pct = 0.0
+        max_core = 0.0
+        for i, a in enumerate(mems):
+            for b in mems[i + 1 :]:
+                pct, cpct = _get_scores(a, b)
+                if pct is not None:
+                    fpct = float(pct)
+                    fcpct = float(cpct) if cpct is not None else None
+                    edges.append((a, b, fpct, fcpct))
+                    if fpct > max_pct:
+                        max_pct = fpct
+                    if fcpct is not None and fcpct > max_core:
+                        max_core = fcpct
+        clusters_meta.append(
+            {
+                "anchor": anchor,
+                "members": mems,
+                "max_pct": round(max_pct, 1),
+                "max_core_pct": round(max_core, 1),
+                "pair_edges": sorted(edges, key=lambda e: -e[2]),
+            }
+        )
+
+    clusters_meta.sort(key=lambda c: (-len(c["members"]), -c["max_pct"], c["anchor"]))
+    return clusters_meta, sorted(singles)
+
+
+def plan_outline_clusters(
+    *,
+    new_outlines: Sequence[Dict[str, Any]],
+    existing_scripts: Sequence[Dict[str, Any]],
+    cache: Dict[str, Dict[str, Any]],
+    content_dims: Sequence[Tuple[str, str, int]],
+    low_threshold: float = 20.0,
+    cluster_threshold: float = 30.0,
+    core_lock_pct: float = DEFAULT_CORE_LOCK_PCT,
+    hard_triple_hits: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """
+    Lập kế hoạch phân cụm Dàn Ý mới + Kịch Bản kho cũ bằng thuật toán gom cụm chặt (không bắc cầu):
+    - Nếu Kịch Bản cũ trùng > ngưỡng với Dàn Ý mới: Kịch bản cũ làm Tâm cụm, gom toàn bộ Dàn Ý trùng nó vào chung 1 folder CUM_.
+    - Nếu một nhóm Dàn Ý mới trùng nhau > ngưỡng (chưa đụng KB cũ): giữ 1 đại diện ĐẠT vào 01_DAN_Y_DAT,
+      ĐỒNG THỜI gom trọn bộ cả cụm (gồm đại diện + các bản trùng) vào folder CUM_ riêng để đối chiếu trực tiếp.
+    - Các nhóm trùng khác nhau tách thành các folder CUM_001, CUM_002... hoàn toàn riêng biệt.
+    """
+    all_items = list(existing_scripts) + list(new_outlines)
+    by_id = {str(it["ma_id"]): it for it in all_items}
+    new_ids = sorted(str(it["ma_id"]) for it in new_outlines)
+    ref_set = {str(it["ma_id"]) for it in existing_scripts}
+    ht_hits = hard_triple_hits or {}
+
+    def _pk(sha_a: str, sha_b: str) -> str:
+        a, b = sorted((str(sha_a), str(sha_b)))
+        return f"{a}|{b}"
+
+    pair_scores: Dict[Tuple[str, str], float] = {}
+    core_scores: Dict[Tuple[str, str], Optional[float]] = {}
+    all_pairs_map: Dict[str, float] = {}
+    max_pct_of: Dict[str, float] = {m: 0.0 for m in new_ids}
+    max_core_of: Dict[str, float] = {m: 0.0 for m in new_ids}
+    best_match_of: Dict[str, str] = {m: "" for m in new_ids}
+    core_lock_pairs: List[Dict[str, Any]] = []
+
+    # 1) Nạp toàn bộ cạnh giữa new<->new và new<->existing_script
+    for i, a in enumerate(new_outlines):
+        ma = str(a["ma_id"])
+        for b in new_outlines[i + 1 :]:
+            mb = str(b["ma_id"])
+            rec = cache.get(_pk(a["sha256"], b["sha256"]))
+            if rec is None:
+                continue
+            pct, cpct = load_cached_pair_metrics(rec, content_dims)
+            k_ab = tuple(sorted((ma, mb)))
+            pair_scores[k_ab] = float(pct)
+            core_scores[k_ab] = cpct
+            all_pairs_map[f"{k_ab[0]}|{k_ab[1]}"] = float(pct)
+            is_dup, reason = pair_is_duplicate(pct, cpct, cluster_threshold=cluster_threshold, core_lock_pct=core_lock_pct)
+            if cpct is not None:
+                max_core_of[ma] = max(max_core_of[ma], float(cpct))
+                max_core_of[mb] = max(max_core_of[mb], float(cpct))
+            if pct > max_pct_of[ma] or (is_dup and reason == "core_lock" and not best_match_of[ma]):
+                max_pct_of[ma] = max(max_pct_of[ma], float(pct))
+                best_match_of[ma] = mb
+            if pct > max_pct_of[mb] or (is_dup and reason == "core_lock" and not best_match_of[mb]):
+                max_pct_of[mb] = max(max_pct_of[mb], float(pct))
+                best_match_of[mb] = ma
+            if is_dup and reason == "core_lock":
+                core_lock_pairs.append({"cap": list(k_ab), "pct": pct, "core_pct": cpct})
+
+        for ref in existing_scripts:
+            rid = str(ref["ma_id"])
+            rec = cache.get(_pk(a["sha256"], ref["sha256"]))
+            if rec is None:
+                continue
+            pct, cpct = load_cached_pair_metrics(rec, content_dims)
+            k_ar = tuple(sorted((ma, rid)))
+            pair_scores[k_ar] = float(pct)
+            core_scores[k_ar] = cpct
+            all_pairs_map[f"{k_ar[0]}|{k_ar[1]}"] = float(pct)
+            is_dup, reason = pair_is_duplicate(pct, cpct, cluster_threshold=cluster_threshold, core_lock_pct=core_lock_pct)
+            if cpct is not None:
+                max_core_of[ma] = max(max_core_of[ma], float(cpct))
+            if pct > max_pct_of[ma] or (is_dup and reason == "core_lock" and not best_match_of[ma]):
+                max_pct_of[ma] = max(max_pct_of[ma], float(pct))
+                best_match_of[ma] = rid
+            if is_dup and reason == "core_lock":
+                core_lock_pairs.append({"cap": list(k_ar), "pct": pct, "core_pct": cpct})
+
+    # 2) Gom cụm chặt trên toàn bộ bài (ưu tiên Kịch bản cũ hoặc Dàn ý đã duyệt làm Tâm)
+    priority_anchors = set(ref_set) | {
+        m for m in new_ids if bool(by_id[m].get("approved_for_script"))
+    }
+    clusters_meta, singles_all = cluster_tight_groups(
+        list(by_id.keys()),
+        pair_scores,
+        core_scores,
+        cluster_threshold=cluster_threshold,
+        core_lock_pct=core_lock_pct,
+        anchor_priority_ids=priority_anchors,
+    )
+
+    outline_pass: Dict[str, bool] = {}
+    outline_reason: Dict[str, str] = {}
+    cluster_of_new: Dict[str, str] = {}
+    planned_clusters: List[Dict[str, Any]] = []
+
+    for idx, cl in enumerate(clusters_meta, 1):
+        mems = cl["members"]
+        refs_in_cl = [m for m in mems if m in ref_set]
+        news_in_cl = [m for m in mems if m not in ref_set]
+        if not news_in_cl:
+            continue
+
+        anchor = cl["anchor"]
+        max_c = float(cl["max_pct"])
+        max_core = float(cl["max_core_pct"])
+        has_core_lock = max_core >= float(core_lock_pct)
+        loi_tag = f"_LOI_{int(round(max_core))}PCT" if has_core_lock and max_c <= float(cluster_threshold) else ""
+        cname = f"CUM_{idx:03d}_{anchor}_{len(mems)}BAI_MAX_{int(round(max_c))}PCT{loi_tag}"
+
+        keep_id: Optional[str] = None
+        if refs_in_cl:
+            # Có kịch bản kho cũ trong cụm -> chặn tất cả Dàn ý mới trong cụm này để tránh trùng bài đã làm
+            ref_lbl = ", ".join(refs_in_cl[:3])
+            for m in news_in_cl:
+                cluster_of_new[m] = cname
+                if m in ht_hits:
+                    outline_pass[m] = False
+                    outline_reason[m] = f"[{cname}] Trùng kho cũ ({ref_lbl}) & Hard Triple {ht_hits[m]}"
+                else:
+                    outline_pass[m] = False
+                    c_txt = f", Lõi {max_core_of[m]:.0f}%" if max_core_of[m] >= core_lock_pct else ""
+                    outline_reason[m] = (
+                        f"[{cname}] Trùng kịch bản kho cũ {best_match_of[m] or ref_lbl} "
+                        f"({max_pct_of[m]:.1f}%{c_txt})"
+                    )
+        else:
+            # Cụm toàn Dàn Ý mới: lọc những bài không dính Hard Triple, chọn 1 bài tốt nhất làm đại diện ĐẠT
+            clean_news = [m for m in news_in_cl if m not in ht_hits]
+            if clean_news:
+                clean_news.sort(
+                    key=lambda m: (
+                        0 if by_id[m].get("approved_for_script") else 1,
+                        max_pct_of[m],
+                        m,
+                    )
+                )
+                keep_id = clean_news[0]
+                outline_pass[keep_id] = True
+                cluster_of_new[keep_id] = cname
+                outline_reason[keep_id] = (
+                    f"[{cname}] ĐẠI DIỆN GIỮ LẠI (nhóm {len(mems)} dàn ý trùng >{cluster_threshold:.0f}% — đưa sang 01_DAT)"
+                )
+            for m in news_in_cl:
+                if m == keep_id:
+                    continue
+                cluster_of_new[m] = cname
+                outline_pass[m] = False
+                if m in ht_hits:
+                    outline_reason[m] = f"[{cname}] Trùng Hard Triple {ht_hits[m]} & trùng cụm"
+                else:
+                    c_txt = f", Lõi {max_core_of[m]:.0f}%" if max_core_of[m] >= core_lock_pct else ""
+                    outline_reason[m] = (
+                        f"[{cname}] Trùng dàn ý với {keep_id or anchor} ({max_pct_of[m]:.1f}%{c_txt})"
+                    )
+
+        planned_clusters.append(
+            {
+                "cluster_name": cname,
+                "anchor": anchor,
+                "members": mems,
+                "refs": refs_in_cl,
+                "new_members": news_in_cl,
+                "keep_id": keep_id,
+                "max_pct": max_c,
+                "max_core_pct": max_core,
+                "pair_edges": cl["pair_edges"],
+            }
+        )
+
+    # Các Dàn ý không thuộc cụm trùng nào
+    hard_triple_only_ids: List[str] = []
+    for m in new_ids:
+        if m in outline_pass:
+            continue
+        if m in ht_hits:
+            outline_pass[m] = False
+            outline_reason[m] = f"Trùng Hard Triple V5.2 với {ht_hits[m]}"
+            hard_triple_only_ids.append(m)
+        else:
+            outline_pass[m] = True
+            outline_reason[m] = (
+                "Độc lập sạch"
+                if max_pct_of[m] <= float(low_threshold)
+                else f"Đạt chuẩn <= {cluster_threshold:.0f}% (cao nhất {max_pct_of[m]:.1f}%)"
+            )
+
+    return {
+        "outline_pass": outline_pass,
+        "outline_reason": outline_reason,
+        "max_pct_of": max_pct_of,
+        "max_core_of": max_core_of,
+        "best_match_of": best_match_of,
+        "all_pairs_map": all_pairs_map,
+        "core_lock_pairs": core_lock_pairs,
+        "planned_clusters": planned_clusters,
+        "cluster_of_new": cluster_of_new,
+        "hard_triple_only_ids": hard_triple_only_ids,
+    }
+
+
+def export_outline_split_folders(
+    *,
+    split_root: Path,
+    sent_dirname: str,
+    items_by_id: Dict[str, Dict[str, Any]],
+    new_ids: Sequence[str],
+    existing_scripts: Sequence[Dict[str, Any]],
+    plan: Dict[str, Any],
+    cluster_threshold: float,
+    copy_bundle_fn: Callable[[Path, Path, str], Any],
+    title_field: str = "title_ja",
+) -> Tuple[Path, Dict[str, str], List[Dict[str, Any]]]:
+    """
+    Xuất cấu trúc thư mục `DAN_Y_CHIA_FOLDER/` dùng chung cho cả 2 kênh:
+    - `01_DAN_Y_DAT_DUOI_{T}/<ma_id>/`: Các Dàn Ý ĐẠT (<= ngưỡng) chờ viết kịch bản.
+    - `02_DAN_Y_TRUNG_TREN_{T}/CUM_001_.../`: Mỗi nhóm trùng > ngưỡng vào 1 folder cụm riêng,
+      chứa TRỌN BỘ Dàn Ý mới + Kịch Bản kho cũ (hoặc Dàn Ý đại diện) trùng nhau để đối chiếu trực tiếp.
+    - `03_DA_DUA_DI_TAO_KICH_BAN/<ma_id>/`: Các bài đã duyệt KB hoặc đã viết xong kịch bản.
+    """
+    if split_root.exists():
+        shutil.rmtree(split_root, ignore_errors=True)
+    t_int = int(round(float(cluster_threshold)))
+    pass_root = split_root / f"01_DAN_Y_DAT_DUOI_{t_int}"
+    dup_root = split_root / f"02_DAN_Y_TRUNG_TREN_{t_int}"
+    sent_root = split_root / sent_dirname
+    for d in (pass_root, dup_root, sent_root):
+        d.mkdir(parents=True, exist_ok=True)
+
+    outline_pass: Dict[str, bool] = plan["outline_pass"]
+    outline_reason: Dict[str, str] = plan["outline_reason"]
+    max_pct_of: Dict[str, float] = plan["max_pct_of"]
+    best_match_of: Dict[str, str] = plan["best_match_of"]
+    planned_clusters: List[Dict[str, Any]] = plan.get("planned_clusters") or []
+    hard_triple_only_ids: List[str] = plan.get("hard_triple_only_ids") or []
+    ref_set = {str(r.get("ma_id") or "") for r in existing_scripts if str(r.get("ma_id") or "").strip()}
+
+    folder_by_id: Dict[str, str] = {}
+    summary_lines = [
+        "=========================================================================",
+        f"BẢNG CHIA FOLDER DÀN Ý THEO CỤM CHẶT (CẬP NHẬT: {time.strftime('%Y-%m-%d %H:%M:%S')})",
+        f"Ngưỡng khóa Dàn Ý: <= {cluster_threshold:.0f}% ĐẠT | > {cluster_threshold:.0f}% GOM TỪNG CỤM RIÊNG",
+        "=========================================================================",
+        "",
+    ]
+
+    def _get_title(it: Dict[str, Any]) -> str:
+        return str(it.get(title_field) or it.get("title_ja") or it.get("title_es") or "").strip()
+
+    def _copy_with_status(mid: str, dst_dir: Path, st_lbl: str, record_folder: bool = True) -> None:
+        it = items_by_id.get(mid) or {}
+        src_dir = Path(it.get("dir") or "")
+        if src_dir.exists() and src_dir.is_dir():
+            copy_bundle_fn(src_dir, dst_dir, mid)
+        else:
+            dst_dir.mkdir(parents=True, exist_ok=True)
+        status_txt = "\n".join([
+            f"Mã dự án: {mid}",
+            f"Tiêu đề: {_get_title(it)}",
+            f"Đánh giá Dàn Ý: {st_lbl}",
+            f"Độ trùng cốt truyện cao nhất: {max_pct_of.get(mid, 0.0):.1f}% (so với {best_match_of.get(mid) or 'Không'})",
+            f"Lý do: {outline_reason.get(mid, '')}",
+            f"Thư mục gốc dự án (vẫn lưu Check trùng): {src_dir}",
+        ])
+        (dst_dir / "TRANG_THAI_DAN_Y.txt").write_text(status_txt, encoding="utf-8")
+        if record_folder:
+            folder_by_id[mid] = str(dst_dir)
+
+    dispatched_ids = [m for m in new_ids if bool((items_by_id.get(m) or {}).get("approved_for_script"))]
+    dispatched_set = set(dispatched_ids)
+    pending_ids = [m for m in new_ids if m not in dispatched_set]
+
+    # 1) Dàn Ý ĐẠT (<= ngưỡng) chờ viết kịch bản
+    summary_lines.append(f"1. CÁC FOLDER DÀN Ý ĐẠT CHỜ DUYỆT VIẾT KỊCH BẢN (<= {t_int}%):")
+    pass_ids = [m for m in pending_ids if outline_pass.get(m, False)]
+    for mid in pass_ids:
+        sub = pass_root / mid
+        _copy_with_status(mid, sub, "ĐẠT — CHỜ BẠN KIỂM TRA & DUYỆT VIẾT KỊCH BẢN", record_folder=True)
+        summary_lines.append(f"  - [{mid}] ({max_pct_of.get(mid, 0.0):.1f}%) -> {sub.name}")
+    if not pass_ids:
+        summary_lines.append("  (Chưa có Dàn Ý nào đạt <= ngưỡng đang chờ)")
+
+    # 2) Từng Cụm Trùng riêng biệt trong 02_DAN_Y_TRUNG_TREN_{T}/
+    summary_lines.append("")
+    summary_lines.append(f"2. CÁC FOLDER CỤM TRÙNG RIÊNG BIỆT (> {t_int}% hoặc dính Khóa Lõi):")
+    clusters_summary: List[Dict[str, Any]] = []
+    exported_in_clusters: Set[str] = set()
+    for cl in planned_clusters:
+        pending_in_cl = [m for m in cl["new_members"] if m not in dispatched_set]
+        if not pending_in_cl:
+            continue
+        cname = cl["cluster_name"]
+        cdir = dup_root / cname
+        cdir.mkdir(parents=True, exist_ok=True)
+        keep_id = cl.get("keep_id")
+        anchor = cl["anchor"]
+        notes = [
+            f"CỤM TRÙNG: {cname} (Tâm cụm: {anchor} | Tổng thành viên: {len(cl['members'])} | Max: {cl['max_pct']:.1f}%)",
+            "Chú ý: Folder này gom ĐẦY ĐỦ toàn bộ các Kịch bản kho cũ & Dàn Ý trùng với nhau trong cùng chủ đề để bạn dễ đối chiếu.",
+            "",
+            "DANH SÁCH THÀNH VIÊN TRONG CỤM:",
+        ]
+        for m in cl["members"]:
+            exported_in_clusters.add(m)
+            if m in ref_set:
+                role_lbl = "KỊCH BẢN KHO CŨ ĐÃ VIẾT (TÂM ĐỐI CHIẾU — GIỮ LẠI)"
+                _copy_with_status(m, cdir / m, role_lbl, record_folder=False)
+                notes.append(f"- {m}: [KỊCH BẢN CŨ — TÂM] {_get_title(items_by_id.get(m) or {})}")
+            elif m == keep_id:
+                role_lbl = "DÀN Ý ĐẠI DIỆN ĐƯỢC GIỮ LẠI (ĐÃ COPY BẢN CHÍNH SANG 01_DAN_Y_DAT)"
+                _copy_with_status(m, cdir / m, role_lbl, record_folder=False)
+                notes.append(f"- {m}: [ĐẠI DIỆN GIỮ LẠI BÊN 01_DAT] max={max_pct_of.get(m, 0.0):.1f}% | {_get_title(items_by_id.get(m) or {})}")
+            else:
+                role_lbl = "TRÙNG > NGƯỠNG (CẦN ĐỔI DÀN Ý HOẶC TÁCH KÊNH)"
+                _copy_with_status(m, cdir / m, role_lbl, record_folder=False)
+                if m not in dispatched_set and not outline_pass.get(m, False):
+                    folder_by_id[m] = str(cdir)
+                notes.append(f"- {m}: [BỊ CHẶN TRÙNG] max={max_pct_of.get(m, 0.0):.1f}% | {outline_reason.get(m, '')}")
+
+        pair_lines = [
+            f"  * {a} <-> {b}: Tổng {pct:.1f}%" + (f" | Lõi D1..D3: {cpct:.1f}%" if cpct is not None else "")
+            for a, b, pct, cpct in (cl.get("pair_edges") or [])
+        ]
+        if pair_lines:
+            notes.extend(["", "CHI TIẾT ĐIỂM TRÙNG TRONG CỤM:", *pair_lines])
+        (cdir / "_TOM_TAT_CUM.txt").write_text("\n".join(notes), encoding="utf-8")
+
+        summary_lines.append(
+            f"  - [{cname}] ({len(cl['members'])} bài: {', '.join(cl['members'])}) -> max {cl['max_pct']:.1f}%"
+        )
+        clusters_summary.append({
+            "cluster_name": cname,
+            "anchor": anchor,
+            "members": cl["members"],
+            "new_members": cl["new_members"],
+            "refs": cl["refs"],
+            "keep_id": keep_id,
+            "count": len(cl["members"]),
+            "max_pct": cl["max_pct"],
+            "max_core_pct": cl["max_core_pct"],
+            "folder": str(cdir),
+        })
+
+    for mid in hard_triple_only_ids:
+        if mid in dispatched_set or mid in exported_in_clusters:
+            continue
+        cdir = dup_root / f"TRUNG_HARD_TRIPLE_{mid}"
+        _copy_with_status(mid, cdir / mid, "TRÙNG HARD TRIPLE V5.2", record_folder=False)
+        folder_by_id[mid] = str(cdir)
+        summary_lines.append(f"  - [TRUNG_HARD_TRIPLE_{mid}] ({outline_reason.get(mid, '')})")
+
+    if not clusters_summary and not hard_triple_only_ids:
+        summary_lines.append("  (Không có cụm trùng nào vượt ngưỡng)")
+
+    # 3) Đã đưa đi tạo Kịch bản
+    summary_lines.append("")
+    summary_lines.append(f"3. CÁC BÀI ĐÃ ĐƯA ĐI TẠO KỊCH BẢN (TÁCH SANG {sent_dirname}):")
+    for mid in dispatched_ids:
+        sub = sent_root / mid
+        _copy_with_status(mid, sub, "ĐÃ DUYỆT ĐƯA ĐI VIẾT KỊCH BẢN (VẪN GIỮ CHECK TRÙNG)", record_folder=True)
+        summary_lines.append(f"  - [{mid}] (Đã duyệt viết KB) -> {sent_dirname}/{mid}")
+    for ref in existing_scripts:
+        rmid = str(ref.get("ma_id") or "").strip()
+        if not rmid:
+            continue
+        sub = sent_root / rmid
+        src_dir = Path(ref.get("dir") or "")
+        if src_dir.exists() and src_dir.is_dir():
+            copy_bundle_fn(src_dir, sub, rmid)
+            (sub / "TRANG_THAI_DAN_Y.txt").write_text(
+                "\n".join([
+                    f"Mã dự án: {rmid}",
+                    f"Tiêu đề: {_get_title(ref)}",
+                    "Trạng thái: ĐÃ HOÀN THÀNH KỊCH BẢN (TÁCH KHỎI CHỜ · VẪN LƯU CHECK TRÙNG)",
+                    f"Thư mục gốc dự án: {src_dir}",
+                ]),
+                encoding="utf-8",
+            )
+            folder_by_id[rmid] = str(sub)
+            summary_lines.append(f"  - [{rmid}] (Đã có kịch bản) -> {sent_dirname}/{rmid}")
+    if not dispatched_ids and not existing_scripts:
+        summary_lines.append("  (Chưa có bài nào đưa đi tạo kịch bản)")
+
+    (split_root / "TOM_TAT_CHIA_DAN_Y.txt").write_text("\n".join(summary_lines), encoding="utf-8")
+    return split_root, folder_by_id, clusters_summary
