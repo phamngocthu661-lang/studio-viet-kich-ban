@@ -1,6 +1,6 @@
 {
-  "version": "V2.4.1-UNIFIED",
-  "build_number": 225,
+  "version": "V2.4.2-UNIFIED",
+  "build_number": 226,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 01:53",
-  "changelog": "Dat gioi han toi da 50 bai/folder cum trung (>30%) o ca 2 kenh & 2 che do; tu dong xoa dan y trung nang du thu 51+ (giu nguyen KB cu da viet, bai da duyet & dai dien keep_id)"
+  "released_at": "2026-12-06 02:04",
+  "changelog": "Them cot checkbox chon nhieu ma ID de duyet/hoan duyet viet Kich ban o ca Tab 1 va Tab 2 cho ca 2 kenh Nhat Drama + Mexico, giu tick khi auto-refresh va dong bo outline_report.json"
 }

@@ -215,3 +215,14 @@
 - **Kiểm định & Test sau nâng cấp:**
   - `node --check` trên cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python, 0 đứt gãy, 100% tương thích ngược Baseline).
   - `pytest tests/test_unified_writer.py -v`: **`19 passed`** (`26.10s`, thêm `test_cluster_max_50_cap_and_auto_delete_overflow_outlines` kiểm chứng giới hạn 50 cho cụm có KB cũ + bài duyệt + cụm chỉ có Dàn Ý + Check Kho Kịch Bản 55 bài + chốt bảo vệ không xóa KB/.mp4 + API `max_cluster_size=0/50` ở cả 2 kênh).
+
+## Cập nhật V2.4.2-UNIFIED — 06/12/2026: Checkbox Chọn Nhiều Mã ID Duyệt Viết Kịch Bản Ở Cả Tab 1 & Tab 2 (Cả 2 Kênh)
+- **Đồng bộ Backend & Báo Cáo ([`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py), [`channels/nhat_drama/backend/adas_script_engine.py`](file:///D:/STUDIO_VIET_KICH_BAN/channels/nhat_drama/backend/adas_script_engine.py)):**
+  - Nâng cấp `set_outline_approval` bên Nhật Drama tự nạp thêm hồ sơ dự án từ `projects_kho/<ma_id>/idea_info.json` nếu mã tồn tại trên đĩa nhưng chưa có trong `saved_ideas.json`.
+  - Cập nhật `/api/adas/approve-outline` tự động đồng bộ trường `approved_for_script` & `folder_path` trực tiếp vào `outline_report.json` để đồng nhất 100% giữa Tab 1 và Tab 2 kể cả sau khi tải lại trang.
+- **Giao diện Checkbox & Thanh Duyệt Hàng Loạt cả 2 kênh ([`frontend/ui/nhat_drama/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html), [`frontend/ui/padre_mx/`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html)):**
+  - **Tab 1 (Kho Kịch Bản & Dàn Ý):** Bổ sung cột checkbox từng mã + `#chk-all-ideas` chọn tất cả (Nhật Drama), nút `☑️ Chọn DY Đạt`, nút **`✅ Duyệt Đã Chọn (<N>)`**, nút **`↩️ Hoàn Duyệt`** cho cả 2 kênh, và giữ nguyên trạng thái tích chọn (`selectedIdeaIdsSet`) không bị mất mỗi khi polling làm mới bảng.
+  - **Tab 2 (Kết Quả Check Dàn Ý & Dàn Ý Trong Kho):** Bổ sung cột checkbox `.tab2-ol-chk` + `#chk-all-tab2-outlines` và thanh thao tác `#tab2-outline-select-bar` (`☑️ Chọn nhanh DY Đạt (<=30%)`, `✅ Duyệt Viết KB (<N> mã)`, `↩️ Hoàn Duyệt`, `Bỏ Chọn`), giữ nguyên lựa chọn (`selectedTab2OutlineIds`) khi cập nhật và đồng bộ tức thì hai chiều với Tab 1.
+- **Kiểm định & Test sau nâng cấp:**
+  - `node --check` cả 2 `app.js`: **PASS**; `code_ontology_guard.py verify`: **PASS** (`78/78` file Python).
+  - `pytest tests/test_unified_writer.py -v`: **`20 passed`** (`27.15s`, thêm `test_batch_approve_and_unapprove_outlines_syncs_report_and_disk` kiểm chứng duyệt/hoàn duyệt hàng loạt nhiều `ma_id` đồng bộ `saved_ideas.json`, `idea_info.json`, `DAN_Y_CHIA_FOLDER` và `outline_report.json` cho cả 2 kênh).

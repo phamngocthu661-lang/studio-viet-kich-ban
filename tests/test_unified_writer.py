@@ -2269,6 +2269,71 @@ def test_cluster_max_50_cap_and_auto_delete_overflow_outlines(isolated_writer_en
             assert (pdir / sid / "script_clean.txt").exists()
 
 
+def test_batch_approve_and_unapprove_outlines_syncs_report_and_disk(isolated_writer_env):
+    """Kiểm chứng duyệt/hoàn duyệt hàng loạt nhiều mã ID đồng bộ saved_ideas, idea_info, DAN_Y_CHIA_FOLDER & outline_report.json."""
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    app, client, _ = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert client.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ch_key in ("nhat_drama", "padre_mx"):
+        ctx = app.state.contexts[ch_key]
+        eng = ctx["adas_engine"]
+        cs = ctx["cluster_service"]
+        pdir = eng.projects_dir
+
+        mids = ["BATCH_A1", "BATCH_A2", "BATCH_A3"]
+        for mid in mids:
+            d = pdir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "step3_architecture.txt").write_text(f"OUTLINE {mid}\n" + ("Noi dung dan y " * 45), encoding="utf-8")
+            (d / "idea_info.json").write_text(
+                json.dumps({"ma_id": mid, "locked_title": f"Tieu de {mid}", "has_outline": True, "approved_for_script": False}),
+                encoding="utf-8",
+            )
+        # Đặt intentionally thiếu BATCH_A3 trong saved_ideas để test hydrate từ đĩa + báo cáo Tab 2
+        eng.save_ideas_list([{"ma_id": "BATCH_A1", "locked_title": "Tieu de BATCH_A1", "has_outline": True}])
+        cs.outline_report_path.parent.mkdir(parents=True, exist_ok=True)
+        cs.outline_report_path.write_text(
+            json.dumps({
+                "chi_tiet_bai": [{"ma_id": m, "approved_for_script": False, "outline_pass": True} for m in mids],
+                "items": [{"ma_id": m, "approved_for_script": False, "outline_pass": True} for m in mids],
+            }),
+            encoding="utf-8",
+        )
+
+        # Duyệt hàng loạt 3 mã
+        r_app = client.post(
+            "/api/adas/approve-outline",
+            headers={"X-Studio-Channel": ch_key},
+            json={"ma_ids": mids, "approved": True},
+        )
+        assert r_app.status_code == 200, r_app.text
+        assert r_app.json()["updated_count"] == 3
+
+        rep_after = json.loads(cs.outline_report_path.read_text(encoding="utf-8"))
+        assert all(x["approved_for_script"] is True for x in rep_after["chi_tiet_bai"])
+        ideas_after = {x["ma_id"]: x for x in eng.load_saved_ideas()}
+        for m in mids:
+            assert ideas_after[m]["approved_for_script"] is True
+            info_disk = json.loads((pdir / m / "idea_info.json").read_text(encoding="utf-8-sig"))
+            assert info_disk["approved_for_script"] is True
+
+        # Hoàn duyệt hàng loạt 2 mã đầu
+        r_un = client.post(
+            "/api/adas/approve-outline",
+            headers={"X-Studio-Channel": ch_key},
+            json={"ma_ids": ["BATCH_A1", "BATCH_A2"], "approved": False},
+        )
+        assert r_un.status_code == 200
+        rep_un = json.loads(cs.outline_report_path.read_text(encoding="utf-8"))
+        by_m = {x["ma_id"]: x["approved_for_script"] for x in rep_un["chi_tiet_bai"]}
+        assert by_m == {"BATCH_A1": False, "BATCH_A2": False, "BATCH_A3": True}
+
+
+
 
 
 

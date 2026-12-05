@@ -771,6 +771,31 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             except Exception:
                 pass
         try:
+            rep_p = getattr(ctx["cluster_service"], "outline_report_path", None)
+            if rep_p and Path(rep_p).exists() and updated:
+                rep_obj = json.loads(Path(rep_p).read_text(encoding="utf-8-sig"))
+                upd_set = {str(x.get("ma_id") or "").strip() for x in updated if str(x.get("ma_id") or "").strip()}
+                folder_map = {str(x.get("ma_id") or "").strip(): x.get("outline_folder_path") for x in updated}
+                changed_rep = False
+                for list_key in ("chi_tiet_bai", "items"):
+                    rows_r = rep_obj.get(list_key)
+                    if isinstance(rows_r, list):
+                        for row_r in rows_r:
+                            rmid = str(row_r.get("ma_id") or "").strip()
+                            if rmid in upd_set:
+                                row_r["approved_for_script"] = bool(req.approved)
+                                if folder_map.get(rmid):
+                                    row_r["folder_path"] = folder_map[rmid]
+                                    if "folder" in row_r:
+                                        row_r["folder"] = folder_map[rmid]
+                                changed_rep = True
+                if changed_rep:
+                    tmp_rep = Path(rep_p).with_suffix(".json.tmp")
+                    tmp_rep.write_text(json.dumps(rep_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                    tmp_rep.replace(Path(rep_p))
+        except Exception:
+            pass
+        try:
             ctx["title_engine"].sync_existing_projects_and_kho()
         except Exception:
             pass

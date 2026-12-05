@@ -315,6 +315,9 @@
                 <option value="done">Đã xong KB + SEO</option>
                 <option value="all">Tất cả kho</option>
               </select>
+              <button class="btn btn-sm" id="btn-select-clean-ideas" type="button" title="Tích chọn nhanh tất cả mã Dàn ý Đạt (<=30%) đang hiển thị">☑️ Chọn DY Đạt</button>
+              <button class="btn btn-sm btn-blue" id="btn-approve-selected" type="button" title="Duyệt viết Kịch bản cho các mã ID đã tích chọn">✅ Duyệt Đã Chọn (<span id="ideas-sel-count">0</span>)</button>
+              <button class="btn btn-sm" id="btn-unapprove-selected" type="button" title="Hoàn về chờ kiểm tra cho các mã ID đã tích chọn">↩️ Hoàn Duyệt</button>
               <button class="btn btn-sm btn-primary" id="btn-approve-all-clean" type="button" title="Đánh dấu đã kiểm tra cho tất cả mã có Dàn ý ĐẠT đang chờ duyệt">✅ Duyệt Tất Cả DY Đạt</button>
               <button class="btn btn-sm" id="btn-open-kho-dir" type="button">📂 Mở Kho Gốc</button>
               <button class="btn btn-sm btn-danger" id="btn-clear-all-ideas" type="button">Xóa Danh Sách</button>
@@ -333,14 +336,15 @@
             <table>
               <thead>
                 <tr>
-                  <th style="width:95px;">Mã ID</th>
+                  <th style="width:32px; text-align:center;"><input id="chk-all-ideas" type="checkbox" title="Chọn / bỏ chọn tất cả mã đang hiển thị" /></th>
+                  <th style="width:90px;">Mã ID</th>
                   <th>Tiêu đề & Tiến độ</th>
                   <th style="width:130px;">Kịch bản / Thẻ</th>
                   <th style="width:170px;">Thao tác</th>
                 </tr>
               </thead>
               <tbody id="ideas-table-body">
-                <tr><td colspan="4" class="muted">Đang tải...</td></tr>
+                <tr><td colspan="5" class="muted">Đang tải...</td></tr>
               </tbody>
             </table>
           </div>
@@ -509,6 +513,17 @@
           </div>
         </div>
         <div id="cluster-outlines-banner" class="subcard hidden" style="padding:8px 12px; margin-bottom:8px; border-color:#f59e0b; background:rgba(245,158,11,0.12); color:#fef3c7; font-size:12.5px;"></div>
+        <div id="tab2-outline-select-bar" class="row hidden" style="justify-content:space-between; padding:7px 10px; margin-bottom:8px; border:1px solid #334155; border-radius:8px; background:#0f172a;">
+          <div class="row" style="gap:8px;">
+            <span>Đang tích chọn: <strong id="tab2-sel-count" class="mono">0</strong> mã</span>
+            <button class="btn btn-sm" id="btn-tab2-select-clean" type="button">☑️ Chọn nhanh DY Đạt (&le;30%)</button>
+            <button class="btn btn-sm" id="btn-tab2-clear-select" type="button">Bỏ Chọn</button>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button class="btn btn-sm btn-primary" id="btn-tab2-approve-selected" type="button">✅ Duyệt Viết KB (<span id="tab2-sel-btn-cnt">0</span> mã)</button>
+            <button class="btn btn-sm" id="btn-tab2-unapprove-selected" type="button">↩️ Hoàn Duyệt</button>
+          </div>
+        </div>
         <div class="scroll-box" id="cluster-table-wrap">
           <table>
             <thead id="cluster-thead">

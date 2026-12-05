@@ -3387,6 +3387,21 @@ class ADASScriptEngine:
         updated: List[Dict[str, Any]] = []
         with self.ideas_io_lock:
             ideas = self.load_saved_ideas()
+            known_ids = {str(it.get("ma_id") or "").strip() for it in ideas}
+            for miss_mid in sorted(targets - known_ids):
+                miss_dir = self.projects_dir / miss_mid
+                if miss_dir.is_dir():
+                    rec: Dict[str, Any] = {"ma_id": miss_mid, "has_outline": (miss_dir / "step3_architecture.txt").exists()}
+                    info_p = miss_dir / "idea_info.json"
+                    if info_p.exists():
+                        try:
+                            disk_obj = json.loads(info_p.read_text(encoding="utf-8-sig"))
+                            if isinstance(disk_obj, dict):
+                                rec.update(disk_obj)
+                                rec["ma_id"] = miss_mid
+                        except Exception:
+                            pass
+                    ideas.append(rec)
             now_str = time.strftime("%Y-%m-%d %H:%M:%S")
             for it in ideas:
                 mid = str(it.get("ma_id") or "").strip()

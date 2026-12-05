@@ -225,8 +225,10 @@
             </select>
           </div>
           <div class="row">
+            <button id="btn-select-clean-ideas" type="button" title="Tích chọn nhanh tất cả mã Dàn ý Đạt đang hiển thị">☑️ Chọn DY Đạt</button>
             <button class="btn-amber" id="btn-run-outlines">📝 Chỉ Viết Dàn Ý (Các mã đã chọn)</button>
-            <button class="btn-purple" id="btn-approve-selected">✅ Duyệt Dàn Ý Đã Chọn</button>
+            <button class="btn-purple" id="btn-approve-selected">✅ Duyệt Dàn Ý Đã Chọn (<span id="ideas-sel-count">0</span>)</button>
+            <button id="btn-unapprove-selected" type="button" title="Đưa các mã đã chọn về chờ duyệt">↩️ Hoàn Duyệt</button>
             <button class="btn-green" id="btn-run-clean">🚀 Viết KB + SEO + Nền Xanh (Đã duyệt)</button>
             <button class="btn-red" id="btn-stop-adas">⏹ Dừng</button>
           </div>
@@ -441,6 +443,17 @@
           </div>
         </div>
 
+        <div id="tab2-outline-select-bar" class="row hidden" style="justify-content:space-between; padding:7px 10px; margin-bottom:8px; border:1px solid #334155; border-radius:8px; background:#0f172a;">
+          <div class="row" style="gap:8px;">
+            <span>Đang tích chọn: <strong id="tab2-sel-count" class="mono">0</strong> mã</span>
+            <button id="btn-tab2-select-clean" type="button">☑️ Chọn nhanh DY Đạt (&le;30%)</button>
+            <button id="btn-tab2-clear-select" type="button">Bỏ Chọn</button>
+          </div>
+          <div class="row" style="gap:6px;">
+            <button class="btn-purple" id="btn-tab2-approve-selected" type="button">✅ Duyệt Viết KB (<span id="tab2-sel-btn-cnt">0</span> mã)</button>
+            <button id="btn-tab2-unapprove-selected" type="button">↩️ Hoàn Duyệt</button>
+          </div>
+        </div>
         <div class="scroll-box" id="cluster-table-wrap">
           <table>
             <thead id="cluster-thead">

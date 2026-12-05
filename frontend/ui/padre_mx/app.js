@@ -91,7 +91,68 @@
     }
   });
 
+  const selectedIdeaIdsSet = new Set();
+  const selectedTab2OutlineIds = new Set();
+
+  function _syncMasterCheckboxMX(masterEl, itemEls) {
+    if (!masterEl) return;
+    const enabled = Array.from(itemEls || []).filter((c) => !c.disabled);
+    if (!enabled.length) {
+      masterEl.checked = false;
+      masterEl.indeterminate = false;
+      return;
+    }
+    const checkedCnt = enabled.filter((c) => c.checked).length;
+    masterEl.checked = checkedCnt > 0 && checkedCnt === enabled.length;
+    masterEl.indeterminate = checkedCnt > 0 && checkedCnt < enabled.length;
+  }
+
+  function updateIdeasSelUIMX() {
+    const validIds = new Set(ideasCache.map((x) => String(x.ma_id || "")));
+    Array.from(selectedIdeaIdsSet).forEach((id) => {
+      if (!validIds.has(id)) selectedIdeaIdsSet.delete(id);
+    });
+    if ($("ideas-sel-count")) $("ideas-sel-count").textContent = String(selectedIdeaIdsSet.size);
+    _syncMasterCheckboxMX($("chk-all-ideas"), document.querySelectorAll("#ideas-tbody .idea-chk"));
+  }
+
+  function updateTab2SelUIMX() {
+    const cnt = selectedTab2OutlineIds.size;
+    if ($("tab2-sel-count")) $("tab2-sel-count").textContent = String(cnt);
+    if ($("tab2-sel-btn-cnt")) $("tab2-sel-btn-cnt").textContent = String(cnt);
+    _syncMasterCheckboxMX($("chk-all-tab2-outlines"), document.querySelectorAll("#cluster-tbody .tab2-ol-chk"));
+  }
+
+  async function batchApproveOutlineIdsMX(maIds, approved) {
+    const clean = Array.from(new Set((maIds || []).map((x) => String(x || "").trim()).filter(Boolean)));
+    if (!clean.length) return;
+    await api("/api/adas/approve-outline", "POST", { ma_ids: clean, approved: !!approved });
+    const acted = new Set(clean);
+    clean.forEach((id) => {
+      selectedIdeaIdsSet.delete(id);
+      selectedTab2OutlineIds.delete(id);
+    });
+    if (latestOutlineReport) {
+      for (const k of ["chi_tiet_bai", "items"]) {
+        if (Array.isArray(latestOutlineReport[k])) {
+          latestOutlineReport[k].forEach((r) => {
+            if (acted.has(String(r.ma_id || "").trim())) r.approved_for_script = !!approved;
+          });
+        }
+      }
+    }
+    if (Array.isArray(latestOutlineItemsInKho)) {
+      latestOutlineItemsInKho.forEach((r) => {
+        if (acted.has(String(r.ma_id || "").trim())) r.approved_for_script = !!approved;
+      });
+    }
+    await Promise.all([refreshIdeas(), refreshCluster()]);
+    updateIdeasSelUIMX();
+    updateTab2SelUIMX();
+  }
+
   function selectedIdeaIds() {
+    if (selectedIdeaIdsSet.size > 0) return Array.from(selectedIdeaIdsSet);
     return Array.from(document.querySelectorAll(".idea-chk:checked")).map((c) => c.value);
   }
 
@@ -157,9 +218,11 @@
 
     if (!rows.length) {
       $("ideas-tbody").innerHTML = '<tr><td colspan="9" class="muted">Không có dự án nào khớp bộ lọc.</td></tr>';
+      updateIdeasSelUIMX();
       return;
     }
     $("ideas-tbody").innerHTML = rows.map((it) => {
+      const mid = String(it.ma_id || "");
       const isRun = it.status === "RUNNING";
       const rowStyle = isRun ? ' style="background:rgba(56,189,248,0.09);"' : (it.has_outline && !it.has_script ? ' style="background:rgba(16,185,129,0.05);"' : "");
       const olPill = isRun && !it.has_outline
@@ -168,10 +231,13 @@
       const stepLine = it.current_step
         ? `<div style="font-size:11px; color:${isRun ? "#7dd3fc" : (it.has_outline && !it.has_script ? "#6ee7b7" : "var(--muted)")}; margin-top:2px;">${escapeHtml(it.current_step)}</div>`
         : "";
+      const approveAct = !it.approved_for_script
+        ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(mid)}')">Duyệt</button>`
+        : (!it.has_script ? `<button onclick="window._appUnapprove('${escapeHtml(mid)}')" title="Hoàn về chờ duyệt">Hoàn</button>` : "");
       return `
       <tr${rowStyle}>
-        <td><input type="checkbox" class="idea-chk" value="${escapeHtml(it.ma_id)}" /></td>
-        <td><strong>${escapeHtml(it.ma_id)}</strong></td>
+        <td><input type="checkbox" class="idea-chk" value="${escapeHtml(mid)}" ${selectedIdeaIdsSet.has(mid) ? "checked" : ""} /></td>
+        <td><strong>${escapeHtml(mid)}</strong></td>
         <td>
           <div>${escapeHtml((it.locked_title || it.draft_title_ja || "").slice(0, 95))}</div>
           ${stepLine}
@@ -182,16 +248,26 @@
         <td><span class="pill ${it.has_seo ? "ok" : "warn"}">${it.has_seo ? "Xong" : "Chưa"}</span></td>
         <td><span class="pill ${it.has_green ? "ok" : "warn"}">${it.has_green ? "9:16 OK" : "Chưa"}</span></td>
         <td class="row">
-          ${!it.approved_for_script ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(it.ma_id)}')">Duyệt</button>` : ""}
-          <button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button>
-          <button onclick="window._appOpen('${escapeHtml(it.ma_id)}')">Mở</button>
-          <button class="btn-red" onclick="window._appDel('${escapeHtml(it.ma_id)}')">Xóa</button>
+          ${approveAct}
+          <button onclick="window._appDetail('${escapeHtml(mid)}')">Xem</button>
+          <button onclick="window._appOpen('${escapeHtml(mid)}')">Mở</button>
+          <button class="btn-red" onclick="window._appDel('${escapeHtml(mid)}')">Xóa</button>
         </td>
       </tr>`;
     }).join("");
+    $("ideas-tbody").querySelectorAll(".idea-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const v = String(chk.value || "").trim();
+        if (chk.checked) selectedIdeaIdsSet.add(v);
+        else selectedIdeaIdsSet.delete(v);
+        updateIdeasSelUIMX();
+      });
+    });
+    updateIdeasSelUIMX();
   }
 
-  window._appApprove = async (mid) => { await api("/api/adas/approve-outline", "POST", { ma_id: mid, approved: true }); refreshIdeas(); };
+  window._appApprove = async (mid) => { try { await batchApproveOutlineIdsMX([mid], true); } catch (e) { alert(e.message); } };
+  window._appUnapprove = async (mid) => { try { await batchApproveOutlineIdsMX([mid], false); } catch (e) { alert(e.message); } };
   window._appOpen = async (mid) => { await api("/api/cluster/open-dir", "POST", { ma_id: mid }); };
   window._appDel = async (mid) => { if (confirm("Xóa dự án " + mid + "?")) { await api(`/api/adas/ideas/${mid}`, "DELETE"); refreshIdeas(); } };
   window._appDetail = async (mid) => {
@@ -213,8 +289,34 @@
   $("modal-close").addEventListener("click", () => $("detail-modal").classList.remove("open"));
   $("ideas-filter").addEventListener("change", renderIdeas);
   $("chk-all-ideas").addEventListener("change", (e) => {
-    document.querySelectorAll(".idea-chk").forEach((c) => { c.checked = e.target.checked; });
+    const checked = !!e.target.checked;
+    document.querySelectorAll("#ideas-tbody .idea-chk").forEach((c) => {
+      c.checked = checked;
+      const v = String(c.value || "").trim();
+      if (checked) selectedIdeaIdsSet.add(v);
+      else selectedIdeaIdsSet.delete(v);
+    });
+    updateIdeasSelUIMX();
   });
+
+  if ($("btn-select-clean-ideas")) {
+    $("btn-select-clean-ideas").addEventListener("click", () => {
+      const byMid = new Map(ideasCache.map((x) => [String(x.ma_id || ""), x]));
+      let picked = 0;
+      document.querySelectorAll("#ideas-tbody .idea-chk").forEach((c) => {
+        const mid = String(c.value || "").trim();
+        const it = byMid.get(mid);
+        const okClean = !!it && !it.has_script && !!it.has_outline && it.outline_pass !== false && !it.approved_for_script;
+        if (okClean) {
+          c.checked = true;
+          selectedIdeaIdsSet.add(mid);
+          picked++;
+        }
+      });
+      updateIdeasSelUIMX();
+      if (!picked) alert("Không có mã Dàn Ý Đạt nào đang chờ duyệt trong bộ lọc hiện tại.");
+    });
+  }
 
   $("btn-save-ideas").addEventListener("click", async () => {
     const raw = $("input-raw-ideas").value.trim();
@@ -250,9 +352,20 @@
   $("btn-approve-selected").addEventListener("click", async () => {
     const ids = selectedIdeaIds();
     if (!ids.length) return alert("Hãy tích chọn các dự án cần duyệt.");
-    await api("/api/adas/approve-outline", "POST", { ma_ids: ids, approved: true });
-    refreshIdeas();
+    if (!confirm(`Xác nhận duyệt viết Kịch bản cho ${ids.length} mã đã chọn (${ids.slice(0, 12).join(", ")}${ids.length > 12 ? "..." : ""})?`)) return;
+    try {
+      await batchApproveOutlineIdsMX(ids, true);
+    } catch (e) { alert(e.message); }
   });
+  if ($("btn-unapprove-selected")) {
+    $("btn-unapprove-selected").addEventListener("click", async () => {
+      const ids = selectedIdeaIds();
+      if (!ids.length) return alert("Hãy tích chọn các dự án cần hoàn về chờ duyệt.");
+      try {
+        await batchApproveOutlineIdsMX(ids, false);
+      } catch (e) { alert(e.message); }
+    });
+  }
 
   $("btn-run-clean").addEventListener("click", async () => {
     try {
@@ -542,12 +655,89 @@
   document.querySelectorAll("[data-cfilter-card]").forEach((c) => {
     c.addEventListener("click", () => setActiveClusterFilter(c.dataset.cfilterCard));
   });
+  if ($("btn-tab2-select-clean")) {
+    $("btn-tab2-select-clean").addEventListener("click", () => {
+      const repRows = (latestOutlineReport && (latestOutlineReport.chi_tiet_bai || latestOutlineReport.items)) || [];
+      const usingKho = activeClusterFilter === "outlines_in_kho" || (!repRows.length && latestOutlineItemsInKho.length > 0);
+      const items = usingKho ? latestOutlineItemsInKho : repRows;
+      let picked = 0;
+      const byMid = new Map(items.map((x) => [String(x.ma_id || ""), x]));
+      document.querySelectorAll("#cluster-tbody .tab2-ol-chk").forEach((chk) => {
+        if (chk.disabled) return;
+        const mid = String(chk.value || "").trim();
+        const it = byMid.get(mid);
+        const passed = it ? (it.outline_pass !== undefined ? !!it.outline_pass : !!it.pass) : false;
+        const isClean = usingKho
+          ? (!!it && !it.approved_for_script)
+          : (!!it && passed && !it.approved_for_script && !it.deleted_overflow);
+        if (isClean) {
+          chk.checked = true;
+          selectedTab2OutlineIds.add(mid);
+          picked++;
+        }
+      });
+      updateTab2SelUIMX();
+      if (!picked) alert("Không có mã Dàn Ý Đạt nào đang chờ duyệt trong bảng hiện tại.");
+    });
+  }
+  if ($("btn-tab2-clear-select")) {
+    $("btn-tab2-clear-select").addEventListener("click", () => {
+      selectedTab2OutlineIds.clear();
+      document.querySelectorAll("#cluster-tbody .tab2-ol-chk").forEach((c) => { c.checked = false; });
+      updateTab2SelUIMX();
+    });
+  }
+  if ($("btn-tab2-approve-selected")) {
+    $("btn-tab2-approve-selected").addEventListener("click", async () => {
+      const ids = Array.from(selectedTab2OutlineIds);
+      if (!ids.length) return alert("Hãy tích chọn ít nhất 1 mã ID trong bảng Check Dàn Ý để duyệt viết Kịch bản.");
+      if (!confirm(`Xác nhận duyệt viết Kịch bản cho ${ids.length} mã đã chọn (${ids.slice(0, 12).join(", ")}${ids.length > 12 ? "..." : ""})?`)) return;
+      try {
+        await batchApproveOutlineIdsMX(ids, true);
+      } catch (e) { alert(e.message); }
+    });
+  }
+  if ($("btn-tab2-unapprove-selected")) {
+    $("btn-tab2-unapprove-selected").addEventListener("click", async () => {
+      const ids = Array.from(selectedTab2OutlineIds);
+      if (!ids.length) return alert("Hãy tích chọn các mã ID cần hoàn về chờ kiểm tra.");
+      try {
+        await batchApproveOutlineIdsMX(ids, false);
+      } catch (e) { alert(e.message); }
+    });
+  }
+
+  function _bindTab2CheckboxesMX(tbody) {
+    if ($("chk-all-tab2-outlines")) {
+      $("chk-all-tab2-outlines").addEventListener("change", (e) => {
+        const checked = !!e.target.checked;
+        tbody.querySelectorAll(".tab2-ol-chk").forEach((chk) => {
+          if (chk.disabled) return;
+          chk.checked = checked;
+          const v = String(chk.value || "").trim();
+          if (checked) selectedTab2OutlineIds.add(v);
+          else selectedTab2OutlineIds.delete(v);
+        });
+        updateTab2SelUIMX();
+      });
+    }
+    tbody.querySelectorAll(".tab2-ol-chk").forEach((chk) => {
+      chk.addEventListener("change", () => {
+        const v = String(chk.value || "").trim();
+        if (chk.checked) selectedTab2OutlineIds.add(v);
+        else selectedTab2OutlineIds.delete(v);
+        updateTab2SelUIMX();
+      });
+    });
+    updateTab2SelUIMX();
+  }
 
   function _renderPendingOutlinesFallbackMX(thead, tbody, bannerText) {
-    thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Có Trong Kho</th><th style="width:170px;">Trạng Thái</th><th style="width:170px;">Thao tác</th></tr>';
+    if ($("tab2-outline-select-bar")) $("tab2-outline-select-bar").classList.remove("hidden");
+    thead.innerHTML = '<tr><th style="width:32px; text-align:center;"><input id="chk-all-tab2-outlines" type="checkbox" title="Chọn tất cả" /></th><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Có Trong Kho</th><th style="width:170px;">Trạng Thái</th><th style="width:170px;">Thao tác</th></tr>';
     const actRow = `
       <tr style="background:#0e1624;">
-        <td colspan="4">
+        <td colspan="5">
           <div class="row" style="justify-content:space-between;">
             <span>${bannerText}</span>
             <button class="btn-amber" id="btn-inline-check-outlines-mx" type="button">🧩 Chạy Check Trùng ${latestOutlineItemsInKho.length} Dàn Ý Ngay</button>
@@ -555,12 +745,14 @@
         </td>
       </tr>`;
     const rowsHtml = latestOutlineItemsInKho.map((it) => {
+      const mid = String(it.ma_id || "");
       const apprPill = it.approved_for_script
         ? '<span class="pill ok">🔒 Đã duyệt KB</span>'
         : '<span class="pill warn">⏳ Chưa check trùng / Chờ duyệt</span>';
-      return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(it.ma_id)}')">📂 Mở</button></td></tr>`;
+      return `<tr><td style="text-align:center;"><input type="checkbox" class="tab2-ol-chk" value="${escapeHtml(mid)}" ${selectedTab2OutlineIds.has(mid) ? "checked" : ""} /></td><td class="mono"><strong>${escapeHtml(mid)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(mid)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(mid)}')">📂 Mở</button></td></tr>`;
     }).join("");
     tbody.innerHTML = actRow + rowsHtml;
+    _bindTab2CheckboxesMX(tbody);
     if ($("btn-inline-check-outlines-mx")) {
       $("btn-inline-check-outlines-mx").addEventListener("click", () => {
         if ($("btn-check-outlines")) $("btn-check-outlines").click();
@@ -573,24 +765,31 @@
     const tbody = $("cluster-tbody");
     if (!thead || !tbody) return;
     _updateTierCardsAndBadges();
+    const showTab2Select = activeClusterFilter === "outlines_in_kho" || activeClusterFilter === "outline_report";
+    if ($("tab2-outline-select-bar")) {
+      $("tab2-outline-select-bar").classList.toggle("hidden", !showTab2Select);
+    }
 
     if (activeClusterFilter === "outlines_in_kho") {
-      thead.innerHTML = '<tr><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Trong Kho</th><th style="width:150px;">Trạng Thái Duyệt</th><th style="width:170px;">Thao tác</th></tr>';
+      thead.innerHTML = '<tr><th style="width:32px; text-align:center;"><input id="chk-all-tab2-outlines" type="checkbox" title="Chọn tất cả" /></th><th style="width:95px;">Mã Bài</th><th>Tiêu Đề / Dàn Ý Trong Kho</th><th style="width:150px;">Trạng Thái Duyệt</th><th style="width:170px;">Thao tác</th></tr>';
       if (!latestOutlineItemsInKho.length) {
-        tbody.innerHTML = '<tr><td colspan="4" class="muted">Hiện chưa có Dàn Ý nào đang chờ viết Kịch bản trong Kho gốc.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="muted">Hiện chưa có Dàn Ý nào đang chờ viết Kịch bản trong Kho gốc.</td></tr>';
+        updateTab2SelUIMX();
         return;
       }
       tbody.innerHTML = latestOutlineItemsInKho.map((it) => {
+        const mid = String(it.ma_id || "");
         const apprPill = it.approved_for_script
           ? '<span class="pill ok">🔒 Đã duyệt viết KB</span>'
           : '<span class="pill warn">👀 Chờ kiểm tra &amp; duyệt</span>';
-        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(it.ma_id)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(it.ma_id)}')">📂 Mở</button></td></tr>`;
+        return `<tr><td style="text-align:center;"><input type="checkbox" class="tab2-ol-chk" value="${escapeHtml(mid)}" ${selectedTab2OutlineIds.has(mid) ? "checked" : ""} /></td><td class="mono"><strong>${escapeHtml(mid)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 100))}</td><td>${apprPill}</td><td><button onclick="window._appDetail('${escapeHtml(mid)}')">Xem</button> <button class="btn-blue" onclick="window._appOpen('${escapeHtml(mid)}')">📂 Mở</button></td></tr>`;
       }).join("");
+      _bindTab2CheckboxesMX(tbody);
       return;
     }
 
     if (activeClusterFilter === "outline_report") {
-      thead.innerHTML = '<tr><th style="width:90px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:130px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
+      thead.innerHTML = '<tr><th style="width:32px; text-align:center;"><input id="chk-all-tab2-outlines" type="checkbox" title="Chọn tất cả" /></th><th style="width:90px;">Mã Bài</th><th>Tiêu Đề / Trạng Thái Dàn Ý</th><th style="width:130px;">Đánh Giá</th><th style="width:85px;">Trùng Max</th><th style="width:110px;">Trùng Với</th><th>Lý Do &amp; Folder Chia Riêng</th></tr>';
       const outRep = latestOutlineReport;
       const items = outRep ? (outRep.chi_tiet_bai || outRep.items || []) : [];
       if ((!outRep || !items.length) && latestOutlineItemsInKho.length > 0) {
@@ -602,7 +801,8 @@
         return;
       }
       if (!outRep) {
-        tbody.innerHTML = '<tr><td colspan="6" class="muted">Chưa có báo cáo Check Trùng Dàn Ý. Bấm "🧩 Check Trùng Dàn Ý (&le; 30%)" để chạy.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="muted">Chưa có báo cáo Check Trùng Dàn Ý. Bấm "🧩 Check Trùng Dàn Ý (&le; 30%)" để chạy.</td></tr>';
+        updateTab2SelUIMX();
         return;
       }
       const unchkNote = latestOutlineItemsInKho.length > items.length
@@ -618,7 +818,7 @@
         ? ` · <span class="pill bad">🗑️ Tự xóa: ${outRep.so_dan_y_tu_dong_xoa} bài (&gt;${outRep.max_cluster_size ?? 50}/cụm)</span>`
         : "";
       const coreNote = ` · Khóa lõi D1-D3: <strong>&ge; ${outRep.core_lock_pct ?? 50}%</strong>`;
-      const bannerRow = `<tr style="background:#0e1624;"><td colspan="6"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · <span class="pill warn">${cumCnt} Cụm riêng</span>${ovDelNote} · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
+      const bannerRow = `<tr style="background:#0e1624;"><td colspan="7"><strong>Tổng hợp Check Dàn Ý (&le; ${outRep.cluster_threshold_pct ?? outRep.threshold_pct ?? 30}%):</strong> ${outRep.tong_dan_y_moi || 0} dàn ý mới · <span class="pill ok">Đạt: ${outRep.so_dan_y_dat || 0}</span> · <span class="pill bad">Trùng: ${outRep.so_dan_y_trung || 0} (${outRep.ty_le_trung_dan_y_pct || 0}%)</span> · <span class="pill warn">${cumCnt} Cụm riêng</span>${ovDelNote} · Max: <strong>${outRep.trung_cao_nhat_pct || 0}%</strong>${coreNote}${pfNote}${unchkNote}</td></tr>`;
       const clusterSummaryRows = clList.map((cl) => {
         const mems = (cl.members || []).map((m) => {
           if ((cl.refs || []).includes(m)) return `<span class="pill">${escapeHtml(m)} (KB gốc)</span>`;
@@ -631,13 +831,15 @@
         const openClBtn = cl.folder
           ? `<button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(cl.folder)}" data-mid="${escapeHtml(cl.anchor || "")}" type="button" style="padding:2px 7px;">📂 Mở Cụm</button>`
           : "";
-        return `<tr style="background:#172033;"><td class="mono"><span class="pill bad">${escapeHtml(cl.cluster_name || "CỤM")}</span></td><td colspan="2">${mems}${ovDelTxt}</td><td><strong>${cl.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(cl.anchor || "—")}</td><td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td></tr>`;
+        return `<tr style="background:#172033;"><td style="text-align:center;" class="muted">—</td><td class="mono"><span class="pill bad">${escapeHtml(cl.cluster_name || "CỤM")}</span></td><td colspan="2">${mems}${ovDelTxt}</td><td><strong>${cl.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(cl.anchor || "—")}</td><td>Cụm ${cl.count || (cl.members || []).length} bài cùng chủ đề ${openClBtn}</td></tr>`;
       }).join("");
       if (!items.length) {
-        tbody.innerHTML = bannerRow + '<tr><td colspan="6" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
+        tbody.innerHTML = bannerRow + '<tr><td colspan="7" class="muted">Không có dàn ý mới nào đang chờ kiểm tra.</td></tr>';
+        updateTab2SelUIMX();
         return;
       }
       tbody.innerHTML = bannerRow + clusterSummaryRows + items.map((it) => {
+        const mid = String(it.ma_id || "");
         const passed = it.outline_pass !== undefined ? !!it.outline_pass : !!it.pass;
         const cls = passed ? "ok" : "bad";
         const coreTag = it.core_blocked ? " (Khóa Lõi)" : (it.core_max_pct > 0 ? ` · Lõi ${it.core_max_pct}%` : "");
@@ -646,9 +848,10 @@
           ? "🗑️ Đã tự xóa (>cụm)"
           : (it.approved_for_script ? "🔒 Đã Đưa Đi KB" : (passed ? "🟢 Đạt (<=30%)" : `🔴 Trùng${coreTag}`));
         const fpath = it.folder_path || it.folder || "";
-        const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(it.ma_id || "")}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
-        return `<tr><td class="mono"><strong>${escapeHtml(it.ma_id)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span>${clBadge}</td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
+        const btn = fpath ? ` <button class="btn-blue btn-open-sub-folder" data-fpath="${escapeHtml(fpath)}" data-mid="${escapeHtml(mid)}" type="button" style="padding:2px 7px;">📂 Mở Folder</button>` : "";
+        return `<tr><td style="text-align:center;"><input type="checkbox" class="tab2-ol-chk" value="${escapeHtml(mid)}" ${it.deleted_overflow ? "disabled" : ""} ${selectedTab2OutlineIds.has(mid) && !it.deleted_overflow ? "checked" : ""} /></td><td class="mono"><strong>${escapeHtml(mid)}</strong></td><td>${escapeHtml((it.title_es || it.title_ja || "(Chưa có tiêu đề)").slice(0, 95))}</td><td><span class="pill ${cls}">${lbl}</span>${clBadge}</td><td><strong>${it.max_pct ?? 0}%</strong></td><td class="mono">${escapeHtml(it.match_with || it.best_match || "—")}</td><td class="muted">${escapeHtml(it.reason || "")}${btn}</td></tr>`;
       }).join("");
+      _bindTab2CheckboxesMX(tbody);
       tbody.querySelectorAll(".btn-open-sub-folder").forEach((b) => {
         b.addEventListener("click", () => openFolder(b.dataset.fpath || "", "", b.dataset.mid || ""));
       });
