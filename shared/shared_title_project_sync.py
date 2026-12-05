@@ -775,9 +775,14 @@ def cdp_attach_local_file(
     )
 
     # Chờ ChatGPT upload file xong (hết spinner / progressbar và thấy tên file hoặc attachment badge)
+    scope_expr = (
+        """document.querySelector('[role="dialog"]') || document.body"""
+        if prefer_dialog_only
+        else """document.querySelector('form') || document.body"""
+    )
     js_wait_upload = f"""
     (() => {{
-        const scope = {( "document.querySelector('[role=\"dialog\"]') || document.body" if prefer_dialog_only else "document.querySelector('form') || document.body" )};
+        const scope = {scope_expr};
         const busy = Boolean(scope.querySelector('[role="progressbar"], [aria-busy="true"], svg.animate-spin'));
         const txt = String(scope.innerText || '');
         const hasName = txt.includes({json.dumps(fname)}) || Boolean(scope.querySelector('button[aria-label*="Remove" i], [data-testid*="attachment"]'));
