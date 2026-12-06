@@ -1690,8 +1690,7 @@ def export_outline_split_folders(
     clusters_summary: List[Dict[str, Any]] = []
     exported_in_clusters: Set[str] = set()
     for cl in planned_clusters:
-        pending_in_cl = [m for m in cl["new_members"] if m not in dispatched_set]
-        if not pending_in_cl:
+        if not cl.get("members"):
             continue
         cname = cl["cluster_name"]
         cdir = dup_root / cname
@@ -1804,3 +1803,104 @@ def export_outline_split_folders(
 
     (split_root / "TOM_TAT_CHIA_DAN_Y.txt").write_text("\n".join(summary_lines), encoding="utf-8")
     return split_root, folder_by_id, clusters_summary
+
+
+def sync_script_into_cluster_folders(
+    *,
+    classify_output_dir: Path,
+    ma_id: str,
+    proj_dir: Path,
+    copy_bundle_fn: Callable[..., Any],
+    sent_dirname: str,
+    split_dirname: str = "DAN_Y_CHIA_FOLDER",
+    outline_cluster_id: str = "",
+    renders_dir: Optional[Path] = None,
+) -> List[str]:
+    """
+    Khi Kịch Bản viết xong cho `ma_id`:
+    1) Cập nhật gói bài vào `DAN_Y_CHIA_FOLDER/02_DAN_Y_TRUNG_*/CUM_.../<ma_id>/` (khớp theo mã trong cụm hoặc `outline_cluster_id` kế thừa từ bước Check Dàn Ý — KHÔNG xóa bài khỏi cụm!).
+    2) Đồng bộ ngay sang `KHO_PHAN_LOAI/03_CUM_TRUNG_TREN_30/<CUM_...>/<ma_id>/` nếu bài thuộc Cụm `> 30%`, đồng thời gỡ bản nháp lẻ ở `01_HAT_GIONG_*` / `02_TRUNG_NHE_*` để Bảng Thống Kê & Chia Kênh thấy luôn cụm hoàn chỉnh.
+    """
+    src_dir = Path(proj_dir)
+    if not src_dir.exists() or not src_dir.is_dir():
+        return []
+
+    cls_root = Path(classify_output_dir).resolve()
+    split_root = cls_root / split_dirname
+    cl_name = str(outline_cluster_id or "").strip()
+    if not cl_name:
+        info_p = src_dir / "idea_info.json"
+        if info_p.exists():
+            try:
+                info_d = json.loads(info_p.read_text(encoding="utf-8-sig"))
+                cl_name = str(info_d.get("outline_cluster_id") or "").strip()
+            except Exception:
+                cl_name = ""
+
+    updated_dirs: List[str] = []
+
+    def _copy_safe(dst: Path) -> None:
+        try:
+            copy_bundle_fn(src_dir, dst, ma_id, renders_dir=renders_dir)
+        except TypeError:
+            copy_bundle_fn(src_dir, dst, ma_id)
+        (dst / "TRANG_THAI_DAN_Y.txt").write_text(
+            "\n".join([
+                f"Mã dự án: {ma_id}",
+                "Trạng thái: ✅ ĐÃ VIẾT XONG KỊCH BẢN (ĐỒNG BỘ TRONG CỤM >30% — TỐI ĐA 1 BÀI/KÊNH)",
+                f"Thuộc Cụm: {cl_name or dst.parent.name}",
+                f"Cập nhật lúc: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+                f"Thư mục gốc (giữ Check trùng): {src_dir}",
+            ]),
+            encoding="utf-8",
+        )
+        updated_dirs.append(str(dst))
+
+    # 1) Cập nhật vào `DAN_Y_CHIA_FOLDER/02_DAN_Y_TRUNG_*/CUM_.../<ma_id>/`
+    matched_outline_cdir: Optional[Path] = None
+    if split_root.exists():
+        for dup_tier in sorted(split_root.glob("02_DAN_Y_TRUNG_*")):
+            if not dup_tier.is_dir():
+                continue
+            for cdir in sorted(dup_tier.iterdir()):
+                if not cdir.is_dir():
+                    continue
+                if (cl_name and cdir.name == cl_name) or (cdir / ma_id).is_dir():
+                    matched_outline_cdir = cdir
+                    _copy_safe(cdir / ma_id)
+    if matched_outline_cdir is None and cl_name:
+        # Tạo mới đúng thư mục Cụm kế thừa từ bước Check Dàn Ý
+        dup_default = split_root / "02_DAN_Y_TRUNG_TREN_30" / cl_name
+        matched_outline_cdir = dup_default
+        _copy_safe(dup_default / ma_id)
+
+    # 2) Đồng bộ ngay sang `KHO_PHAN_LOAI/03_CUM_TRUNG_TREN_*/<CUM_...>/<ma_id>/`
+    matched_kho_cdir: Optional[Path] = None
+    if cls_root.exists():
+        for k_tier in sorted(cls_root.glob("03_CUM_TRUNG_*")):
+            if not k_tier.is_dir():
+                continue
+            for kc in sorted(k_tier.iterdir()):
+                if not kc.is_dir():
+                    continue
+                if (cl_name and kc.name == cl_name) or (kc / ma_id).is_dir():
+                    matched_kho_cdir = kc
+                    _copy_safe(kc / ma_id)
+
+        target_cname = cl_name or (matched_outline_cdir.name if matched_outline_cdir else "")
+        if matched_kho_cdir is None and target_cname:
+            matched_kho_cdir = cls_root / "03_CUM_TRUNG_TREN_30" / target_cname
+            _copy_safe(matched_kho_cdir / ma_id)
+
+        if matched_kho_cdir is not None:
+            for single_tier in list(cls_root.glob("01_HAT_GIONG_*")) + list(cls_root.glob("02_TRUNG_NHE_*")):
+                if not single_tier.is_dir():
+                    continue
+                for sub in list(single_tier.iterdir()):
+                    if not sub.is_dir():
+                        continue
+                    if sub.name.endswith(f"_{ma_id}") or (sub / ma_id).is_dir():
+                        shutil.rmtree(sub, ignore_errors=True)
+
+    return updated_dirs
+

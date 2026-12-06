@@ -217,14 +217,11 @@ def _copy_project_bundle_files(
 
 
 def _remove_ma_from_pending_split_folders(classify_output_dir: Path, ma_id: str) -> None:
+    """Chỉ gỡ bản chờ duyệt ở 01_DAN_Y_DAT_*; giữ nguyên thành viên trong các Cụm 02_DAN_Y_TRUNG_*."""
     split_root = Path(classify_output_dir).resolve() / OUTLINE_SPLIT_DIRNAME
     if not split_root.exists():
         return
     for d in split_root.glob("01_DAN_Y_DAT_*"):
-        cand = d / ma_id
-        if cand.exists() and cand.is_dir():
-            shutil.rmtree(cand, ignore_errors=True)
-    for d in split_root.glob("02_DAN_Y_TRUNG_*"):
         cand = d / ma_id
         if cand.exists() and cand.is_dir():
             shutil.rmtree(cand, ignore_errors=True)
@@ -286,22 +283,36 @@ def sync_scripted_items_in_split_dir(classify_output_dir: Path, projects_dir: Pa
         ma_id = d.name
         has_sc = _find_script_file(d, ma_id) is not None
         approved = False
+        ol_cluster_id = ""
         info_p = d / "idea_info.json"
         if info_p.exists():
             try:
-                approved = bool(json.loads(info_p.read_text(encoding="utf-8-sig")).get("approved_for_script"))
+                info_obj = json.loads(info_p.read_text(encoding="utf-8-sig"))
+                approved = bool(info_obj.get("approved_for_script"))
+                ol_cluster_id = str(info_obj.get("outline_cluster_id") or "").strip()
             except Exception:
                 pass
         if has_sc or approved:
             target = split_root / OUTLINE_SENT_DIRNAME / ma_id
             _copy_project_bundle_files(d, target, ma_id)
             _remove_ma_from_pending_split_folders(classify_output_dir, ma_id)
+            if has_sc:
+                df.sync_script_into_cluster_folders(
+                    classify_output_dir=classify_output_dir,
+                    ma_id=ma_id,
+                    proj_dir=d,
+                    copy_bundle_fn=_copy_project_bundle_files,
+                    sent_dirname=OUTLINE_SENT_DIRNAME,
+                    split_dirname=OUTLINE_SPLIT_DIRNAME,
+                    outline_cluster_id=ol_cluster_id,
+                )
 
 
 def sync_script_bundle_to_outline_folder(
     classify_output_dir: Path,
     ma_id: str,
     proj_dir: Path,
+    outline_cluster_id: Optional[str] = None,
 ) -> Optional[str]:
     src_dir = Path(proj_dir)
     if not src_dir.exists():
@@ -314,7 +325,16 @@ def sync_script_bundle_to_outline_folder(
         f"Mã dự án: {ma_id}\nTrạng thái: ĐÃ HOÀN THÀNH KỊCH BẢN + SEO + NỀN XANH\nKho gốc: {src_dir}\n",
         encoding="utf-8",
     )
-    return str(target_dir)
+    cl_synced = df.sync_script_into_cluster_folders(
+        classify_output_dir=classify_output_dir,
+        ma_id=ma_id,
+        proj_dir=src_dir,
+        copy_bundle_fn=_copy_project_bundle_files,
+        sent_dirname=OUTLINE_SENT_DIRNAME,
+        split_dirname=OUTLINE_SPLIT_DIRNAME,
+        outline_cluster_id=str(outline_cluster_id or ""),
+    )
+    return cl_synced[0] if cl_synced else str(target_dir)
 
 
 def scan_kho_scripts(projects_dir: Path) -> List[Dict[str, Any]]:
@@ -961,7 +981,7 @@ class ClusterClassifierService:
         self,
         *,
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         recheck_from: float = 25.0,
         mode: Optional[str] = None,
         reclassify_only: bool = False,
@@ -1023,7 +1043,7 @@ class ClusterClassifierService:
         self,
         *,
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         recheck_from: float = 25.0,
         mode: Optional[str] = None,
         reclassify_only: bool = False,
@@ -1102,7 +1122,7 @@ class ClusterClassifierService:
         cache: Dict[str, Dict[str, Any]],
         *,
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         core_lock_pct: Optional[float] = None,
         verbatim_hits: Optional[Dict[Tuple[str, str], float]] = None,
         prefilter_stats: Optional[Dict[str, Any]] = None,
@@ -1635,6 +1655,35 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
             }
             for m in new_ids
         ]
+        # Lưu dấu Cụm (outline_cluster_id) lên idea_info.json + saved_ideas.json để khi viết xong KB nối vào đúng Cụm
+        for row_ol in chi_tiet_rows:
+            if row_ol["deleted_overflow"]:
+                continue
+            try:
+                self.engine._update_idea_record(
+                    row_ol["ma_id"],
+                    has_outline=True,
+                    outline_pass=bool(row_ol["outline_pass"]),
+                    outline_max_pct=float(row_ol["max_pct"]),
+                    outline_match_with=str(row_ol["match_with"] or ""),
+                    outline_reason=str(row_ol["reason"] or ""),
+                    outline_folder_path=str(row_ol["folder_path"] or ""),
+                    outline_cluster_id=str(row_ol["cluster_id"] or ""),
+                )
+            except Exception:
+                pass
+        for cl_sum in clusters_summary:
+            cname_s = str(cl_sum.get("cluster_name") or "").strip()
+            cdir_s = str(cl_sum.get("folder") or "").strip()
+            if not cname_s:
+                continue
+            for m_cl in (cl_sum.get("members") or []):
+                if m_cl in actually_deleted_set:
+                    continue
+                try:
+                    self.engine._update_idea_record(m_cl, outline_cluster_id=cname_s, **({"outline_folder_path": cdir_s} if cdir_s and m_cl in ref_id_set else {}))
+                except Exception:
+                    pass
         rep = {
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "threshold_pct": cluster_threshold,

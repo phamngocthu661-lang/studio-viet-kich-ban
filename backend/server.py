@@ -1460,7 +1460,7 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     def api_cluster_run(req: ClusterRunReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
         _require_channel_license(ctx["channel_key"])
-        default_thr = 35.0 if ctx["channel_key"] == "padre_mx" else 30.0
+        default_thr = 30.0
         thr = float(req.cluster_threshold if req.cluster_threshold is not None else default_thr)
         res = ctx["cluster_service"].start_check_and_classify_async(
             low_threshold=req.low_threshold,

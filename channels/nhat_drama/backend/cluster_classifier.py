@@ -118,7 +118,7 @@ def _copy_project_bundle_files(
 
 
 def _remove_ma_from_pending_split_folders(classify_output_dir: Path, ma_id: str) -> None:
-    """Xóa bản sao Dàn ý chờ tại 01_DAN_Y_DAT_* và 02_DAN_Y_TRUNG_* sau khi mã đã đưa đi tạo kịch bản."""
+    """Chỉ xóa bản sao Dàn ý chờ tại 01_DAN_Y_DAT_* sau khi duyệt; GIỮ NGUYÊN vị trí trong các folder Cụm 02_DAN_Y_TRUNG_*."""
     split_root = Path(classify_output_dir).resolve() / OUTLINE_SPLIT_DIRNAME
     if not split_root.exists():
         return
@@ -132,16 +132,6 @@ def _remove_ma_from_pending_split_folders(classify_output_dir: Path, ma_id: str)
             for item in sub.iterdir():
                 if item.is_dir() and item.name.startswith(f"{ma_id}_"):
                     shutil.rmtree(item, ignore_errors=True)
-        elif sub.name.startswith("02_DAN_Y_TRUNG_"):
-            for item in sub.iterdir():
-                if not item.is_dir():
-                    continue
-                if item.name == f"TRUNG_{ma_id}" or item.name.startswith(f"TRUNG_{ma_id}_vs_"):
-                    shutil.rmtree(item, ignore_errors=True)
-                else:
-                    nested = item / ma_id
-                    if nested.exists() and nested.is_dir():
-                        shutil.rmtree(nested, ignore_errors=True)
 
 
 def move_outline_to_scripted_folder(
@@ -204,7 +194,7 @@ def move_outline_to_scripted_folder(
 
 
 def sync_scripted_items_in_split_dir(classify_output_dir: Path, projects_dir: Path) -> None:
-    """Nếu thư mục `DAN_Y_CHIA_FOLDER` đã tồn tại, tự tách toàn bộ bài đã viết KB hoặc đã duyệt viết KB vào `03_DA_DUA_DI_TAO_KICH_BAN/`."""
+    """Đồng bộ toàn bộ bài đã viết KB / đã duyệt viết KB sang 03_DA_DUA_DI_TAO_KICH_BAN/ VÀ cập nhật bản kịch bản sạch vào đúng folder Cụm >30% (nếu thuộc cụm)."""
     split_root = Path(classify_output_dir).resolve() / OUTLINE_SPLIT_DIRNAME
     if not split_root.exists() or not Path(projects_dir).exists():
         return
@@ -214,11 +204,13 @@ def sync_scripted_items_in_split_dir(classify_output_dir: Path, projects_dir: Pa
         ma_id = d.name
         has_sc = _find_script_file(d, ma_id) is not None
         approved = False
+        ol_cluster_id = ""
         info_p = d / "idea_info.json"
         if info_p.exists():
             try:
                 info = json.loads(info_p.read_text(encoding="utf-8-sig"))
                 approved = bool(info.get("approved_for_script") is True)
+                ol_cluster_id = str(info.get("outline_cluster_id") or "").strip()
             except Exception:
                 approved = False
         if has_sc or approved:
@@ -232,6 +224,16 @@ def sync_scripted_items_in_split_dir(classify_output_dir: Path, projects_dir: Pa
                     f"Mã dự án: {ma_id}\nTrạng thái: {st_label}\nKho gốc: {d}\n",
                     encoding="utf-8",
                 )
+            if has_sc:
+                df.sync_script_into_cluster_folders(
+                    classify_output_dir=classify_output_dir,
+                    ma_id=ma_id,
+                    proj_dir=d,
+                    copy_bundle_fn=_copy_project_bundle_files,
+                    sent_dirname=OUTLINE_SENT_DIRNAME,
+                    split_dirname=OUTLINE_SPLIT_DIRNAME,
+                    outline_cluster_id=ol_cluster_id,
+                )
 
 
 def sync_script_bundle_to_outline_folder(
@@ -240,11 +242,12 @@ def sync_script_bundle_to_outline_folder(
     proj_dir: Path,
     renders_dir: Optional[Path] = None,
     explicit_folder: Optional[str] = None,
+    outline_cluster_id: Optional[str] = None,
 ) -> Optional[str]:
     """
-    Khi viết xong Kịch bản & SEO cho `ma_id`, tự động tách bài đó sang
-    `<classify_output_dir>/DAN_Y_CHIA_FOLDER/03_DA_DUA_DI_TAO_KICH_BAN/<ma_id>/`
-    và gỡ khỏi `01_DAN_Y_DAT_DUOI_*` (kho gốc `projects_kho` vẫn giữ nguyên để Check trùng).
+    Khi viết xong Kịch bản & SEO cho `ma_id`:
+    1) Cập nhật vào `DAN_Y_CHIA_FOLDER/03_DA_DUA_DI_TAO_KICH_BAN/<ma_id>/` & gỡ khỏi `01_DAN_Y_DAT_DUOI_*`.
+    2) ĐỒNG THỜI đưa/cập nhật bản kịch bản sạch vào đúng folder Cụm trùng >30% (cả bên `02_DAN_Y_TRUNG_TREN_*` & `03_CUM_TRUNG_TREN_*`).
     """
     src_dir = Path(proj_dir)
     if not src_dir.exists() or not src_dir.is_dir():
@@ -265,7 +268,18 @@ def sync_script_bundle_to_outline_folder(
         if marker not in old_txt:
             old_txt = old_txt.rstrip() + f"\n\n{marker}\nCập nhật lúc: {time.strftime('%Y-%m-%d %H:%M:%S')}\nNguồn gốc (vẫn giữ Check trùng): {src_dir}\n"
             status_f.write_text(old_txt, encoding="utf-8")
-    return str(target_dir)
+
+    cl_synced = df.sync_script_into_cluster_folders(
+        classify_output_dir=classify_output_dir,
+        ma_id=ma_id,
+        proj_dir=src_dir,
+        copy_bundle_fn=_copy_project_bundle_files,
+        sent_dirname=OUTLINE_SENT_DIRNAME,
+        split_dirname=OUTLINE_SPLIT_DIRNAME,
+        outline_cluster_id=str(outline_cluster_id or ""),
+        renders_dir=renders_dir,
+    )
+    return cl_synced[0] if cl_synced else str(target_dir)
 
 BUNDLE_COPY_FILES = (
     "script_clean.txt",
@@ -838,7 +852,7 @@ class ClusterClassifierService:
     def start_check_and_classify_async(
         self,
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         recheck_from: float = 25.0,
         mode: Optional[str] = None,
         reclassify_only: bool = False,
@@ -1121,7 +1135,7 @@ class ClusterClassifierService:
     def run_check_and_classify_sync(
         self,
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         recheck_from: float = 25.0,
         mode: Optional[str] = None,
         reclassify_only: bool = False,
@@ -1195,7 +1209,7 @@ class ClusterClassifierService:
         items: List[Dict[str, Any]],
         cache: Dict[str, Dict[str, Any]],
         low_threshold: float = 20.0,
-        cluster_threshold: float = 35.0,
+        cluster_threshold: float = 30.0,
         core_lock_pct: Optional[float] = None,
         verbatim_hits: Optional[Dict[Tuple[str, str], float]] = None,
         prefilter_stats: Optional[Dict[str, Any]] = None,
@@ -1919,6 +1933,7 @@ Tiêu đề tham khảo: {title_ja}
                         outline_match_with=m_with,
                         outline_reason=reason,
                         outline_folder_path=fpath,
+                        outline_cluster_id=cname,
                         current_step=step_txt,
                     )
                 except Exception:
@@ -1939,6 +1954,19 @@ Tiêu đề tham khảo: {title_ja}
                     "folder_path": fpath,
                 }
             )
+        # Lưu dấu Cụm (outline_cluster_id) cho cả bài gốc/đại diện tham gia Cụm để khi viết xong KB tự nối vào đúng Cụm
+        for cl_sum in clusters_summary:
+            cname_s = str(cl_sum.get("cluster_name") or "").strip()
+            cdir_s = str(cl_sum.get("folder") or "").strip()
+            if not cname_s:
+                continue
+            for m_cl in (cl_sum.get("members") or []):
+                if m_cl in actually_deleted_set:
+                    continue
+                try:
+                    self.engine._update_idea_record(m_cl, outline_cluster_id=cname_s, **({"outline_folder_path": cdir_s} if cdir_s and m_cl in ref_id_set else {}))
+                except Exception:
+                    pass
 
         vals_of_new = [max_pct_of[m] for m in new_ids]
         pair_vals_over = sum(1 for v in all_pairs_map.values() if v > cluster_threshold)

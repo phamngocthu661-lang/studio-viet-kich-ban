@@ -257,7 +257,9 @@
         : "";
       const distBadge = it.assigned_channel_name
         ? `<div style="margin-top:3px;"><span class="pill ok" style="font-size:11px;" title="Đã phân bổ ${escapeHtml(it.assigned_group_label || "")} lúc ${escapeHtml(it.assigned_at || "")}">📺 ${escapeHtml(it.assigned_channel_name)}</span></div>`
-        : "";
+        : (it.outline_cluster_id
+            ? `<div style="margin-top:3px;"><span class="pill bad" style="font-size:11px;" title="Thuộc Cụm >30%: ${escapeHtml(it.outline_cluster_id)}">🧩 ${escapeHtml(it.outline_cluster_id.slice(0, 20))}</span></div>`
+            : (it.has_script ? '<div style="margin-top:3px;"><span class="pill warn" style="font-size:11px;" title="Chưa vào Cụm >30% — đang giữ ở Kho Chờ Nhóm">⏳ Chờ nhóm ≤30%</span></div>' : ""));
       const approveAct = !it.approved_for_script
         ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(mid)}')">Duyệt</button>`
         : (!it.has_script ? `<button onclick="window._appUnapprove('${escapeHtml(mid)}')" title="Hoàn về chờ duyệt">Hoàn</button>` : "");
@@ -629,7 +631,7 @@
 
   function _readClusterThresholdsFromUI() {
     const low = Math.max(5, Math.min(35, parseFloat(($("inp-low-threshold") && $("inp-low-threshold").value) || "20") || 20));
-    const high = Math.max(low + 1, Math.min(60, parseFloat(($("inp-cluster-threshold") && $("inp-cluster-threshold").value) || "35") || 35));
+    const high = Math.max(low + 1, Math.min(60, parseFloat(($("inp-cluster-threshold") && $("inp-cluster-threshold").value) || "30") || 30));
     const recheck = Math.max(15, Math.min(60, parseFloat(($("inp-recheck-from") && $("inp-recheck-from").value) || "25") || 25));
     const prefilterMode = ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid";
     const topK = Math.max(4, Math.min(50, parseInt(($("inp-top-k") && $("inp-top-k").value) || "16", 10) || 16));
@@ -971,7 +973,7 @@
         return;
       }
       const lowT = Number(rep.low_threshold_pct ?? 20);
-      const highT = Number(rep.cluster_threshold_pct ?? 35);
+      const highT = Number(rep.cluster_threshold_pct ?? 30);
       tbody.innerHTML = pairs.map((p) => {
         const a = p.a || (p.cap && p.cap[0]) || "";
         const b = p.b || (p.cap && p.cap[1]) || "";
@@ -984,7 +986,7 @@
     }
 
     const lowLbl = Math.round(Number(rep.low_threshold_pct ?? 20));
-    const highLbl = Math.round(Number(rep.cluster_threshold_pct ?? 35));
+    const highLbl = Math.round(Number(rep.cluster_threshold_pct ?? 30));
     thead.innerHTML = '<tr><th>Nhóm / Folder Đầu Ra</th><th style="width:150px;">Khung / Tầng</th><th style="width:70px;">Số bài</th><th style="width:90px;">Trùng Max</th><th>Thành viên &amp; Gợi ý chọn</th><th style="width:120px;">Thao tác</th></tr>';
     const isGroupExact = String(activeClusterFilter || "").startsWith("group:");
     const targetGid = isGroupExact ? activeClusterFilter.slice(6) : "";
@@ -997,7 +999,7 @@
       const cls = g.tier === "03_CUM_TRUNG" ? "bad" : (g.tier === "02_TRUNG_NHE" ? "warn" : "ok");
       const tierTxt = g.tier === "03_CUM_TRUNG"
         ? `🔴 Cụm (> ${highLbl}%)`
-        : (g.tier === "02_TRUNG_NHE" ? `🟡 Nhẹ (${lowLbl + 1}–${highLbl}%)` : `🟢 Sạch (<= ${lowLbl}%)`);
+        : (g.tier === "02_TRUNG_NHE" ? `⏳ Chờ nhóm (${lowLbl + 1}–${highLbl}%)` : `⏳ Chờ nhóm (<= ${lowLbl}%)`);
       const extra = g.type === "cluster"
         ? `<div><strong>Khuyên chọn:</strong> <span class="mono">${escapeHtml(g.best_pick || "")}</span></div><div class="muted">Thành viên: ${escapeHtml((g.members || []).join(", "))}</div>${Array.isArray(g.trimmed_ids) && g.trimmed_ids.length ? `<div class="muted" style="color:#fbbf24;">✂️ Bỏ copy ${g.trimmed_ids.length} bản vượt giới hạn ${rep.max_cluster_size ?? 50}/cụm (giữ KB gốc)</div>` : ""}`
         : `<div class="mono"><strong>${escapeHtml((g.members && g.members[0]) || "")}</strong></div><div class="muted">${escapeHtml((g.top_matches || []).map((m) => `${m.ma_id} (${m.pct}%)`).join(", ") || "Độc lập hoàn toàn")}</div>`;

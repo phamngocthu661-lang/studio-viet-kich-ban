@@ -276,7 +276,9 @@
             : "");
       const distBadge = it.assigned_channel_name
         ? `<span class="pill pill-blue" title="Đã phân bổ ${escapeHtml(it.assigned_group_label || "")} lúc ${escapeHtml(it.assigned_at || "")}">📺 ${escapeHtml(it.assigned_channel_name)}</span>`
-        : "";
+        : (it.outline_cluster_id
+            ? `<span class="pill pill-red" title="Thuộc Cụm >30%: ${escapeHtml(it.outline_cluster_id)}">🧩 ${escapeHtml(it.outline_cluster_id.slice(0, 18))}</span>`
+            : (it.has_script ? '<span class="pill pill-yellow" title="Chưa vào Cụm >30% (đang ở Kho Chờ Nhóm)">⏳ Chờ nhóm ≤30%</span>' : ""));
       const approveBtnHtml = (!it.has_script && it.has_outline)
         ? (isApproved
             ? `<button class="btn btn-sm" data-unapprove="${mid}" type="button" title="Đưa về chờ kiểm tra">Hoàn</button>`
@@ -1343,7 +1345,7 @@
       }
       await api("/api/cluster/run", "POST", {
         low_threshold: parseFloat($("inp-low-threshold").value) || 20,
-        cluster_threshold: parseFloat($("inp-cluster-threshold").value) || 35,
+        cluster_threshold: parseFloat($("inp-cluster-threshold").value) || 30,
         recheck_from: parseFloat($("inp-recheck-from").value) || 25,
         mode: ($("sel-cluster-mode") && $("sel-cluster-mode").value) || "hybrid",
         reclassify_only: reclassifyOnly,

@@ -6640,12 +6640,17 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     c_obj = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
                     if str(c_obj.get("classify_output_dir") or "").strip():
                         cls_dir = Path(str(c_obj["classify_output_dir"]).strip())
+                latest_idea_row = next(
+                    (it for it in self.load_saved_ideas() if str(it.get("ma_id")) == ma_id),
+                    {},
+                )
                 synced_outline_folder = sync_script_bundle_to_outline_folder(
                     cls_dir,
                     ma_id,
                     proj_dir,
                     renders_dir=renders_dir,
-                    explicit_folder=idea.get("outline_folder_path"),
+                    explicit_folder=latest_idea_row.get("outline_folder_path") or idea.get("outline_folder_path"),
+                    outline_cluster_id=latest_idea_row.get("outline_cluster_id") or idea.get("outline_cluster_id"),
                 )
             except Exception:
                 pass

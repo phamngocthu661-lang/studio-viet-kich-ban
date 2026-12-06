@@ -35,6 +35,75 @@ _MILD_GROUP_KEY = "__MILD_OVERLAP__"
 _UNCLASSIFIED_GROUP_KEY = "__UNCLASSIFIED__"
 
 
+def _norm_cluster_gid(gid: str) -> str:
+    """Chuẩn hóa tên Cụm khi đổi hậu tố `_3BAI` -> `_4BAI` mà vẫn giữ định danh gốc."""
+    raw = str(gid or "").strip()
+    return re.sub(r"_\d+BAI$", "", raw, flags=re.IGNORECASE)
+
+
+def _scan_cluster_folders_map(ctx: Dict[str, Any]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[str]]]:
+    """
+    Quét trực tiếp folder Cụm `> 30%` trên đĩa (từ CẢ `DAN_Y_CHIA_FOLDER/02_DAN_Y_TRUNG_*` lẫn `KHO_PHAN_LOAI/03_CUM_TRUNG_*`)
+    để ngay cả KB mới viết xong trước khi bấm Check Trùng Kho vẫn nhận đúng Cụm đã xếp từ Dàn Ý.
+    Trả về:
+      - `ma_to_cluster`: ma_id -> {"cluster_id", "folder", "members", "source"}
+      - `cluster_members`: folder_path -> [ma_id, ...]
+    """
+    cs = ctx["cluster_service"]
+    ma_to_cluster: Dict[str, Dict[str, Any]] = {}
+    cluster_members: Dict[str, List[str]] = {}
+    roots: List[Tuple[str, Path]] = []
+
+    try:
+        ol_dir = Path(cs.get_classify_output_dir()) / "DAN_Y_CHIA_FOLDER"
+        if ol_dir.exists():
+            for sub in sorted(ol_dir.iterdir()):
+                if sub.is_dir() and sub.name.startswith(("02_DAN_Y_TRUNG", "03_DAN_Y_TRUNG")):
+                    roots.append(("outline_dir", sub))
+    except Exception:
+        pass
+
+    try:
+        cl_dir = Path(cs.get_classify_output_dir())
+        if cl_dir.exists():
+            for sub in sorted(cl_dir.iterdir()):
+                if sub.is_dir() and sub.name.startswith("03_CUM_TRUNG"):
+                    roots.append(("classify_dir", sub))
+    except Exception:
+        pass
+
+    for src_kind, root in roots:
+        try:
+            for cl_dir_item in sorted(root.iterdir()):
+                if not cl_dir_item.is_dir() or cl_dir_item.name.startswith((".", "_")):
+                    continue
+                if not cl_dir_item.name.upper().startswith("CUM_"):
+                    continue
+                mems: List[str] = []
+                for child in sorted(cl_dir_item.iterdir()):
+                    if child.is_dir() and not child.name.startswith((".", "_")):
+                        mems.append(child.name)
+                if not mems:
+                    continue
+                fpath = str(cl_dir_item.resolve())
+                cluster_members[fpath] = mems
+                for mid in mems:
+                    prev = ma_to_cluster.get(mid)
+                    # Ưu tiên giữ folder ở classify_dir (03_CUM_TRUNG_*) nếu có cả hai
+                    if prev and prev.get("source") == "classify_dir" and src_kind != "classify_dir":
+                        continue
+                    ma_to_cluster[mid] = {
+                        "cluster_id": cl_dir_item.name,
+                        "folder": fpath,
+                        "members": mems,
+                        "source": src_kind,
+                    }
+        except Exception:
+            continue
+
+    return ma_to_cluster, cluster_members
+
+
 def _now_str() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -224,10 +293,11 @@ def _find_green_in_dir(proj_dir: Path) -> Optional[Path]:
 
 
 def _scan_completed_scripts(ctx: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    """Quét toàn bộ các mã đã viết xong kịch bản (kết hợp saved_ideas + thư mục dự án trên đĩa)."""
+    """Quét toàn bộ các mã đã viết xong kịch bản (kết hợp saved_ideas + thư mục dự án trên đĩa + folder cụm)."""
     adas = ctx["adas_engine"]
     proj_root = Path(adas.projects_dir)
     ideas = adas.load_saved_ideas()
+    ma_disk_cl, _ = _scan_cluster_folders_map(ctx)
     by_id: Dict[str, Dict[str, Any]] = {}
 
     for it in ideas:
@@ -256,6 +326,16 @@ def _scan_completed_scripts(ctx: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                 pure_chars = len(re.sub(r"\s+", "", sc.read_text(encoding="utf-8-sig", errors="ignore")))
             except Exception:
                 pure_chars = 0
+        disk_cl = ma_disk_cl.get(mid) or {}
+        ol_cid = str(it.get("outline_cluster_id") or disk_cl.get("cluster_id") or "").strip()
+        ol_fpath = str(it.get("outline_folder_path") or disk_cl.get("folder") or "").strip()
+        if not ol_cid and (pdir / "idea_info.json").exists():
+            try:
+                jinfo = json.loads((pdir / "idea_info.json").read_text(encoding="utf-8-sig"))
+                ol_cid = str(jinfo.get("outline_cluster_id") or "").strip()
+                ol_fpath = ol_fpath or str(jinfo.get("outline_folder_path") or "").strip()
+            except Exception:
+                pass
         by_id[mid] = {
             "ma_id": mid,
             "dir": str(pdir.resolve()),
@@ -267,6 +347,9 @@ def _scan_completed_scripts(ctx: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
             "has_green": bool(gr or it.get("has_green")),
             "title": title,
             "pure_chars": pure_chars,
+            "outline_cluster_id": ol_cid,
+            "outline_folder_path": ol_fpath,
+            "outline_cluster_members": list(disk_cl.get("members") or []),
         }
 
     if proj_root.exists():
@@ -304,6 +387,7 @@ def _scan_completed_scripts(ctx: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                     pure_chars = len(re.sub(r"\s+", "", sc.read_text(encoding="utf-8-sig", errors="ignore")))
                 except Exception:
                     pure_chars = 0
+            disk_cl = ma_disk_cl.get(mid) or {}
             by_id[mid] = {
                 "ma_id": mid,
                 "dir": str(d.resolve()),
@@ -315,15 +399,108 @@ def _scan_completed_scripts(ctx: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
                 "has_green": bool(gr),
                 "title": title,
                 "pure_chars": pure_chars,
+                "outline_cluster_id": str(info.get("outline_cluster_id") or disk_cl.get("cluster_id") or "").strip(),
+                "outline_folder_path": str(info.get("outline_folder_path") or disk_cl.get("folder") or "").strip(),
+                "outline_cluster_members": list(disk_cl.get("members") or []),
             }
     return by_id
+
+
+def _collect_outline_cluster_groups(
+    completed_map: Dict[str, Dict[str, Any]],
+    latest_outline_report: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Gom các Cụm > 30% từ Check Dàn Ý (`clusters_summary`) & folder cụm trên đĩa (`completed_map`)
+    để kịch bản mới viết xong (hoặc nhóm >30% mới hình thành) được đưa vào bảng phân cụm & phân kênh ngay.
+    """
+    raw_groups: List[Dict[str, Any]] = []
+    out_rep = latest_outline_report if isinstance(latest_outline_report, dict) else {}
+
+    for idx, cl in enumerate(out_rep.get("clusters_summary") or [], 1):
+        if not isinstance(cl, dict):
+            continue
+        cname = str(cl.get("cluster_name") or f"CUM_{idx:03d}").strip()
+        mems = [str(m).strip() for m in (cl.get("members") or []) if str(m).strip()]
+        refs = [str(r).strip() for r in (cl.get("refs") or []) if str(r).strip()]
+        pool = list(dict.fromkeys(mems + refs))
+        if len(pool) < 2 and not cname.upper().startswith("CUM_"):
+            continue
+        raw_groups.append(
+            {
+                "cluster_id": cname,
+                "members": pool,
+                "best_pick": str(cl.get("keep_id") or (pool[0] if pool else "")).strip(),
+                "anchor": str(cl.get("anchor") or (pool[0] if pool else "")).strip(),
+                "max_pct": float(cl.get("max_pct") or 31.0),
+                "folder": str(cl.get("folder") or "").strip(),
+            }
+        )
+
+    # Bổ sung từ folder trên đĩa / idea_info.json (khi người dùng xóa/chưa có outline_report hoặc mới đồng bộ folder)
+    by_disk_key: Dict[str, Dict[str, Any]] = {}
+    for mid, info in completed_map.items():
+        cid = str(info.get("outline_cluster_id") or "").strip()
+        fpath = str(info.get("outline_folder_path") or "").strip()
+        dmems = [str(m).strip() for m in (info.get("outline_cluster_members") or []) if str(m).strip()]
+        if not cid and not dmems:
+            continue
+        if not cid.upper().startswith("CUM_") and len(dmems) < 2:
+            continue
+        dkey = fpath or _norm_cluster_gid(cid)
+        entry = by_disk_key.setdefault(
+            dkey,
+            {
+                "cluster_id": cid or Path(fpath).name,
+                "members": [],
+                "best_pick": mid,
+                "anchor": cid,
+                "max_pct": 31.0,
+                "folder": fpath,
+            },
+        )
+        for m in dmems + [mid]:
+            if m and m not in entry["members"]:
+                entry["members"].append(m)
+
+    for entry in by_disk_key.values():
+        if entry["members"]:
+            raw_groups.append(entry)
+
+    # Hợp nhất các outline cluster trùng thành viên để không tách đôi 1 cụm
+    merged: List[Dict[str, Any]] = []
+    for og in raw_groups:
+        og_set = set(og["members"])
+        target = None
+        for ex in merged:
+            if og_set & set(ex["members"]):
+                target = ex
+                break
+        if target is None:
+            merged.append(dict(og))
+        else:
+            for m in og["members"]:
+                if m not in target["members"]:
+                    target["members"].append(m)
+            if og.get("folder") and "03_CUM_TRUNG" in str(og.get("folder")):
+                target["folder"] = og["folder"]
+                target["cluster_id"] = og["cluster_id"]
+            target["max_pct"] = max(float(target.get("max_pct") or 0.0), float(og.get("max_pct") or 0.0))
+
+    return merged
 
 
 def _extract_group_catalog(
     latest_report: Optional[Dict[str, Any]],
     completed_map: Dict[str, Dict[str, Any]],
+    latest_outline_report: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    """Chuẩn hóa danh sách nhóm từ `latest_report` + ánh xạ `ma_id -> group_meta`."""
+    """
+    Chuẩn hóa danh sách nhóm từ `latest_report` + các Cụm đã xếp từ Dàn Ý (`latest_outline_report` / folder cụm):
+    - Tầng 1 (`eligible_for_distribution = True`): Các Cụm trùng > 30% (`03_CUM_TRUNG`).
+    - Tầng 2 (`eligible_for_distribution = False`): Các bài <= 30% (`01_HAT_GIONG_DOC_LAP`, `02_TRUNG_NHE`,
+      `00_CHUA_PHAN_LOAI`) tạm giữ ở Kho Chờ Nhóm, chưa chia kênh đến khi lập được cụm > 30%.
+    """
     rep = latest_report if isinstance(latest_report, dict) else {}
     groups = rep.get("groups") if isinstance(rep.get("groups"), list) else []
 
@@ -333,7 +510,7 @@ def _extract_group_catalog(
     mild_members: List[str] = []
     mild_max_pct = 0.0
     mild_folder = ""
-    clusters: List[Dict[str, Any]] = []
+    raw_clusters: List[Dict[str, Any]] = []
 
     for g in groups:
         if not isinstance(g, dict):
@@ -344,7 +521,19 @@ def _extract_group_catalog(
         max_pct = float(g.get("max_pct") or 0.0)
         folder = str(g.get("folder") or "").strip()
         if gtype == "cluster" or tier == "03_CUM_TRUNG":
-            clusters.append(g)
+            raw_clusters.append(
+                {
+                    "group_id": str(g.get("group_id") or ""),
+                    "members": list(dict.fromkeys(members)),
+                    "best_pick": str(g.get("best_pick") or (members[0] if members else "")),
+                    "anchor": str(g.get("anchor") or g.get("best_pick") or ""),
+                    "max_pct": max_pct,
+                    "raw_count": int(g.get("raw_count") or len(members)),
+                    "trimmed_ids": list(g.get("trimmed_ids") or []),
+                    "folder": folder,
+                    "source": "script_report",
+                }
+            )
         elif tier == "02_TRUNG_NHE" or gtype == "mild_overlap":
             mild_members.extend(members)
             mild_max_pct = max(mild_max_pct, max_pct)
@@ -356,19 +545,117 @@ def _extract_group_catalog(
             if folder and not seed_folder:
                 seed_folder = str(Path(folder).parent)
 
+    # Hợp nhất Cụm từ Dàn Ý / Folder Cụm > 30% cho các KB đã viết xong nhưng chưa nằm trong cluster nào của latest_report
+    outline_clusters = _collect_outline_cluster_groups(completed_map, latest_outline_report)
+    promoted_to_cluster = set()
+    for cl in raw_clusters:
+        for m in cl["members"]:
+            promoted_to_cluster.add(m)
+
+    used_rep_cluster_ids = {cl["group_id"] for cl in raw_clusters if cl.get("group_id")}
+    for og in outline_clusters:
+        og_pool = [m for m in og["members"] if m]
+        # Chỉ đưa lên UI/Phân bổ những Cụm Dàn Ý đã có ít nhất 1 kịch bản viết xong
+        og_completed = [m for m in og_pool if m in completed_map]
+        if not og_completed:
+            continue
+        og_set = set(og_pool)
+        matched_cl = None
+        for cl in raw_clusters:
+            if og_set & set(cl["members"]):
+                matched_cl = cl
+                break
+        if matched_cl is not None:
+            for m in og_completed:
+                if m not in matched_cl["members"]:
+                    matched_cl["members"].append(m)
+                    matched_cl["raw_count"] = max(int(matched_cl.get("raw_count") or 0), len(matched_cl["members"]))
+                promoted_to_cluster.add(m)
+            for m in og_pool:
+                if m not in (matched_cl.get("all_cluster_members") or []):
+                    matched_cl.setdefault("all_cluster_members", list(matched_cl["members"]))
+                    if m not in matched_cl["all_cluster_members"]:
+                        matched_cl["all_cluster_members"].append(m)
+        else:
+            # Cụm mới hình thành từ Dàn Ý > 30% (có thể kéo kèm KB cũ trước đây từng <= 30%)
+            cid = str(og.get("cluster_id") or f"CUM_DY_{len(raw_clusters) + 1:03d}").strip()
+            base_cid = cid
+            suf = 2
+            while cid in used_rep_cluster_ids:
+                cid = f"{base_cid}_{suf}"
+                suf += 1
+            used_rep_cluster_ids.add(cid)
+            bp = og.get("best_pick") if og.get("best_pick") in og_completed else og_completed[0]
+            raw_clusters.append(
+                {
+                    "group_id": cid,
+                    "members": list(dict.fromkeys(og_completed)),
+                    "all_cluster_members": list(dict.fromkeys(og_pool)),
+                    "best_pick": bp,
+                    "anchor": str(og.get("anchor") or bp),
+                    "max_pct": float(og.get("max_pct") or 31.0),
+                    "raw_count": len(og_pool),
+                    "trimmed_ids": [],
+                    "folder": str(og.get("folder") or ""),
+                    "source": "outline_cluster",
+                }
+            )
+            for m in og_pool:
+                promoted_to_cluster.add(m)
+
+    # Nếu bài cũ từng <= 30% đã được kéo lên Cụm > 30% nhờ Dàn Ý mới -> rút khỏi nhóm Chờ <= 30%
+    seed_members = [m for m in seed_members if m not in promoted_to_cluster]
+    mild_members = [m for m in mild_members if m not in promoted_to_cluster]
+
     catalog: List[Dict[str, Any]] = []
     item_group: Dict[str, Dict[str, Any]] = {}
+
+    for idx, cl in enumerate(raw_clusters, 1):
+        members = list(dict.fromkeys(str(m).strip() for m in (cl.get("members") or []) if str(m).strip()))
+        if not members:
+            continue
+        gid = str(cl.get("group_id") or f"CUM_{idx:03d}")
+        m_num = re.search(r"CUM_(\d+)", gid)
+        cl_num = int(m_num.group(1)) if m_num else idx
+        best_pick = str(cl.get("best_pick") or members[0]).strip() or members[0]
+        ordered = [best_pick] + [m for m in members if m != best_pick]
+        all_pool = list(dict.fromkeys(list(cl.get("all_cluster_members") or []) + ordered))
+        src_tag = " · từ Cụm Dàn Ý" if cl.get("source") == "outline_cluster" else ""
+        meta_cl = {
+            "group_id": gid,
+            "short_label": f"🔴 Cụm {cl_num} ({gid[:28]}{'…' if len(gid) > 28 else ''}{src_tag})",
+            "tier": "03_CUM_TRUNG",
+            "group_type": "cluster",
+            "eligible_for_distribution": True,
+            "waiting_reason": "",
+            "cluster_rank": cl_num,
+            "members": ordered,
+            "all_cluster_members": all_pool,
+            "best_pick": best_pick,
+            "anchor": str(cl.get("anchor") or best_pick),
+            "max_pct": round(float(cl.get("max_pct") or 0.0), 1),
+            "raw_count": int(cl.get("raw_count") or len(ordered)),
+            "trimmed_count": len(cl.get("trimmed_ids") or []),
+            "folder": str(cl.get("folder") or "").strip(),
+        }
+        catalog.append(meta_cl)
+        for m in ordered:
+            item_group[m] = meta_cl
 
     if seed_members:
         seed_dedup = list(dict.fromkeys(seed_members))
         meta_seed = {
             "group_id": _SEED_GROUP_KEY,
-            "short_label": "🟢 Hạt Giống Độc Lập",
+            "short_label": "⏳ Chờ Nhóm (≤ 20% · Chưa chia)",
             "tier": "01_HAT_GIONG_DOC_LAP",
             "group_type": "seed_clean",
-            "cluster_rank": 0,
+            "eligible_for_distribution": False,
+            "waiting_reason": "≤ 30% — Tạm chưa phân loại, chờ có nhóm riêng > 30% mới chia kênh",
+            "cluster_rank": 9001,
             "members": seed_dedup,
+            "all_cluster_members": seed_dedup,
             "best_pick": seed_dedup[0],
+            "anchor": "",
             "max_pct": round(seed_max_pct, 1),
             "raw_count": len(seed_dedup),
             "trimmed_count": 0,
@@ -382,12 +669,16 @@ def _extract_group_catalog(
         mild_dedup = list(dict.fromkeys(mild_members))
         meta_mild = {
             "group_id": _MILD_GROUP_KEY,
-            "short_label": "🟡 Trùng Nhẹ",
+            "short_label": "⏳ Chờ Nhóm (21–30% · Chưa chia)",
             "tier": "02_TRUNG_NHE",
             "group_type": "mild_overlap",
-            "cluster_rank": 0,
+            "eligible_for_distribution": False,
+            "waiting_reason": "≤ 30% — Tạm chưa phân loại, chờ có nhóm riêng > 30% mới chia kênh",
+            "cluster_rank": 9002,
             "members": mild_dedup,
+            "all_cluster_members": mild_dedup,
             "best_pick": mild_dedup[0],
+            "anchor": "",
             "max_pct": round(mild_max_pct, 1),
             "raw_count": len(mild_dedup),
             "trimmed_count": 0,
@@ -397,42 +688,20 @@ def _extract_group_catalog(
         for m in mild_dedup:
             item_group[m] = meta_mild
 
-    for idx, cl in enumerate(clusters, 1):
-        members = list(dict.fromkeys(str(m).strip() for m in (cl.get("members") or []) if str(m).strip()))
-        if not members:
-            continue
-        gid = str(cl.get("group_id") or f"CUM_{idx:03d}")
-        m_num = re.search(r"CUM_(\d+)", gid)
-        cl_num = int(m_num.group(1)) if m_num else idx
-        best_pick = str(cl.get("best_pick") or members[0]).strip() or members[0]
-        ordered = [best_pick] + [m for m in members if m != best_pick]
-        meta_cl = {
-            "group_id": gid,
-            "short_label": f"🔴 Cụm {cl_num} (CUM_{cl_num:03d})",
-            "tier": "03_CUM_TRUNG",
-            "group_type": "cluster",
-            "cluster_rank": cl_num,
-            "members": ordered,
-            "best_pick": best_pick,
-            "max_pct": round(float(cl.get("max_pct") or 0.0), 1),
-            "raw_count": int(cl.get("raw_count") or len(ordered)),
-            "trimmed_count": len(cl.get("trimmed_ids") or []),
-            "folder": str(cl.get("folder") or "").strip(),
-        }
-        catalog.append(meta_cl)
-        for m in ordered:
-            item_group[m] = meta_cl
-
     unclassified = sorted([mid for mid in completed_map if mid not in item_group])
     if unclassified:
         meta_unc = {
             "group_id": _UNCLASSIFIED_GROUP_KEY,
-            "short_label": "⚪ Chưa Check Phân Cụm",
+            "short_label": "⏳ Kho Chờ Nhóm (Chưa Có Cụm > 30%)",
             "tier": "00_CHUA_PHAN_LOAI",
             "group_type": "unclassified",
+            "eligible_for_distribution": False,
+            "waiting_reason": "Chưa vào Cụm > 30% — Chờ đủ nhóm > 30% mới phân bổ",
             "cluster_rank": 9999,
             "members": unclassified,
+            "all_cluster_members": unclassified,
             "best_pick": unclassified[0],
+            "anchor": "",
             "max_pct": 0.0,
             "raw_count": len(unclassified),
             "trimmed_count": 0,
@@ -468,6 +737,22 @@ def _channel_breakdown_for_members(
     return ready_cnt, assigned_cnt, unassigned_cnt, dict(per_ch)
 
 
+def _same_cluster_assignment(meta: Dict[str, Any], amid: str, rec: Dict[str, Any]) -> bool:
+    """Kiểm tra `amid` đã gán trên kênh có thuộc CÙNG một Cụm (>30%) với `meta` hay không."""
+    pool = {str(x).strip() for x in (meta.get("all_cluster_members") or meta.get("members") or []) if str(x).strip()}
+    if amid and amid in pool:
+        return True
+    snap = {str(x).strip() for x in (rec.get("cluster_members_snapshot") or []) if str(x).strip()}
+    if snap and pool and (snap & pool):
+        return True
+    if rec.get("group_type") == "cluster" and _norm_cluster_gid(rec.get("group_id") or "") == _norm_cluster_gid(meta.get("group_id") or ""):
+        old_anch = str(rec.get("anchor") or "").strip()
+        new_anch = str(meta.get("anchor") or "").strip()
+        if not old_anch or not new_anch or old_anch == new_anch:
+            return True
+    return False
+
+
 def build_group_stats_summary(
     ctx: Dict[str, Any],
     latest_report: Optional[Dict[str, Any]] = None,
@@ -475,15 +760,16 @@ def build_group_stats_summary(
     dist_state: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Tổng hợp bảng thống kê nhóm/cụm dễ quản lý cho CẢ 2 màn:
-    - `script_groups`: Cụm 1 (34 KB), Cụm 2 (34 KB)..., Hạt Giống (<=20%), Trùng Nhẹ, Chưa phân cụm
-      + thống kê đã phân bổ / chưa phân bổ từng kênh.
-    - `outline_groups`: Dàn Ý Đạt (<=30%), Cụm 1..N (check dàn ý), Trùng khác.
+    Tổng hợp bảng thống kê nhóm/cụm cho CẢ 2 màn:
+    - Tầng Cụm > 30% (sẵn sàng chia tối đa 1 KB/Kênh, hỗ trợ đồng bộ tự động từ Check Dàn Ý).
+    - Tầng Kho Chờ Nhóm <= 30% (tạm chưa phân loại, chưa phát cho kênh nào đến khi có nhóm > 30%).
     """
     state = dist_state if dist_state is not None else load_distribution_state(ctx)
     assignments = state.get("assignments") or {}
     completed_map = _scan_completed_scripts(ctx)
-    catalog, _ = _extract_group_catalog(latest_report, completed_map)
+    catalog, _ = _extract_group_catalog(
+        latest_report, completed_map, latest_outline_report=latest_outline_report
+    )
 
     script_rows: List[Dict[str, Any]] = []
     for meta in catalog:
@@ -497,6 +783,8 @@ def build_group_stats_summary(
                 "short_label": meta["short_label"],
                 "tier": meta["tier"],
                 "group_type": meta["group_type"],
+                "eligible_for_distribution": bool(meta.get("eligible_for_distribution")),
+                "waiting_reason": str(meta.get("waiting_reason") or ""),
                 "cluster_rank": meta["cluster_rank"],
                 "count": len(members),
                 "ready_script_count": ready_cnt,
@@ -603,6 +891,12 @@ def build_group_stats_summary(
     seed_row = next((r for r in script_rows if r["group_type"] == "seed_clean"), None)
     mild_row = next((r for r in script_rows if r["group_type"] == "mild_overlap"), None)
     uncls_row = next((r for r in script_rows if r["group_type"] == "unclassified"), None)
+    waiting_under_30_cnt = (
+        (seed_row["ready_script_count"] if seed_row else 0)
+        + (mild_row["ready_script_count"] if mild_row else 0)
+        + (uncls_row["ready_script_count"] if uncls_row else 0)
+    )
+    held_cluster_overflow_cnt = sum(r["unassigned_count"] for r in cluster_only)
 
     total_completed = len(completed_map)
     total_assigned = sum(1 for mid in completed_map if isinstance(assignments.get(mid), dict) and assignments[mid].get("target_id"))
@@ -619,6 +913,10 @@ def build_group_stats_summary(
             "mild_count": mild_row["count"] if mild_row else 0,
             "cluster_count": len(cluster_only),
             "cluster_scripts_count": sum(r["count"] for r in cluster_only),
+            "eligible_cluster_count": len([r for r in cluster_only if r["ready_script_count"] > 0]),
+            "eligible_cluster_scripts_count": sum(r["ready_script_count"] for r in cluster_only),
+            "waiting_under_30_count": waiting_under_30_cnt,
+            "held_cluster_overflow_count": held_cluster_overflow_cnt,
             "unclassified_count": uncls_row["count"] if uncls_row else 0,
             "outline_pass_count": int(out_rep.get("so_dan_y_dat") or 0),
             "outline_dup_count": int(out_rep.get("so_dan_y_trung") or 0),
@@ -809,10 +1107,12 @@ def plan_distribution(
     limit_per_channel: int = 0,
 ) -> Dict[str, Any]:
     """
-    Lập kế hoạch phân bổ (Dry-Run hoặc đầu vào cho Execute):
-    - Chia đều từng Cụm sang các kênh đang chọn để mỗi kênh có số lượng đồng đều từ mỗi Cụm,
-      không dồn 1 chủ đề vào 1 kênh.
-    - Xếp thứ tự xen kẽ giữa các Cụm (Hạt giống + Cụm 1 + Cụm 2 + ...).
+    Lập kế hoạch phân bổ (Dry-Run hoặc đầu vào cho Execute) theo QUY TẮC KHÓA CỨNG V2.7:
+    1. Chỉ các Cụm trùng > 30% (`eligible_for_distribution = True`) mới được đưa ra chia kênh.
+       Các bài <= 30% giữ nguyên ở Kho Chờ Nhóm (chưa chia kênh đến khi có nhóm > 30%).
+    2. Khóa cứng 1 Cụm (> 30%) = Tối đa 1 Kịch Bản / 1 Kênh: trong 1 Cụm không bao giờ đưa 2 bài
+       vào cùng 1 kênh (nếu Cụm có nhiều bài hơn số kênh hiện có -> giữ bài dư ở trạng thái chờ thêm kênh).
+    3. Xếp thứ tự xen kẽ giữa các Cụm trên mỗi kênh để video đăng liên tiếp không lặp chủ đề.
     """
     state = load_distribution_state(ctx)
     all_channels = state["channels"]
@@ -826,32 +1126,52 @@ def plan_distribution(
 
     cs = ctx["cluster_service"]
     latest_rep = cs.get_latest_report()
+    latest_ol_rep = cs.get_latest_outline_report()
     completed_map = _scan_completed_scripts(ctx)
     if not completed_map:
         return {
             "ok": True,
             "planned_count": 0,
             "skipped_assigned_count": 0,
+            "skipped_under_30_count": 0,
+            "skipped_cluster_cap_count": 0,
+            "skipped_under_30_ids": [],
+            "held_cluster_ids": [],
             "plan": [],
             "by_channel": [],
             "by_group": [],
             "message": "Kho chưa có kịch bản nào viết xong để phân bổ.",
         }
 
-    catalog, item_group = _extract_group_catalog(latest_rep, completed_map)
+    catalog, _ = _extract_group_catalog(latest_rep, completed_map, latest_outline_report=latest_ol_rep)
     assignments = state.get("assignments") or {}
     wanted_gids = {str(g).strip() for g in (group_ids or []) if str(g).strip()}
     wanted_mids = {str(m).strip() for m in (ma_ids or []) if str(m).strip()}
 
     eligible_by_group: Dict[str, List[str]] = defaultdict(list)
     skipped_assigned = 0
+    skipped_under_30_ids: List[str] = []
 
     for meta in catalog:
         gid = meta["group_id"]
         if source_mode == "specific_groups" and wanted_gids and gid not in wanted_gids:
             continue
+
+        # Luật 1: Tạm giữ các kịch bản <= 30% (chưa vào Cụm > 30%) — KHÔNG phát cho kênh nào
+        if not meta.get("eligible_for_distribution"):
+            for mid in meta["members"]:
+                if mid not in completed_map:
+                    continue
+                if source_mode == "selected_ids" and (not wanted_mids or mid not in wanted_mids):
+                    continue
+                if only_unassigned and isinstance(assignments.get(mid), dict) and assignments[mid].get("target_id"):
+                    skipped_assigned += 1
+                    continue
+                skipped_under_30_ids.append(mid)
+            continue
+
         candidates = list(meta["members"])
-        if pick_strategy == "best_pick_only" and meta["group_type"] == "cluster":
+        if pick_strategy == "best_pick_only":
             bp = str(meta.get("best_pick") or "")
             candidates = [bp] if bp else candidates[:1]
         for mid in candidates:
@@ -865,70 +1185,67 @@ def plan_distribution(
                 continue
             eligible_by_group[gid].append(mid)
 
-    # Nếu chọn selected_ids nhưng có mã không nằm trong catalog (hoặc thứ tự người chọn), đảm bảo vẫn gom đủ
-    if source_mode == "selected_ids" and wanted_mids:
-        seen_e = {m for ms in eligible_by_group.values() for m in ms}
-        for mid in sorted(wanted_mids):
-            if mid in seen_e or mid not in completed_map:
-                continue
-            if only_unassigned and isinstance(assignments.get(mid), dict) and assignments[mid].get("target_id"):
-                skipped_assigned += 1
-                continue
-            gmeta = item_group.get(mid) or {
-                "group_id": _UNCLASSIFIED_GROUP_KEY,
-                "short_label": "⚪ Chưa Check Phân Cụm",
-                "group_type": "unclassified",
-                "cluster_rank": 9999,
-            }
-            eligible_by_group[gmeta["group_id"]].append(mid)
-
-    # Tính tải hiện tại trên mỗi kênh (để chia thêm vẫn cân tuyệt đối theo từng cụm & tổng kênh)
+    # Tải hiện tại & danh sách bài ĐÃ có trên từng kênh (để khóa cứng 1 Cụm = 1 KB / Kênh)
     ch_total_load: Dict[str, int] = {c["target_id"]: 0 for c in target_channels}
-    ch_group_load: Dict[Tuple[str, str], int] = defaultdict(int)
     ch_max_seq: Dict[str, int] = {c["target_id"]: 0 for c in target_channels}
+    channel_existing_items: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {c["target_id"]: [] for c in target_channels}
+    re_plan_ids = {m for ms in eligible_by_group.values() for m in ms}
+
     for mid, rec in assignments.items():
         if not isinstance(rec, dict) or mid not in completed_map:
             continue
-        if not only_unassigned and any(mid in ms for ms in eligible_by_group.values()):
+        if not only_unassigned and mid in re_plan_ids:
             continue
         tid = str(rec.get("target_id") or "")
         if tid in ch_total_load:
             ch_total_load[tid] += 1
-            gid_old = str(rec.get("group_id") or "")
-            ch_group_load[(tid, gid_old)] += 1
             ch_max_seq[tid] = max(ch_max_seq[tid], int(rec.get("seq_in_channel") or 0))
+            channel_existing_items[tid].append((mid, rec))
 
     ch_new_added: Dict[str, int] = {c["target_id"]: 0 for c in target_channels}
     planned_by_channel_bucket: Dict[str, List[Dict[str, Any]]] = {c["target_id"]: [] for c in target_channels}
     group_meta_map = {m["group_id"]: m for m in catalog}
     num_ch = len(target_channels)
+    held_cluster_ids: List[str] = []
 
-    # Phân phối từng Cụm đều sang các kênh có tải thấp nhất trong chính Cụm đó
+    # Luật 2: Mỗi Cụm (> 30%) chỉ phát TỐI ĐA 1 kịch bản cho mỗi Kênh
     for g_idx, meta in enumerate(catalog):
         gid = meta["group_id"]
         mems = eligible_by_group.get(gid) or []
         if not mems:
             continue
+        pool_snapshot = list(dict.fromkeys(meta.get("all_cluster_members") or meta["members"]))
         rot = g_idx % num_ch
         rotated_indices = {target_channels[(rot + k) % num_ch]["target_id"]: k for k in range(num_ch)}
+
         for mid in mems:
+            used_tids = set()
+            for c in target_channels:
+                tid_c = c["target_id"]
+                if any(_same_cluster_assignment(meta, amid, rec) for amid, rec in channel_existing_items[tid_c]):
+                    used_tids.add(tid_c)
+                elif any(_same_cluster_assignment(meta, p["ma_id"], p) for p in planned_by_channel_bucket[tid_c]):
+                    used_tids.add(tid_c)
+
             avail_chs = [
                 c for c in target_channels
-                if limit_per_channel <= 0 or ch_new_added[c["target_id"]] < limit_per_channel
+                if c["target_id"] not in used_tids
+                and (limit_per_channel <= 0 or ch_new_added[c["target_id"]] < limit_per_channel)
             ]
             if not avail_chs:
-                break
+                # Tất cả kênh khả dụng đều đã có 1 bài của Cụm này (hoặc chạm limit) -> giữ bài dư lại chờ thêm kênh mới
+                held_cluster_ids.append(mid)
+                continue
+
             chosen = min(
                 avail_chs,
                 key=lambda c: (
-                    ch_group_load[(c["target_id"], gid)],
                     ch_total_load[c["target_id"]],
                     rotated_indices.get(c["target_id"], 0),
                     c["order"],
                 ),
             )
             tid = chosen["target_id"]
-            ch_group_load[(tid, gid)] += 1
             ch_total_load[tid] += 1
             ch_new_added[tid] += 1
             info = completed_map[mid]
@@ -946,10 +1263,12 @@ def plan_distribution(
                     "group_label": meta["short_label"],
                     "group_type": meta["group_type"],
                     "cluster_rank": meta["cluster_rank"],
+                    "anchor": str(meta.get("anchor") or ""),
+                    "cluster_members_snapshot": pool_snapshot[:200],
                 }
             )
 
-    # Xếp lịch đăng xen kẽ các Cụm trên mỗi kênh để tránh 2 video cùng Cụm sát nhau
+    # Xếp lịch đăng xen kẽ các Cụm trên mỗi kênh
     plan_items: List[Dict[str, Any]] = []
     by_channel_summary: List[Dict[str, Any]] = []
     by_group_matrix: Dict[str, Dict[str, Any]] = {}
@@ -962,7 +1281,7 @@ def plan_distribution(
             per_g_queues[p["group_id"]].append(p)
         ordered_gids = sorted(
             per_g_queues.keys(),
-            key=lambda g: (-len(per_g_queues[g]), group_meta_map.get(g, {}).get("cluster_rank", 999), g),
+            key=lambda g: (group_meta_map.get(g, {}).get("cluster_rank", 999), g),
         )
         interleaved: List[Dict[str, Any]] = []
         while any(per_g_queues[g] for g in ordered_gids):
@@ -1010,14 +1329,25 @@ def plan_distribution(
         for v in by_group_matrix.values()
     ]
 
+    notes = []
+    if held_cluster_ids:
+        notes.append(f"giữ lại {len(held_cluster_ids)} KB cùng Cụm chờ thêm Kênh mới (khóa 1 KB/Cụm/Kênh)")
+    if skipped_under_30_ids:
+        notes.append(f"tạm giữ {len(skipped_under_30_ids)} KB ≤ 30% chờ lập nhóm > 30%")
+    extra_msg = f" ({'; '.join(notes)})" if notes else ""
+
     return {
         "ok": True,
         "planned_count": len(plan_items),
         "skipped_assigned_count": skipped_assigned,
+        "skipped_under_30_count": len(skipped_under_30_ids),
+        "skipped_cluster_cap_count": len(held_cluster_ids),
+        "skipped_under_30_ids": skipped_under_30_ids,
+        "held_cluster_ids": held_cluster_ids,
         "plan": plan_items,
         "by_channel": by_channel_summary,
         "by_group": matrix_list,
-        "message": f"Dự kiến phân bổ {len(plan_items)} kịch bản vào {len(target_channels)} kênh.",
+        "message": f"Dự kiến phân bổ {len(plan_items)} kịch bản vào {len(target_channels)} kênh{extra_msg}.",
     }
 
 
@@ -1086,6 +1416,8 @@ def execute_distribution(
                 "group_label": item["group_label"],
                 "group_type": item["group_type"],
                 "cluster_rank": item["cluster_rank"],
+                "anchor": item.get("anchor") or "",
+                "cluster_members_snapshot": list(item.get("cluster_members_snapshot") or []),
                 "seq_in_channel": item["seq_in_channel"],
                 "output_dir": str(out_root),
                 "exported_dir": str(dst_dir),
@@ -1117,12 +1449,18 @@ def execute_distribution(
         state.setdefault("history", []).insert(0, history_entry)
         save_distribution_state(ctx, state)
         overview = get_distribution_overview(ctx)
+        notes = []
+        if preview.get("skipped_cluster_cap_count"):
+            notes.append(f"giữ {preview['skipped_cluster_cap_count']} KB cùng Cụm chờ thêm Kênh mới")
+        if preview.get("skipped_under_30_count"):
+            notes.append(f"tạm giữ {preview['skipped_under_30_count']} KB ≤ 30% chờ lập nhóm")
+        extra_note = f" ({'; '.join(notes)})" if notes else ""
         return {
             **preview,
             "executed_count": len(plan_items),
             "copied_count": copied_count,
             "overview": overview,
-            "message": f"Đã phân bổ thành công {len(plan_items)} kịch bản sang {len(touched_tids)} kênh (đã xuất {copied_count} thư mục sạch).",
+            "message": f"Đã phân bổ thành công {len(plan_items)} kịch bản sang {len(touched_tids)} kênh (đã xuất {copied_count} thư mục sạch){extra_note}.",
         }
 
 

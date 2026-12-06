@@ -3278,7 +3278,11 @@ def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_write
     )
     assert r_cfg.status_code == 200 and len(r_cfg.json()["overview"]["channels"]) == 2
 
-    # Dry-run preview: 8 KB chia đều 2 kênh -> mỗi kênh nhận đúng 4 bài (2 bài Cụm 1, 1 bài Cụm 2, 1 bài Hạt giống)
+    # Dry-run preview theo luật V2.7:
+    # - 2 bài Hạt giống <= 30% (`JP_S1`, `JP_S2`) giữ ở Kho Chờ Nhóm (chưa chia kênh: skipped_under_30_count == 2).
+    # - Cụm 1 (4 bài) & Cụm 2 (2 bài) chia trên 2 kênh -> MỖI CỤM TỐI ĐA 1 KB / 1 KÊNH:
+    #   Kênh JP A nhận 2 bài (1 Cụm 1 + 1 Cụm 2), Kênh JP B nhận 2 bài (1 Cụm 1 + 1 Cụm 2);
+    #   2 bài dư của Cụm 1 giữ lại chờ thêm kênh mới (`skipped_cluster_cap_count == 2`).
     r_prev = c.post(
         "/api/distribution/preview",
         headers=h_jp,
@@ -3286,15 +3290,18 @@ def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_write
     )
     assert r_prev.status_code == 200
     prev_jp = r_prev.json()
-    assert prev_jp["planned_count"] == 8
+    assert prev_jp["planned_count"] == 4
+    assert prev_jp["skipped_under_30_count"] == 2
+    assert prev_jp["skipped_cluster_cap_count"] == 2
+    assert set(prev_jp["skipped_under_30_ids"]) == {"JP_S1", "JP_S2"}
     assert all("JP_OL_ONLY" != x["ma_id"] for x in prev_jp["plan"])
     for ch_s in prev_jp["by_channel"]:
-        assert ch_s["planned_count"] == 4
+        assert ch_s["planned_count"] == 2
         ch_plan = [x for x in prev_jp["plan"] if x["target_id"] == ch_s["target_id"]]
-        assert sum(1 for x in ch_plan if x["ma_id"] in c1_set) == 2
+        assert sum(1 for x in ch_plan if x["ma_id"] in c1_set) == 1
         assert sum(1 for x in ch_plan if x["ma_id"] in c2_set) == 1
 
-    # Execute & kiểm tra file sạch + manifest + badge Tab 1 + chống chia trùng lần 2
+    # Execute & kiểm tra file sạch + manifest + badge Tab 1 + khóa cứng 1 KB/Cụm/Kênh ở lần 2
     r_exec = c.post(
         "/api/distribution/execute",
         headers=h_jp,
@@ -3302,28 +3309,57 @@ def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_write
     )
     assert r_exec.status_code == 200
     exec_jp = r_exec.json()
-    assert exec_jp["executed_count"] == 8 and exec_jp["copied_count"] == 8
+    assert exec_jp["executed_count"] == 4 and exec_jp["copied_count"] == 4
     assert (out_jp_a / "_DANH_SACH_PHAN_BO.csv").is_file()
     assert (out_jp_b / "_DANH_SACH_PHAN_BO.txt").is_file()
     for ch_dir in (out_jp_a, out_jp_b):
         sub_dirs = [d for d in ch_dir.iterdir() if d.is_dir()]
-        assert len(sub_dirs) == 4
+        assert len(sub_dirs) == 2
         for sd in sub_dirs:
             assert (sd / "script_clean.txt").is_file()
             assert (sd / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").is_file()
             assert (sd / "idea_info.json").is_file()
 
     ideas_resp_jp = c.get("/api/adas/ideas", headers=h_jp).json()["ideas"]
-    assigned_names = {it["ma_id"]: it.get("assigned_channel_name") for it in ideas_resp_jp if it["ma_id"] != "JP_OL_ONLY"}
+    assigned_names = {it["ma_id"]: it.get("assigned_channel_name") for it in ideas_resp_jp if it.get("assigned_channel_name")}
+    assert len(assigned_names) == 4
     assert all(v in ("Kênh JP A", "Kênh JP B") for v in assigned_names.values())
+    assert "JP_S1" not in assigned_names and "JP_S2" not in assigned_names
 
+    # Nếu chưa thêm kênh mới: 2 bài Cụm 1 còn tồn + 2 bài <=30% vẫn KHÔNG phát cho JP A/B
     r_prev_again = c.post(
         "/api/distribution/preview",
         headers=h_jp,
         json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True},
     )
     assert r_prev_again.json()["planned_count"] == 0
-    assert r_prev_again.json()["skipped_assigned_count"] == 8
+    assert r_prev_again.json()["skipped_assigned_count"] == 4
+    assert r_prev_again.json()["skipped_cluster_cap_count"] == 2
+    assert r_prev_again.json()["skipped_under_30_count"] == 2
+
+    # Thêm Kênh JP C -> lập tức phát đúng 1 bài Cụm 1 còn tồn sang JP C (không chạm JP A/B, vẫn giữ 1 bài chờ JP D)
+    out_jp_c = tmp_path / "RENDER_JP_C"
+    assert c.post(
+        "/api/distribution/config",
+        headers=h_jp,
+        json={
+            "channels": [
+                {"target_id": "jp_a", "name": "Kênh JP A", "output_dir": str(out_jp_a), "active": True, "order": 1},
+                {"target_id": "jp_b", "name": "Kênh JP B", "output_dir": str(out_jp_b), "active": True, "order": 2},
+                {"target_id": "jp_c", "name": "Kênh JP C", "output_dir": str(out_jp_c), "active": True, "order": 3},
+            ]
+        },
+    ).status_code == 200
+    r_prev_c = c.post(
+        "/api/distribution/preview",
+        headers=h_jp,
+        json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True},
+    )
+    prev_c = r_prev_c.json()
+    assert prev_c["planned_count"] == 1
+    assert prev_c["plan"][0]["target_id"] == "jp_c"
+    assert prev_c["plan"][0]["ma_id"] in c1_set
+    assert prev_c["skipped_cluster_cap_count"] == 1
 
     # Gỡ phân bổ Kênh JP A: xóa sạch bundle đã copy, giữ nguyên kho gốc & bỏ badge trên Tab 1
     r_unassign = c.post(
@@ -3331,7 +3367,7 @@ def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_write
         headers=h_jp,
         json={"target_id": "jp_a", "delete_copied_files": True},
     )
-    assert r_unassign.status_code == 200 and r_unassign.json()["removed_count"] == 4
+    assert r_unassign.status_code == 200 and r_unassign.json()["removed_count"] == 2
     assert len([d for d in out_jp_a.iterdir() if d.is_dir()]) == 0
     assert (jp_cs.projects_dir / "JP_C1_1" / "script_clean.txt").is_file()
 
@@ -3538,6 +3574,241 @@ def test_chatgpt_logged_out_detection_auto_closes_browser_both_channels(tmp_path
         assert sess.logged_out_detected is True
         assert "acc_1" in closed_accs
         assert new_cfg["acc_1"]["port"] not in open_ports
+
+
+def test_finished_script_syncs_into_outline_and_kho_clusters_and_enforces_1_per_channel(isolated_writer_env):
+    """Kiểm định V2.7.0 toàn luồng Dàn Ý (>30% Cụm / <=30% Chờ nhóm) -> Viết KB xong đồng bộ 2 folder cụm & khóa 1 KB/Cụm/Kênh trên cả 2 kênh."""
+    app, c, tmp_path = isolated_writer_env
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend.cluster_classifier import (
+        _pair_key as jp_pair_key,
+        sync_script_bundle_to_outline_folder as jp_sync_bundle,
+    )
+    from channels.padre_mx.backend.cluster_classifier import (
+        _pair_key as mx_pair_key,
+        sync_script_bundle_to_outline_folder as mx_sync_bundle,
+    )
+
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ck, pair_fn, sync_fn, ext_assets in (
+        ("nhat_drama", jp_pair_key, jp_sync_bundle, False),
+        ("padre_mx", mx_pair_key, mx_sync_bundle, True),
+    ):
+        ctx = app.state.contexts[ck]
+        cs = ctx["cluster_service"]
+        adas = ctx["adas_engine"]
+        hdr = {"X-Studio-Channel": ck}
+
+        # 1) Tạo 1 bài cũ <=30% (`OLD_LOW`) + 3 dàn ý mới (`OL_A`, `OL_B`, `OL_LOW`)
+        old_dir = cs.projects_dir / "OLD_LOW"
+        old_dir.mkdir(parents=True, exist_ok=True)
+        old_txt = f"Unique baseline story for {ck} before forming any cluster. " * 90
+        (old_dir / "script_clean.txt").write_text(old_txt, encoding="utf-8")
+        (old_dir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").write_text("OLD TITLE\nSEO", encoding="utf-8")
+        if ext_assets:
+            (old_dir / "THUMBNAIL-NENXANH.png").write_bytes(b"\x89PNG\r\n\x1a\nOLD")
+        old_sha = hashlib.sha256(old_txt.encode("utf-8")).hexdigest()
+        (old_dir / "dau_van_tay_noi_dung.json").write_text(
+            json.dumps({"sha256": old_sha, "noi_dung": {f"D{i}": f"OLD_{i}" for i in range(1, 11)}}),
+            encoding="utf-8",
+        )
+        ideas = [
+            {
+                "ma_id": "OLD_LOW",
+                "locked_title": f"Old clean {ck}",
+                "has_outline": True,
+                "has_script": True,
+                "has_seo": True,
+                "has_green": ext_assets,
+            }
+        ]
+
+        ol_shas = {"OLD_LOW": old_sha}
+        for mid, ol_txt in (
+            ("OL_A", f"Cluster plot sibling A for {ck} inherited secret property betrayal."),
+            ("OL_B", f"Cluster plot sibling B for {ck} inherited secret property betrayal."),
+            ("OL_LOW", f"Completely unrelated coastal fisherman story for {ck}."),
+        ):
+            pdir = cs.projects_dir / mid
+            pdir.mkdir(parents=True, exist_ok=True)
+            full_ol = (ol_txt + " ") * 40
+            (pdir / "step3_architecture.txt").write_text(full_ol, encoding="utf-8")
+            sha = hashlib.sha256(full_ol.encode("utf-8")).hexdigest()
+            ol_shas[mid] = sha
+            (pdir / "dau_van_tay_dan_y.json").write_text(
+                json.dumps({"sha256": sha, "noi_dung": {f"D{i}": mid for i in range(1, 11)}}),
+                encoding="utf-8",
+            )
+            info = {"ma_id": mid, "locked_title": f"Title {mid}", "has_outline": True, "has_script": False, "has_seo": False}
+            (pdir / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+            ideas.append(info)
+        adas.save_ideas_list(ideas)
+
+        # Kiểm định Check Dàn Ý ở ngưỡng 30%: `OL_A` và `OL_B` trùng 62% (>30%) -> CUM_001; `OL_LOW` trùng 12% (<=30%) -> 01_DAN_Y_DAT
+        pairs = {}
+        mids_all = ["OLD_LOW", "OL_A", "OL_B", "OL_LOW"]
+        for i, a in enumerate(mids_all):
+            for b in mids_all[i + 1 :]:
+                pct = 62.0 if {a, b} == {"OL_A", "OL_B"} else 12.0
+                pairs[pair_fn(ol_shas[a], ol_shas[b])] = {"pct": pct, "provider": "9router"}
+        cs.save_outline_cache(pairs)
+        ol_rep = cs.run_check_outlines_sync(cluster_threshold=30.0, reclassify_only=True)
+        assert ol_rep["so_cum_trung"] == 1
+        assert ol_rep["so_dan_y_dat"] == 2  # OL_LOW (<=30%) + đại diện giữ của CUM_001 (OL_A)
+
+        # Kiểm tra đã tạo folder Cụm >30% trong DAN_Y_CHIA_FOLDER & lưu `outline_cluster_id` lên JSON
+        split_root = cs.get_classify_output_dir() / "DAN_Y_CHIA_FOLDER"
+        cum_dirs = list((split_root / "02_DAN_Y_TRUNG_TREN_30").glob("CUM_*"))
+        assert len(cum_dirs) == 1
+        assert (cum_dirs[0] / "OL_A").is_dir() and (cum_dirs[0] / "OL_B").is_dir()
+
+        # 2) Giả lập viết xong KB cho `OL_A`, `OL_B`, `OL_LOW` & gọi sync_script_bundle_to_outline_folder
+        # Folder `DAN_Y_CHIA_FOLDER/02_DAN_Y_TRUNG_TREN_30/CUM_.../OL_A` KHÔNG ĐƯỢC BỊ XÓA và đồng thời đồng bộ vào `KHO_PHAN_LOAI/03_CUM_TRUNG_TREN_30/CUM_.../`!
+        saved_map = {it["ma_id"]: it for it in adas.load_saved_ideas()}
+        for mid in ("OL_A", "OL_B", "OL_LOW"):
+            pdir = cs.projects_dir / mid
+            sc_txt = f"Full completed story for {mid} in {ck}. " * 100
+            (pdir / "script_clean.txt").write_text(sc_txt, encoding="utf-8")
+            (pdir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").write_text(f"SEO {mid}\nDESC", encoding="utf-8")
+            if ext_assets:
+                (pdir / "THUMBNAIL-NENXANH.png").write_bytes(b"\x89PNG\r\n\x1a\n" + mid.encode("ascii"))
+            info_now = json.loads((pdir / "idea_info.json").read_text(encoding="utf-8-sig"))
+            info_now["has_script"] = True
+            info_now["has_seo"] = True
+            info_now["has_green"] = ext_assets
+            (pdir / "idea_info.json").write_text(json.dumps(info_now, ensure_ascii=False), encoding="utf-8")
+            adas._update_idea_record(mid, has_script=True, has_seo=True, has_green=ext_assets, approved_for_script=True)
+            ol_cid = str((saved_map.get(mid) or {}).get("outline_cluster_id") or info_now.get("outline_cluster_id") or "")
+            sync_fn(
+                cs.get_classify_output_dir(),
+                mid,
+                pdir,
+                outline_cluster_id=ol_cid,
+            )
+
+        # Kiểm chứng folder cụm vẫn giữ nguyên cả ở DAN_Y_CHIA_FOLDER lẫn KHO_PHAN_LOAI
+        assert (cum_dirs[0] / "OL_A" / "script_clean.txt").is_file()
+        assert (cum_dirs[0] / "OL_B" / "script_clean.txt").is_file()
+        kho_cum_dirs = list((cs.get_classify_output_dir() / "03_CUM_TRUNG_TREN_30").glob("CUM_*"))
+        assert len(kho_cum_dirs) == 1
+        assert (kho_cum_dirs[0] / "OL_A" / "script_clean.txt").is_file()
+        assert (kho_cum_dirs[0] / "OL_B" / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").is_file()
+        if ext_assets:
+            assert (kho_cum_dirs[0] / "OL_A" / "THUMBNAIL-NENXANH.png").is_file()
+
+        # 3) Thử phân bổ sang 2 kênh khi CHƯA chạy lại Check Trùng Kho -> tự nhận Cụm từ Dàn Ý!
+        # `OL_A` và `OL_B` (Cụm > 30%) -> `1 bài/kênh` (Kênh 1 & Kênh 2); `OLD_LOW` & `OL_LOW` (<=30%) -> `Kho Chờ Nhóm` KHÔNG phát!
+        ch1 = tmp_path / f"{ck}_DIST_1"
+        ch2 = tmp_path / f"{ck}_DIST_2"
+        assert c.post(
+            "/api/distribution/config",
+            headers=hdr,
+            json={
+                "channels": [
+                    {"target_id": f"{ck}_1", "name": f"Kênh 1 {ck}", "output_dir": str(ch1), "active": True, "order": 1},
+                    {"target_id": f"{ck}_2", "name": f"Kênh 2 {ck}", "output_dir": str(ch2), "active": True, "order": 2},
+                ]
+            },
+        ).status_code == 200
+
+        r_exec = c.post(
+            "/api/distribution/execute",
+            headers=hdr,
+            json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True, "copy_to_folders": True},
+        )
+        assert r_exec.status_code == 200
+        res = r_exec.json()
+        assert res["executed_count"] == 2
+        assert res["skipped_under_30_count"] == 2
+        assert set(res["skipped_under_30_ids"]) == {"OLD_LOW", "OL_LOW"}
+        assigned_pair = {x["ma_id"]: x["target_id"] for x in res["plan"]}
+        assert set(assigned_pair.keys()) == {"OL_A", "OL_B"}
+        assert assigned_pair["OL_A"] != assigned_pair["OL_B"]
+
+        # 4) Khi `OLD_LOW` (trước đây <=30%) ghép nhóm >30% với một dàn ý mới `OL_C` viết xong KB:
+        #    cả nhóm hợp thành Cụm -> lúc thêm `Kênh 3`, `OLD_LOW` thoát Kho Chờ Nhóm để chia vào Kênh khác (mà nếu nối với CUM_001 -> chỉ vào Kênh 3!)
+        ol_c_dir = cs.projects_dir / "OL_C"
+        ol_c_dir.mkdir(parents=True, exist_ok=True)
+        (ol_c_dir / "script_clean.txt").write_text("Full story OL_C. " * 90, encoding="utf-8")
+        (ol_c_dir / "idea_info.json").write_text(
+            json.dumps({"ma_id": "OL_C", "locked_title": "Title OL_C", "has_outline": True, "has_script": True, "outline_cluster_id": cum_dirs[0].name}),
+            encoding="utf-8",
+        )
+        # Gộp thêm `OL_C` vào `clusters_summary` trên `outline_report_path` (đồng cụm CUM_001 với OL_A, OL_B)
+        cur_rep = cs.get_latest_outline_report()
+        cur_rep["clusters_summary"][0]["members"] = ["OL_A", "OL_B", "OL_C"]
+        cur_rep["clusters_summary"][0]["count"] = 3
+        cs.outline_report_path.write_text(json.dumps(cur_rep, ensure_ascii=False), encoding="utf-8")
+
+        # Trên vẫn chỉ có 2 kênh (`ch1`, `ch2`) -> `OL_C` KHÔNG ĐƯỢC phát cho `ch1` hay `ch2` vì cả 2 kênh đều đã có 1 bài của Cụm đó!
+        r_prev_2ch = c.post(
+            "/api/distribution/preview",
+            headers=hdr,
+            json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True},
+        )
+        assert r_prev_2ch.json()["planned_count"] == 0
+        assert r_prev_2ch.json()["skipped_cluster_cap_count"] == 1
+        assert r_prev_2ch.json()["held_cluster_ids"] == ["OL_C"]
+
+        # Thêm `Kênh 3` -> `OL_C` lập tức phân bổ riêng sang `Kênh 3`!
+        ch3 = tmp_path / f"{ck}_DIST_3"
+        assert c.post(
+            "/api/distribution/config",
+            headers=hdr,
+            json={
+                "channels": [
+                    {"target_id": f"{ck}_1", "name": f"Kênh 1 {ck}", "output_dir": str(ch1), "active": True, "order": 1},
+                    {"target_id": f"{ck}_2", "name": f"Kênh 2 {ck}", "output_dir": str(ch2), "active": True, "order": 2},
+                    {"target_id": f"{ck}_3", "name": f"Kênh 3 {ck}", "output_dir": str(ch3), "active": True, "order": 3},
+                ]
+            },
+        ).status_code == 200
+        r_exec_3ch = c.post(
+            "/api/distribution/execute",
+            headers=hdr,
+            json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True, "copy_to_folders": True},
+        )
+        assert r_exec_3ch.status_code == 200
+        assert r_exec_3ch.json()["executed_count"] == 1
+        assert r_exec_3ch.json()["plan"][0]["ma_id"] == "OL_C"
+        assert r_exec_3ch.json()["plan"][0]["target_id"] == f"{ck}_3"
+
+        # 5) Khi `OLD_LOW` (trước đây <=30%) có thêm bài mới `OL_D` tạo thành nhóm riêng `CUM_002` (>30%):
+        #    Cả `OLD_LOW` và `OL_D` lập tức thoát Kho Chờ Nhóm -> phân bổ tối đa 1 bài/kênh; `OL_LOW` vẫn ở Kho Chờ Nhóm!
+        ol_d_dir = cs.projects_dir / "OL_D"
+        ol_d_dir.mkdir(parents=True, exist_ok=True)
+        (ol_d_dir / "script_clean.txt").write_text("Full story OL_D matching OLD_LOW. " * 90, encoding="utf-8")
+        (ol_d_dir / "idea_info.json").write_text(
+            json.dumps({"ma_id": "OL_D", "locked_title": "Title OL_D", "has_outline": True, "has_script": True, "outline_cluster_id": "CUM_002_OLD_LOW_2BAI"}),
+            encoding="utf-8",
+        )
+        cur_rep["clusters_summary"].append(
+            {
+                "cluster_name": "CUM_002_OLD_LOW_2BAI",
+                "count": 2,
+                "members": ["OLD_LOW", "OL_D"],
+                "refs": ["OLD_LOW"],
+                "keep_id": "OL_D",
+                "anchor": "OLD_LOW",
+                "max_pct": 58.0,
+            }
+        )
+        cs.outline_report_path.write_text(json.dumps(cur_rep, ensure_ascii=False), encoding="utf-8")
+        r_exec_c2 = c.post(
+            "/api/distribution/execute",
+            headers=hdr,
+            json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True, "copy_to_folders": True},
+        )
+        assert r_exec_c2.status_code == 200
+        res_c2 = r_exec_c2.json()
+        assert res_c2["executed_count"] == 2
+        assert {x["ma_id"] for x in res_c2["plan"]} == {"OLD_LOW", "OL_D"}
+        assert len({x["target_id"] for x in res_c2["plan"]}) == 2
+        assert res_c2["skipped_under_30_ids"] == ["OL_LOW"]
+
 
 
 

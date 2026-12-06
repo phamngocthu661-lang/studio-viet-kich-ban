@@ -919,7 +919,20 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
             freed_bytes, removed_list = cleanup_after_script(proj_dir, ma_id, min_pure_chars=45000, remove_outline_files=True)
             cln_res = {"cleaned": bool(removed_list), "freed_bytes": freed_bytes, "removed_count": len(removed_list)}
             cls_dir = Path(str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("classify_output_dir") or (self.root_dir / "KHO_PHAN_LOAI"))) if self.config_file.exists() else (self.root_dir / "KHO_PHAN_LOAI")
-            sync_script_bundle_to_outline_folder(cls_dir, ma_id, proj_dir)
+            latest_idea_row = next(
+                (it for it in self.load_saved_ideas() if str(it.get("ma_id")) == ma_id),
+                {},
+            )
+            sync_script_bundle_to_outline_folder(
+                cls_dir,
+                ma_id,
+                proj_dir,
+                outline_cluster_id=str(
+                    latest_idea_row.get("outline_cluster_id")
+                    or idea.get("outline_cluster_id")
+                    or ""
+                ),
+            )
 
             self._update_idea_record(
                 ma_id,

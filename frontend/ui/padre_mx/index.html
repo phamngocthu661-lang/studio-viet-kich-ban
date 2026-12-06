@@ -396,8 +396,8 @@
           </div>
           <div style="width:140px;"><label>Top-K ứng viên:</label><input id="inp-top-k" type="number" min="4" max="50" step="1" value="16" /></div>
           <div style="width:155px;"><label>🔒 Khóa lõi D1-D3 (%):</label><input id="inp-core-lock" type="number" min="35" max="80" step="1" value="50" /></div>
-          <div style="width:165px;"><label>🟢 Hạt giống sạch &le; (%):</label><input id="inp-low-threshold" type="number" min="5" max="35" step="1" value="20" /></div>
-          <div style="width:175px;"><label>🔴 Cụm trùng KB trên (%):</label><input id="inp-cluster-threshold" type="number" min="20" max="60" step="1" value="35" /></div>
+          <div style="width:165px;"><label>⏳ Chờ nhóm &le; (%):</label><input id="inp-low-threshold" type="number" min="5" max="35" step="1" value="20" /></div>
+          <div style="width:185px;"><label>🔴 Cụm trùng &gt; (%):</label><input id="inp-cluster-threshold" type="number" min="20" max="60" step="1" value="30" /></div>
           <div style="width:155px;"><label>KB đối chiếu (0=100%):</label><input id="inp-max-scripts" type="number" min="0" max="5000" step="1" value="0" /></div>
           <div style="width:155px;"><label title="Giới hạn tối đa bài trong 1 folder cụm trùng (0 = không giới hạn). Nếu Check Dàn Ý vượt mức này sẽ tự xóa dàn ý trùng nặng ở CUM_ & projects_kho (vẫn giữ KB cũ & bài đại diện).">Tối đa/cụm (0=∞):</label><input id="inp-max-cluster-size" type="number" min="0" max="5000" step="1" value="50" /></div>
           <div style="width:145px;"><label>Chấm lại từ (%):</label><input id="inp-recheck-from" type="number" min="15" max="60" step="1" value="25" /></div>
@@ -432,9 +432,9 @@
           <h3>📦 Phân Loại Theo Khung &amp; Bảng Kết Quả Chi Tiết</h3>
           <div class="row" id="cluster-filter-bar">
             <button class="btn-blue" data-cfilter="all" type="button">Tất cả Nhóm KB</button>
-            <button data-cfilter="01_HAT_GIONG_DOC_LAP" type="button">🟢 Trùng &le; 20% (<span id="cnt-tier-green">0</span>)</button>
-            <button data-cfilter="02_TRUNG_NHE" type="button">🟡 Trùng 21–35% (<span id="cnt-tier-yellow">0</span>)</button>
-            <button data-cfilter="03_CUM_TRUNG" type="button">🔴 Cụm Trùng &gt; 35% (<span id="cnt-tier-red">0</span>)</button>
+            <button data-cfilter="01_HAT_GIONG_DOC_LAP" type="button">⏳ Chờ Nhóm &le; 20% (<span id="cnt-tier-green">0</span>)</button>
+            <button data-cfilter="02_TRUNG_NHE" type="button">⏳ Chờ Nhóm 21–30% (<span id="cnt-tier-yellow">0</span>)</button>
+            <button data-cfilter="03_CUM_TRUNG" type="button">🔴 Cụm Trùng &gt; 30% (<span id="cnt-tier-red">0</span>)</button>
             <button data-cfilter="outline_report" type="button">🧩 Check Dàn Ý (&le;30%)</button>
             <button data-cfilter="outlines_in_kho" type="button">📝 Dàn Ý Trong Kho (<span id="cls-cnt-outlines-kho">0</span>)</button>
             <button data-cfilter="outline_vs_script" type="button">📈 Đối Chiếu DY vs KB</button>
@@ -446,24 +446,24 @@
         <div class="tier-grid">
           <div class="tier-card green" data-cfilter-card="01_HAT_GIONG_DOC_LAP">
             <div class="row" style="justify-content:space-between;">
-              <strong>🟢 Trùng &le; <span class="lbl-low-pct">20</span>% — Hạt Giống Sạch</strong>
+              <strong>⏳ Chờ Nhóm &le; <span class="lbl-low-pct">20</span>% — Tạm Chưa Phân Loại</strong>
               <span class="pill ok" id="badge-tier-green">0 bài</span>
             </div>
-            <div class="muted" style="margin-top:4px;">Folder: <code>01_HAT_GIONG_DOC_LAP_DUOI_20/</code> · Cốt truyện độc lập sạch, ưu tiên giữ làm hạt giống chuẩn.</div>
+            <div class="muted" style="margin-top:4px;">Folder: <code>01_HAT_GIONG_DOC_LAP_DUOI_20/</code> · Dưới ngưỡng 30%, giữ lại chờ khi có bài cùng cốt truyện &gt; 30% mới chia.</div>
           </div>
           <div class="tier-card yellow" data-cfilter-card="02_TRUNG_NHE">
             <div class="row" style="justify-content:space-between;">
-              <strong>🟡 Trùng <span class="lbl-low-pct-plus">21</span>%–<span class="lbl-high-pct">35</span>% — Trùng Nhẹ</strong>
+              <strong>⏳ Chờ Nhóm <span class="lbl-low-pct-plus">21</span>%–<span class="lbl-high-pct">30</span>% — Tạm Chưa Phân Loại</strong>
               <span class="pill warn" id="badge-tier-yellow">0 bài</span>
             </div>
-            <div class="muted" style="margin-top:4px;">Folder: <code>02_TRUNG_NHE_20_35/</code> · Có nét tương đồng nhẹ, xem kỹ cặp gần nhất trước khi nhân bản.</div>
+            <div class="muted" style="margin-top:4px;">Folder: <code>02_TRUNG_NHE_.../</code> · Chưa vượt 30% để lập Cụm, tạm chưa phân bổ kênh.</div>
           </div>
           <div class="tier-card red" data-cfilter-card="03_CUM_TRUNG">
             <div class="row" style="justify-content:space-between;">
-              <strong>🔴 Trùng &gt; <span class="lbl-high-pct">35</span>% — Cụm Trùng</strong>
+              <strong>🔴 Cụm Trùng &gt; <span class="lbl-high-pct">30</span>% — Chia 1 KB / Kênh</strong>
               <span class="pill bad" id="badge-tier-red">0 cụm (0 bài)</span>
             </div>
-            <div class="muted" style="margin-top:4px;">Folder: <code>03_CUM_TRUNG_TREN_35/</code> · Gom chung các bài giống nhau vào từng Cụm &amp; gợi ý chọn 1 bài tốt nhất.</div>
+            <div class="muted" style="margin-top:4px;">Folder: <code>03_CUM_TRUNG_TREN_30/</code> · Gom từng Cụm &gt; 30%; mỗi Cụm phát tối đa 1 kịch bản cho 1 kênh.</div>
           </div>
         </div>
 

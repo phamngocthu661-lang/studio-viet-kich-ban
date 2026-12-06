@@ -91,11 +91,11 @@
     const kpiHtml = `
       <div class="sd-kpi-row">
         <div class="sd-kpi"><div class="sd-kpi-lbl">KB Đã Viết Xong</div><div class="sd-kpi-val" style="color:#34d399;">${gs.total_completed_scripts ?? 0}</div></div>
-        <div class="sd-kpi"><div class="sd-kpi-lbl">🟢 Hạt Giống (≤ Ngưỡng thấp)</div><div class="sd-kpi-val">${kpi.seed_count ?? 0}</div></div>
-        <div class="sd-kpi"><div class="sd-kpi-lbl">🟡 Trùng Nhẹ</div><div class="sd-kpi-val">${kpi.mild_count ?? 0}</div></div>
-        <div class="sd-kpi"><div class="sd-kpi-lbl">🔴 Số Cụm Trùng</div><div class="sd-kpi-val" style="color:#f87171;">${kpi.cluster_count ?? 0} cụm (${kpi.cluster_scripts_count ?? 0} KB)</div></div>
+        <div class="sd-kpi"><div class="sd-kpi-lbl">🔴 Cụm Trùng &gt; 30%</div><div class="sd-kpi-val" style="color:#f87171;">${kpi.cluster_count ?? 0} cụm (${kpi.cluster_scripts_count ?? 0} KB)</div></div>
+        <div class="sd-kpi"><div class="sd-kpi-lbl">⏳ Chờ Nhóm (&le; 30%)</div><div class="sd-kpi-val" style="color:#fbbf24;">${kpi.waiting_under_30_count ?? 0} KB</div></div>
         <div class="sd-kpi"><div class="sd-kpi-lbl">📺 Đã Phân Bổ Kênh</div><div class="sd-kpi-val" style="color:#60a5fa;">${gs.total_assigned_scripts ?? 0}</div></div>
-        <div class="sd-kpi"><div class="sd-kpi-lbl">⏳ Chưa Phân Bổ</div><div class="sd-kpi-val" style="color:#fbbf24;">${gs.total_unassigned_scripts ?? 0}</div></div>
+        <div class="sd-kpi"><div class="sd-kpi-lbl">🔁 Cụm Chờ Thêm Kênh</div><div class="sd-kpi-val" style="color:#c084fc;">${kpi.held_cluster_overflow_count ?? 0} KB</div></div>
+        <div class="sd-kpi"><div class="sd-kpi-lbl">⏳ Tổng Chưa Phân Bổ</div><div class="sd-kpi-val">${gs.total_unassigned_scripts ?? 0}</div></div>
       </div>
     `;
 
@@ -121,6 +121,7 @@
               <tbody>
                 ${scriptRows
                   .map((r) => {
+                    const isEligible = !!r.eligible_for_distribution;
                     const pillCls =
                       r.group_type === "cluster"
                         ? "sd-pill-bad"
@@ -134,22 +135,29 @@
                       ? Object.entries(bd)
                           .map(([cn, cnt]) => `<span class="sd-pill sd-pill-blue">${esc(cn)}: ${cnt}</span>`)
                           .join("")
-                      : '<span style="color:#64748b;">Chưa chia kênh</span>';
+                      : (isEligible
+                          ? '<span style="color:#64748b;">Chưa chia kênh</span>'
+                          : '<span style="color:#fbbf24; font-size:11px;">Tạm giữ &le; 30% (chưa chia)</span>');
                     const trimTxt = r.trimmed_count > 0 ? ` <span class="sd-pill sd-pill-warn">✂️ ${r.trimmed_count} vượt giới hạn</span>` : "";
-                    const unTxt =
-                      r.unassigned_count > 0
-                        ? `<span class="sd-pill sd-pill-warn">${r.unassigned_count} chưa chia</span>`
-                        : `<span class="sd-pill sd-pill-ok">✅ Đủ</span>`;
-                    const checkedAttr = _selectedGroupIds.has(r.group_id) ? "checked" : "";
+                    const unTxt = !isEligible
+                      ? `<span class="sd-pill sd-pill-warn" title="${esc(r.waiting_reason || "")}">⏳ Chờ nhóm &gt;30% (${r.unassigned_count ?? r.ready_script_count ?? 0})</span>`
+                      : (r.unassigned_count > 0
+                          ? `<span class="sd-pill sd-pill-warn">${r.unassigned_count} chờ kênh</span>`
+                          : `<span class="sd-pill sd-pill-ok">✅ Đủ</span>`);
+                    const checkedAttr = isEligible && _selectedGroupIds.has(r.group_id) ? "checked" : "";
                     const samplePreview = (r.members || []).slice(0, 6).join(", ") + ((r.members || []).length > 6 ? "..." : "");
                     return `
-                      <tr>
-                        <td style="text-align:center;"><input type="checkbox" class="sd-grp-chk" value="${esc(r.group_id)}" ${checkedAttr} /></td>
+                      <tr style="${isEligible ? "" : "opacity:0.86; background:rgba(245,158,11,0.04);"}">
+                        <td style="text-align:center;">
+                          ${isEligible
+                            ? `<input type="checkbox" class="sd-grp-chk" value="${esc(r.group_id)}" ${checkedAttr} />`
+                            : `<span title="Bài <= 30% tạm chưa phân bổ đến khi có nhóm > 30%">⏳</span>`}
+                        </td>
                         <td>
                           <div><span class="sd-pill ${pillCls}">${esc(r.short_label)}</span>${trimTxt}</div>
                           <div style="font-size:11px; color:#94a3b8; margin-top:2px;">${esc(r.group_id)} · Mã: ${esc(samplePreview)}</div>
                         </td>
-                        <td><strong>${r.count} kịch bản</strong></td>
+                        <td><strong>${r.count} kịch bản</strong>${r.ready_script_count !== undefined && r.ready_script_count !== r.count ? `<div style="font-size:10.5px; color:#6ee7b7;">(${r.ready_script_count} đã xong KB)</div>` : ""}</td>
                         <td><strong>${r.max_pct ?? 0}%</strong></td>
                         <td>${unTxt}</td>
                         <td>${chBadges}</td>
@@ -157,7 +165,7 @@
                           <div style="display:flex; flex-wrap:wrap; gap:4px;">
                             ${r.folder ? `<button type="button" class="sd-btn" data-sd-open-grp="${esc(r.folder)}">📂 Folder</button>` : ""}
                             <button type="button" class="sd-btn sd-btn-blue" data-sd-filter-grp="${esc(r.group_id)}" data-sd-tier="${esc(r.tier)}">🔍 Xem</button>
-                            <button type="button" class="sd-btn sd-btn-green" data-sd-dist-grp="${esc(r.group_id)}">📺 Chia Cụm</button>
+                            ${isEligible ? `<button type="button" class="sd-btn sd-btn-green" data-sd-dist-grp="${esc(r.group_id)}">📺 Chia Cụm (1/Kênh)</button>` : ""}
                           </div>
                         </td>
                       </tr>
@@ -373,8 +381,13 @@
       return;
     }
     box.style.display = "block";
+    const skipNotes = [];
+    if (_lastPreview.skipped_assigned_count) skipNotes.push(`đã chia: ${_lastPreview.skipped_assigned_count}`);
+    if (_lastPreview.skipped_cluster_cap_count) skipNotes.push(`giữ cùng Cụm chờ thêm Kênh: ${_lastPreview.skipped_cluster_cap_count}`);
+    if (_lastPreview.skipped_under_30_count) skipNotes.push(`tạm giữ <=30% chờ nhóm: ${_lastPreview.skipped_under_30_count}`);
+    const noteLine = skipNotes.length ? ` · ${skipNotes.join(" · ")}` : "";
     if (!_lastPreview.planned_count) {
-      box.innerHTML = `<div style="color:#fbbf24;">⚠️ ${esc(_lastPreview.message || "Không có kịch bản mới nào phù hợp để phân bổ.")} (Đã bỏ qua ${_lastPreview.skipped_assigned_count || 0} bài đã phân bổ trước đó)</div>`;
+      box.innerHTML = `<div style="color:#fbbf24;">⚠️ ${esc(_lastPreview.message || "Không có kịch bản mới nào phù hợp để phân bổ.")}${noteLine ? ` (${esc(noteLine.slice(3))})` : ""}</div>`;
       return;
     }
     const chLines = (_lastPreview.by_channel || [])
@@ -386,7 +399,7 @@
       })
       .join("");
     box.innerHTML = `
-      <div style="font-weight:700; color:#6ee7b7; margin-bottom:6px;">👁️ Xem Trước Kế Hoạch Chia Đều (${_lastPreview.planned_count} KB sẽ phân bổ · bỏ qua ${_lastPreview.skipped_assigned_count || 0} bài đã chia):</div>
+      <div style="font-weight:700; color:#6ee7b7; margin-bottom:6px;">👁️ Xem Trước Kế Hoạch Chia (${_lastPreview.planned_count} KB · Khóa cứng tối đa 1 KB/Cụm/Kênh${esc(noteLine)}):</div>
       ${chLines}
     `;
   }
@@ -448,11 +461,14 @@
     _hostDistEl.innerHTML = `
       <div class="sd-box" id="sd-distribution-panel">
         <div class="sd-head">
-          <div class="sd-title">📺 Phân Bổ Video / Kịch Bản Sang Nhiều Kênh (Tự Chia Đều Cụm Để Không Trùng Chủ Đề)</div>
+          <div class="sd-title">📺 Phân Bổ Video / Kịch Bản Sang Nhiều Kênh (Khóa Cứng 1 Cụm &gt; 30% = Tối Đa 1 KB / Kênh)</div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" class="sd-btn" id="sd-btn-add-channel">➕ Thêm Kênh Mới</button>
             <button type="button" class="sd-btn sd-btn-blue" id="sd-btn-save-channels">💾 Lưu Cấu Hình Kênh</button>
           </div>
+        </div>
+        <div style="font-size:11.5px; color:#cbd5e1; background:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.3); border-radius:6px; padding:7px 10px; margin-bottom:10px;">
+          ⚖️ <strong>Nguyên tắc:</strong> Mỗi <strong>Cụm trùng &gt; 30%</strong> chỉ phát tối đa <strong>1 kịch bản / 1 Kênh</strong> (tuyệt đối không đưa 2 KB cùng Cụm vào 1 Kênh). Các KB <strong>&le; 30%</strong> giữ nguyên ở <strong>Kho Chờ Nhóm</strong> chưa chia đến khi có nhóm &gt; 30%.
         </div>
 
         <div class="sd-tbl-wrap" style="max-height:210px; margin-bottom:10px;">
@@ -472,8 +488,8 @@
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#0b1220; border:1px solid #28354d; border-radius:8px; padding:9px 11px;">
           <label style="font-size:12px;">Nguồn KB:</label>
-          <select id="sd-source-mode" class="sd-in" style="width:270px;">
-            <option value="all_classified" ${curMode === "all_classified" ? "selected" : ""}>Tất cả KB đã viết xong (chia đều từng Cụm)</option>
+          <select id="sd-source-mode" class="sd-in" style="width:295px;">
+            <option value="all_classified" ${curMode === "all_classified" ? "selected" : ""}>Tất cả Cụm &gt; 30% đã xong KB (1 KB/Cụm/Kênh)</option>
             <option value="specific_groups" ${curMode === "specific_groups" ? "selected" : ""}>Chỉ chia các Cụm đang tích (${_selectedGroupIds.size} nhóm)</option>
             <option value="selected_ids" ${curMode === "selected_ids" ? "selected" : ""}>Chỉ chia các mã đang tích ở Tab 1 (${tab1Ids.length} mã)</option>
           </select>
