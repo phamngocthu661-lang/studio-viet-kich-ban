@@ -1,6 +1,6 @@
 {
-  "version": "V2.6.0-UNIFIED",
-  "build_number": 230,
+  "version": "V2.6.1-UNIFIED",
+  "build_number": 231,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 11:59",
-  "changelog": "Bo sung bo loc nhanh Da Viet Xong KB (N) tren Tab 1 ca 2 kenh; Bang Thong Ke Nhom/Cum sau phan loai (Cum 1..N so KB, Hat Giong, Trung Nhe & Cum Dan Y) tren Tab 2; va he thong Phan Bo Kich Ban/Video sang nhieu kenh YouTube chia deu tung Cum chong trung chu de, xem truoc ke hoach va xuat bo file sach chuan Render"
+  "released_at": "2026-12-06 12:10",
+  "changelog": "Kiem tra dang nhap ChatGPT Web thuc te qua CDP/session va tu dong tat Chrome ngay neu phat hien nick bi dang xuat (bo tin mu URL /c/ cu & Cookies >45KB; them close_account_chrome, verify_account_logged_in, graceful Browser.close + kill PID dung port; bao ve cua so mo thu cong bang nut GPT #1..#5 qua manual_login grace)"
 }

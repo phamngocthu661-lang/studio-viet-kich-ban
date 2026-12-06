@@ -1186,19 +1186,35 @@ def ensure_title_project_for_service(
 
             ensure_open_fn = getattr(cgweb_module, "ensure_chrome_debug_browser_open", None)
             if callable(ensure_open_fn):
-                ensure_open_fn(
-                    open_chatgpt_home=True,
-                    force_bring_to_front=False,
-                    acc_id=target_acc,
-                    fast_if_already_open=True,
-                )
+                try:
+                    ensure_open_fn(
+                        open_chatgpt_home=True,
+                        force_bring_to_front=False,
+                        acc_id=target_acc,
+                        fast_if_already_open=True,
+                        verify_logged_in=True,
+                        close_if_logged_out=True,
+                    )
+                except TypeError:
+                    ensure_open_fn(
+                        open_chatgpt_home=True,
+                        force_bring_to_front=False,
+                        acc_id=target_acc,
+                        fast_if_already_open=True,
+                    )
 
+            close_chrome_fn = getattr(cgweb_module, "close_account_chrome", None)
             check_all_fn = getattr(cgweb_module, "check_all_web_accounts_status", None)
             if callable(check_all_fn):
                 st_fresh = (check_all_fn(force_refresh=True) or {}).get("accounts", {})
                 acc_st = st_fresh.get(target_acc)
                 if isinstance(acc_st, dict) and acc_st.get("logged_in") is False:
                     lbl = acc_st.get("label") or target_acc
+                    if callable(close_chrome_fn) and acc_st.get("browser_open"):
+                        try:
+                            close_chrome_fn(target_acc, reason="Title Engine kiểm tra phát hiện chưa đăng nhập")
+                        except Exception:
+                            pass
                     raise RuntimeError(
                         f"Tài khoản ChatGPT {lbl} chưa mở hoặc đã hết hạn đăng nhập trên Chrome."
                     )
@@ -1212,6 +1228,11 @@ def ensure_title_project_for_service(
                     chk = acc_chk_fn(saved_url)
                     if isinstance(chk, dict) and not chk.get("accessible"):
                         if chk.get("auth_expired"):
+                            if callable(close_chrome_fn):
+                                try:
+                                    close_chrome_fn(target_acc, reason=str(chk.get("reason") or "Project auth expired"))
+                                except Exception:
+                                    pass
                             raise RuntimeError(f"Tài khoản {target_acc} hết hạn đăng nhập ({chk.get('reason')}).")
                         if chk.get("not_found"):
                             # Project cũ đã bị xóa trên ChatGPT -> tự tạo Project mới ngay trên nick này!

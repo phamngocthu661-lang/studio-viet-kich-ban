@@ -701,9 +701,16 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     @app.get("/api/accounts/status")
     def api_accounts_status(force_refresh: bool = False, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
+        try:
+            cg_st = ctx["cgweb"].check_all_web_accounts_status(
+                force_refresh=force_refresh,
+                auto_close_logged_out=True,
+            )
+        except TypeError:
+            cg_st = ctx["cgweb"].check_all_web_accounts_status(force_refresh=force_refresh)
         return {
             "channel": ctx["channel_key"],
-            "chatgpt": ctx["cgweb"].check_all_web_accounts_status(force_refresh=force_refresh),
+            "chatgpt": cg_st,
             "gemini": ctx["gemweb"].check_all_gemini_accounts_status(),
         }
 
@@ -711,9 +718,25 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     def api_chatgpt_open_login(req: OpenAccReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
         if ctx["channel_key"] == "padre_mx":
-            ctx["cgweb"].ensure_chrome_debug_browser_open(open_chatgpt_home=True, force_bring_to_front=True, acc_id=req.acc_id, fast_if_already_open=False)
+            try:
+                ctx["cgweb"].ensure_chrome_debug_browser_open(
+                    open_chatgpt_home=True,
+                    force_bring_to_front=True,
+                    acc_id=req.acc_id,
+                    fast_if_already_open=False,
+                    manual_login=True,
+                )
+            except TypeError:
+                ctx["cgweb"].ensure_chrome_debug_browser_open(
+                    open_chatgpt_home=True, force_bring_to_front=True, acc_id=req.acc_id, fast_if_already_open=False
+                )
             return ctx["cgweb"].check_all_web_accounts_status(force_refresh=True)
-        return ctx["cgweb"].ensure_chrome_debug_browser_open(acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True)
+        try:
+            return ctx["cgweb"].ensure_chrome_debug_browser_open(
+                acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True, manual_login=True
+            )
+        except TypeError:
+            return ctx["cgweb"].ensure_chrome_debug_browser_open(acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True)
 
     @app.post("/api/gemini/open-login")
     def api_gemini_open_login(req: OpenAccReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):

@@ -7210,13 +7210,23 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 else:
                     if not preferred_acc_id:
                         ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
-                    st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                    try:
+                        st_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
+                    except TypeError:
+                        st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
                     logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
-                    if preferred_acc_id and preferred_acc_id in st_all:
+                    if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
                         active_accs = [preferred_acc_id]
                         pool_size = MAX_THREADS_PER_ACCOUNT
                     else:
-                        active_accs = logged_accs if logged_accs else ["acc_1"]
+                        if preferred_acc_id and not logged_accs:
+                            ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                            try:
+                                st_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
+                            except TypeError:
+                                st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                            logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
+                        active_accs = logged_accs if logged_accs else [preferred_acc_id or "acc_1"]
                         pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
 
                 # Chức năng 2: Chạy 70% công suất (work_70) -> Giới hạn cứng tối đa 3 luồng tổng cộng!

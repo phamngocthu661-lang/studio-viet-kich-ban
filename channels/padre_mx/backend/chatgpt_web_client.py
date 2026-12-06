@@ -20,6 +20,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+from shared import shared_chatgpt_profiles as scp
 from shared.shared_chatgpt_profiles import (
     build_shared_chatgpt_accounts_config,
     create_shared_active_jobs_map,
@@ -753,10 +754,15 @@ def ensure_chrome_debug_browser_open(
     run_hidden: bool = False,
     acc_id: str = "acc_1",
     fast_if_already_open: bool = False,
+    manual_login: bool = False,
+    verify_logged_in: bool = False,
+    close_if_logged_out: bool = False,
 ) -> Dict[str, Any]:
     """
     Đảm bảo trình duyệt Chrome của tài khoản (acc_1 … acc_5) đã mở với cổng CDP.
     Nếu chưa mở sẽ khởi chạy Chrome với Profile riêng biệt.
+    Khi `manual_login=True`, đánh dấu grace đăng nhập thủ công để không tự tắt Chrome.
+    Khi `verify_logged_in=True`, kiểm tra phiên đăng nhập thực tế và tự tắt nếu `close_if_logged_out=True`.
     Chuẩn API #2 trong Master Blueprint V6.0.
     """
     if acc_id not in ACCOUNTS_CONFIG:
@@ -765,13 +771,15 @@ def ensure_chrome_debug_browser_open(
     port = cfg["port"]
     profile_dir = cfg["profile_dir"]
     os.makedirs(profile_dir, exist_ok=True)
+    if manual_login:
+        scp.mark_manual_login_opened(acc_id)
 
     acc_lock = _ACC_TAB_LOCKS.setdefault(acc_id, threading.RLock())
     with acc_lock:
         tabs = _cdp_get_tabs(port)
         already_running = tabs is not None
 
-        if already_running and fast_if_already_open:
+        if already_running and fast_if_already_open and not verify_logged_in:
             return {
                 "success": True,
                 "acc_id": acc_id,
@@ -920,6 +928,38 @@ def ensure_chrome_debug_browser_open(
             _move_chrome_windows_for_pids(pids, visible=True, bring_to_front=True)
 
     _STATUS_CACHE["ts"] = 0.0
+    if verify_logged_in and tabs is not None:
+        ok_login, st_login = verify_account_logged_in(
+            acc_id,
+            wait_sec=2.5 if already_running else 7.0,
+            close_if_logged_out=bool(close_if_logged_out and not manual_login),
+        )
+        if not ok_login:
+            closed_flag = bool(close_if_logged_out and not manual_login and not scp.is_manual_login_grace_active(acc_id))
+            return {
+                "success": not closed_flag,
+                "acc_id": acc_id,
+                "label": cfg["label"],
+                "port": port,
+                "profile_dir": profile_dir,
+                "browser_open": False if closed_flag else bool(st_login.get("browser_open")),
+                "logged_in": False,
+                "logged_out_closed": closed_flag,
+                "email": st_login.get("email") or "Chưa đăng nhập ChatGPT",
+                "open_tabs_count": 0 if closed_flag else int(st_login.get("open_tabs_count") or 0),
+            }
+        return {
+            "success": True,
+            "acc_id": acc_id,
+            "label": cfg["label"],
+            "port": port,
+            "profile_dir": profile_dir,
+            "browser_open": True,
+            "logged_in": True,
+            "email": st_login.get("email") or "Đã đăng nhập ChatGPT",
+            "open_tabs_count": int(st_login.get("open_tabs_count") or len(tabs or [])),
+        }
+
     log_info(
         f"Đã mở trình duyệt {cfg['label']} (Cổng {port} | Profile: {profile_dir} | Số tab: {len(tabs) if tabs else 0})",
         category="CHROME",
@@ -937,15 +977,44 @@ def ensure_chrome_debug_browser_open(
 
 def _is_login_page_url(url: str) -> bool:
     """Chỉ xét phần địa chỉ trước dấu ? và # để không nhầm với tham số studio_login_guard của app."""
-    base = (url or "").split("#")[0].split("?")[0]
-    return "/auth/login" in base or "auth.openai.com" in base or "auth0.openai.com" in base
+    return scp.is_chatgpt_login_page_url(url)
 
 
-def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
+def close_account_chrome(acc_id: str, reason: str = "") -> Dict[str, Any]:
+    """Đóng sạch cửa sổ Chrome của riêng tài khoản `acc_id` và dọn cache/lease."""
+    if acc_id not in ACCOUNTS_CONFIG:
+        return {"ok": False, "error": f"Unknown acc_id: {acc_id}"}
+    cfg = ACCOUNTS_CONFIG[acc_id]
+    port = cfg["port"]
+    profile_dir = cfg["profile_dir"]
+    with _STATE_LOCK:
+        _PENDING_PROJECTS_BY_ACC.setdefault(acc_id, set()).clear()
+        acc_jobs = _ACTIVE_JOBS_BY_ACC.get(acc_id)
+        if acc_jobs is not None:
+            acc_jobs.clear()
+        _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
+        _CHROME_HIDDEN_STATE[acc_id] = False
+        _STATUS_CACHE["ts"] = 0.0
+    res = scp.close_chrome_browser_instance(
+        port,
+        profile_dir,
+        cdp_get_tabs_fn=_cdp_get_tabs,
+        ws_connect_fn=ws_connect,
+        get_pids_fn=_get_pids_using_profile,
+        requests_mod=requests,
+    )
+    log_warn(
+        f"🚪 Đã tự động tắt Chrome {cfg['label']} (Cổng {port}) vì chưa đăng nhập ChatGPT"
+        + (f": {reason}" if reason else "."),
+        category="CHROME",
+    )
+    return res
+
+
+def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dict[str, Any]:
     """
     Kiểm tra trạng thái đăng nhập, email và danh sách tab của 1 tài khoản ChatGPT Web.
-    Áp dụng cơ chế Non-Blocking Cache (_LAST_VERIFIED_LOGIN_BY_PORT + .studio_account_info.json)
-    và fetch('/api/auth/session') chuẩn Master Blueprint V6.0.
+    Không tin mù quáng vào URL `/c/...` cũ hoặc cache disk nếu Chrome thực tế đang out.
     """
     cfg = ACCOUNTS_CONFIG[acc_id]
     port = cfg["port"]
@@ -956,16 +1025,10 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
         pending_set = set(_PENDING_PROJECTS_BY_ACC.get(acc_id, set()))
         is_hidden = bool(_CHROME_HIDDEN_STATE.get(acc_id, False))
     shared_map = get_shared_active_tabs_for_port(port)
+    running_threads_cnt = len(active_map) + len(shared_map)
     all_active_projects = list(dict.fromkeys(list(active_map.values()) + list(shared_map.values()) + list(pending_set)))
 
-    acc_info_file = os.path.join(profile_dir, ".studio_account_info.json")
-    saved_disk_info: Dict[str, Any] = {}
-    if os.path.exists(acc_info_file):
-        try:
-            with open(acc_info_file, "r", encoding="utf-8") as f:
-                saved_disk_info = json.load(f)
-        except Exception:
-            pass
+    saved_disk_info = scp.read_profile_saved_login_state(profile_dir)
 
     if tabs is None:
         _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
@@ -976,10 +1039,13 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
             "browser_open": False,
             "browser_running": False,
             "logged_in": False,
+            "definitive": True,
             "email": "Chưa mở Chrome",
             "user_email": "",
             "open_tabs_count": 0,
             "chatgpt_tabs": 0,
+            "gemini_tabs": 0,
+            "running_threads": running_threads_cnt,
             "active_threads": len(all_active_projects),
             "max_threads": MAX_THREADS_PER_ACCOUNT,
             "active_projects": all_active_projects,
@@ -989,8 +1055,6 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
     chatgpt_tabs = [t for t in tabs if "chatgpt.com" in (t.get("url") or "") or "openai.com" in (t.get("url") or "")]
     gemini_tabs = [t for t in tabs if "gemini.google.com" in (t.get("url") or "")]
     if not chatgpt_tabs and not gemini_tabs and tabs:
-        # Nếu cửa sổ Chrome đang mở ở about:blank (sau khi dọn tab), tự động chuyển tab đầu tiên về CHATGPT_GUARD_URL
-        # (Có khóa thời gian 25s để không bao giờ gọi lặp lại khi trang đang tải dở)
         first_ws = tabs[0].get("webSocketDebuggerUrl")
         now_nav = time.time()
         if (
@@ -1010,23 +1074,28 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
         if ct_ws and "studio_login_guard" not in ct_url:
             _install_chatgpt_tab_protection_js(ct_ws)
 
-    has_active_conv_url = any("/c/" in (t.get("url") or "") for t in chatgpt_tabs)
     logged_in = False
+    definitive = False
     email_or_user = "Chưa đăng nhập"
 
-    # Trang thật đang hiện form đăng nhập thì CHƯA đăng nhập, kể cả khi /api/auth/session
-    # hoặc bộ nhớ đệm vẫn còn thông tin tài khoản cũ (trước đây app báo nhầm là đã đăng nhập).
+    any_login_tab = any(_is_login_page_url(t.get("url") or "") for t in chatgpt_tabs)
     working_tabs = [t for t in chatgpt_tabs if not _is_login_page_url(t.get("url") or "")]
-    if chatgpt_tabs and not working_tabs:
+    if chatgpt_tabs and any_login_tab and not working_tabs:
         _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
+        definitive = True
         email_or_user = "Đang ở trang đăng nhập — cần đăng nhập lại"
+        scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
     elif chatgpt_tabs:
         cached_login = _LAST_VERIFIED_LOGIN_BY_PORT.get(port)
-        # Nếu đã xác thực trên cổng này trong vòng 25s (hoặc đang chạy dở dự án) -> trả về ngay từ bộ nhớ đệm (0ms)
-        if cached_login and cached_login.get("logged_in") and (
-            all_active_projects or has_active_conv_url or (time.time() - float(cached_login.get("ts") or 0)) < 25.0
+        if (
+            not force_verify
+            and not any_login_tab
+            and cached_login
+            and cached_login.get("logged_in")
+            and (all_active_projects or (time.time() - float(cached_login.get("ts") or 0)) < 20.0)
         ):
             email_val = cached_login.get("user_email") or cached_login.get("email") or "Đã đăng nhập ChatGPT"
+            in_cd, rem_cd_sec, cd_reason = is_account_in_cooldown(acc_id)
             return {
                 "acc_id": acc_id,
                 "label": cfg["label"],
@@ -1034,73 +1103,30 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
                 "browser_open": True,
                 "browser_running": True,
                 "logged_in": True,
+                "definitive": True,
                 "email": email_val,
                 "user_email": email_val,
                 "open_tabs_count": len(chatgpt_tabs) + len(gemini_tabs),
                 "chatgpt_tabs": len(chatgpt_tabs),
+                "gemini_tabs": len(gemini_tabs),
                 "total_tabs_count": len(tabs),
+                "running_threads": running_threads_cnt,
                 "active_threads": len(all_active_projects),
                 "max_threads": MAX_THREADS_PER_ACCOUNT,
                 "active_projects": all_active_projects,
                 "hidden": is_hidden,
+                "in_cooldown": in_cd,
+                "cooldown_remaining_sec": rem_cd_sec,
+                "cooldown_reason": cd_reason,
             }
 
         target_tab = working_tabs[0]
         ws_url = target_tab.get("webSocketDebuggerUrl")
         _install_chatgpt_tab_protection_js(ws_url)
-        js_check = r"""
-        (async () => {
-            try {
-                const r = await fetch('/api/auth/session', { credentials: 'include' });
-                if (r.ok) {
-                    const d = await r.json();
-                    const tok = (d && d.accessToken) ? d.accessToken : '';
-                    if (tok) window.__studioAccessToken = tok;
-                    const u = (d && d.user) ? d.user : {};
-                    if (tok || u.email) {
-                        return {
-                            logged_in: true,
-                            user: u.email || u.name || 'Đã đăng nhập ChatGPT',
-                            plan: (d.account && d.account.planType) || ''
-                        };
-                    }
-                    return { logged_in: false, user: 'Chưa đăng nhập ChatGPT' };
-                }
-            } catch (e) {}
-            try {
-                const url = location.href || "";
-                if (url.includes("/auth/login") || url.includes("auth0.openai.com")) {
-                    return { logged_in: false, user: "Đang ở trang Login" };
-                }
-                const loginBtn = document.querySelector('[data-testid="login-button"], [data-testid="mobile-login-button"]')
-                    || Array.from(document.querySelectorAll('button, a')).find(el => /^(log in|sign up|sign up for free|đăng nhập)$/i.test((el.innerText || '').trim()));
-                if (loginBtn) {
-                    return { logged_in: false, user: "Chưa đăng nhập" };
-                }
-                const profileBtn = document.querySelector(
-                    '[data-testid="profile-button"], button[aria-label*="profile" i], button[aria-label*="Open profile" i], img[alt*="User" i]'
-                );
-                let email = "";
-                try {
-                    const scripts = Array.from(document.querySelectorAll('script'));
-                    for (const s of scripts) {
-                        const txt = s.textContent || "";
-                        const m = txt.match(/"email"\s*:\s*"([^"@]+@[^"]+)"/);
-                        if (m && m[1]) { email = m[1]; break; }
-                    }
-                } catch (e) {}
-                if (profileBtn || email) {
-                    return { logged_in: true, user: email || "Đã đăng nhập ChatGPT" };
-                }
-                return { logged_in: false, user: "Đang tải trang..." };
-            } catch (err) {
-                return { logged_in: false, user: "Không rõ" };
-            }
-        })()
-        """
-        info = _cdp_eval_js(ws_url, js_check, await_promise=True, timeout=3.5)
+        info = _cdp_eval_js(ws_url, scp.CHATGPT_LIVE_AUTH_JS, await_promise=True, timeout=4.0)
         if isinstance(info, dict):
-            logged_in = bool(info.get("logged_in") or has_active_conv_url)
+            logged_in = bool(info.get("logged_in"))
+            definitive = bool(info.get("definitive", False))
             email_or_user = str(
                 info.get("user")
                 or (saved_disk_info.get("user_email") if logged_in else "")
@@ -1114,14 +1140,17 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
                     "ts": time.time(),
                 }
                 _LAST_VERIFIED_LOGIN_BY_PORT[port] = new_cache
-                try:
-                    with open(acc_info_file, "w", encoding="utf-8") as f:
-                        json.dump(new_cache, f, ensure_ascii=False)
-                except Exception:
-                    pass
-            else:
+                scp.clear_manual_login_grace(acc_id)
+                scp.write_profile_saved_login_state(
+                    profile_dir,
+                    logged_in=True,
+                    user_email=email_or_user,
+                    plan_type=str(new_cache["plan_type"]),
+                )
+            elif definitive:
                 _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
-        elif has_active_conv_url or (cached_login and cached_login.get("logged_in")):
+                scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
+        elif not force_verify and cached_login and cached_login.get("logged_in") and not any_login_tab:
             logged_in = True
             email_or_user = (cached_login or {}).get("user_email") or "Đã đăng nhập ChatGPT"
     elif gemini_tabs:
@@ -1147,6 +1176,7 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
         )
         if isinstance(gem_info, dict) and gem_info.get("logged_in"):
             logged_in = True
+            definitive = True
             email_or_user = str(gem_info.get("email") or "Đã đăng nhập Gemini Pro")
         else:
             email_or_user = "Đang mở Gemini Web"
@@ -1161,11 +1191,14 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
         "browser_open": True,
         "browser_running": True,
         "logged_in": logged_in,
+        "definitive": definitive,
         "email": email_or_user,
         "user_email": email_or_user if logged_in else "",
         "open_tabs_count": len(chatgpt_tabs) + len(gemini_tabs),
         "chatgpt_tabs": len(chatgpt_tabs),
+        "gemini_tabs": len(gemini_tabs),
         "total_tabs_count": len(tabs),
+        "running_threads": running_threads_cnt,
         "active_threads": len(all_active_projects),
         "max_threads": MAX_THREADS_PER_ACCOUNT,
         "active_projects": all_active_projects,
@@ -1176,29 +1209,70 @@ def _inspect_account_login_state(acc_id: str) -> Dict[str, Any]:
     }
 
 
+def verify_account_logged_in(
+    acc_id: str,
+    wait_sec: float = 8.0,
+    close_if_logged_out: bool = True,
+) -> Tuple[bool, Dict[str, Any]]:
+    """
+    Chờ trang ChatGPT tải xong & xác thực trực tiếp xem tài khoản còn đăng nhập thật không.
+    Nếu phát hiện đã đăng xuất / chưa đăng nhập (không nằm trong cửa sổ đăng nhập thủ công)
+    -> tự động tắt Chrome (`close_account_chrome`) để tránh mở Chrome rác trên màn hình.
+    """
+    deadline = time.time() + max(0.8, float(wait_sec or 0.0))
+    last_st: Dict[str, Any] = _inspect_account_login_state(acc_id, force_verify=True)
+    while (
+        last_st.get("browser_open")
+        and not last_st.get("logged_in")
+        and not last_st.get("definitive")
+        and time.time() < deadline
+    ):
+        time.sleep(0.55)
+        last_st = _inspect_account_login_state(acc_id, force_verify=True)
+
+    if last_st.get("logged_in"):
+        return True, last_st
+
+    cfg = ACCOUNTS_CONFIG.get(acc_id, {})
+    prof = cfg.get("profile_dir", "")
+    if prof:
+        scp.write_profile_saved_login_state(
+            prof,
+            logged_in=False,
+            reason=str(last_st.get("email") or "Chưa đăng nhập ChatGPT"),
+        )
+
+    if (
+        close_if_logged_out
+        and last_st.get("browser_open")
+        and not last_st.get("gemini_tabs")
+        and not last_st.get("running_threads")
+        and not scp.is_manual_login_grace_active(acc_id)
+    ):
+        close_account_chrome(acc_id, reason=str(last_st.get("email") or "Chưa đăng nhập ChatGPT"))
+        last_st = {
+            **last_st,
+            "browser_open": False,
+            "browser_running": False,
+            "open_tabs_count": 0,
+            "chatgpt_tabs": 0,
+            "logged_in": False,
+        }
+    return False, last_st
+
+
 def _profile_has_saved_chatgpt_login(profile_dir: str) -> bool:
-    """Kiểm tra nhanh trên ổ cứng xem Profile này đã từng đăng nhập tài khoản ChatGPT thật hay chưa."""
-    try:
-        info_path = os.path.join(profile_dir, ".studio_account_info.json")
-        if os.path.exists(info_path):
-            with open(info_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            email_val = str(data.get("user_email") or data.get("email") or "")
-            if data.get("logged_in") and "@" in email_val:
-                return True
-        cookie_path = os.path.join(profile_dir, "Default", "Network", "Cookies")
-        if os.path.exists(cookie_path) and os.path.getsize(cookie_path) > 45000:
-            return True
-    except Exception:
-        pass
-    return False
+    """Kiểm tra trên ổ cứng xem Profile này còn phiên đăng nhập hợp lệ hay đã đánh dấu đăng xuất."""
+    return scp.profile_has_saved_chatgpt_login(profile_dir)
 
 
 def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str]:
     """
-    Tự động mở trình duyệt Chrome cho toàn bộ các tài khoản (Acc #1 → Acc #5)
-    đã có phiên đăng nhập ChatGPT lưu trên ổ cứng, sau đó xác thực và trả về danh sách acc_id đã đăng nhập.
+    Mở các profile có phiên đăng nhập lưu hợp lệ, XÁC THỰC TRỰC TIẾP trên Chrome,
+    và tự động TẮT ngay bất kỳ Chrome nào bị phát hiện chưa đăng nhập / đã out khỏi ChatGPT!
     """
+    spawned_accs = set()
+    checked_accs: List[str] = []
     for aid in list(CHATGPT_ACC_IDS):
         cfg = ACCOUNTS_CONFIG[aid]
         port = cfg["port"]
@@ -1212,10 +1286,13 @@ def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str
                 acc_id=aid,
                 fast_if_already_open=True,
             )
-            time.sleep(0.8)
+            spawned_accs.add(aid)
+            checked_accs.append(aid)
+            time.sleep(0.5)
         elif tabs is not None:
             has_cg = any("chatgpt.com" in (t.get("url") or "") for t in tabs)
-            if not has_cg and _profile_has_saved_chatgpt_login(prof):
+            has_gem = any("gemini.google.com" in (t.get("url") or "") for t in tabs)
+            if not has_cg and not has_gem and _profile_has_saved_chatgpt_login(prof):
                 ensure_chrome_debug_browser_open(
                     open_chatgpt_home=True,
                     force_bring_to_front=False,
@@ -1223,26 +1300,53 @@ def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str
                     acc_id=aid,
                     fast_if_already_open=False,
                 )
+            checked_accs.append(aid)
 
-    st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-    logged = [aid for aid in list(CHATGPT_ACC_IDS) if st_all.get(aid, {}).get("logged_in")]
+    logged: List[str] = []
+    for aid in checked_accs:
+        wait_s = 7.0 if aid in spawned_accs else 2.5
+        ok_login, _st = verify_account_logged_in(aid, wait_sec=wait_s, close_if_logged_out=True)
+        if ok_login:
+            logged.append(aid)
+    _STATUS_CACHE["ts"] = 0.0
     return logged
 
 
-def check_all_web_accounts_status(force_refresh: bool = False) -> Dict[str, Any]:
+def check_all_web_accounts_status(
+    force_refresh: bool = False,
+    auto_close_logged_out: bool = False,
+) -> Dict[str, Any]:
     """
     Kiểm tra trạng thái toàn bộ tài khoản (Acc #1 → Acc #5).
-    Chuẩn API #1 trong Master Blueprint V6.0.
+    Khi `auto_close_logged_out=True`, tự động đóng mọi Chrome rảnh đang hiện trang Login
+    (trừ trường hợp người dùng vừa chủ động bấm mở đăng nhập thủ công).
     """
     now = time.time()
-    if not force_refresh and _STATUS_CACHE["data"] and (now - _STATUS_CACHE["ts"] < 2.5):
+    if not force_refresh and not auto_close_logged_out and _STATUS_CACHE["data"] and (now - _STATUS_CACHE["ts"] < 2.5):
         return _STATUS_CACHE["data"]
 
     accounts = {}
     any_hidden = False
     any_open = False
     for aid in list(CHATGPT_ACC_IDS):
-        st = _inspect_account_login_state(aid)
+        st = _inspect_account_login_state(aid, force_verify=bool(force_refresh))
+        if (
+            auto_close_logged_out
+            and st.get("browser_open")
+            and not st.get("logged_in")
+            and st.get("definitive")
+            and not st.get("gemini_tabs")
+            and not st.get("running_threads")
+            and not scp.is_manual_login_grace_active(aid)
+        ):
+            close_account_chrome(aid, reason=str(st.get("email") or "Phiên đăng nhập ChatGPT đã thoát"))
+            st = {
+                **st,
+                "browser_open": False,
+                "browser_running": False,
+                "open_tabs_count": 0,
+                "chatgpt_tabs": 0,
+            }
         accounts[aid] = st
         if st["browser_open"]:
             any_open = True
@@ -1329,24 +1433,44 @@ def _close_inactive_tabs_on_account(acc_id: str, keep_tab_id: Optional[str] = No
 
 def sweep_completed_and_idle_tabs_across_all_accounts() -> Dict[str, Any]:
     """
-    Đóng toàn bộ các Tab kịch bản đã hoàn thành / không hoạt động trên cả 3 tài khoản (giữ lại tab đang chạy hoặc bể 3 tab chính mỗi Acc).
-    Chuẩn API #4 trong Master Blueprint V6.0.
+    Đóng toàn bộ các Tab kịch bản đã hoàn thành / không hoạt động trên các tài khoản
+    và tự tắt các cửa sổ Chrome rảnh bị phát hiện đã đăng xuất khỏi ChatGPT.
     """
     closed_total = 0
+    closed_browsers: List[str] = []
     details: Dict[str, int] = {}
 
     for aid in ACCOUNTS_CONFIG.keys():
+        st = _inspect_account_login_state(aid, force_verify=True)
+        if (
+            st.get("browser_open")
+            and not st.get("logged_in")
+            and st.get("definitive")
+            and not st.get("gemini_tabs")
+            and not st.get("running_threads")
+            and not scp.is_manual_login_grace_active(aid)
+        ):
+            close_account_chrome(aid, reason=str(st.get("email") or "Chưa đăng nhập ChatGPT"))
+            closed_browsers.append(aid)
+            details[aid] = 0
+            continue
         closed_acc = _close_inactive_tabs_on_account(aid, keep_tab_id=None)
         details[aid] = closed_acc
         closed_total += closed_acc
 
     _STATUS_CACHE["ts"] = 0.0
-    log_info(f"Đã dọn sạch {closed_total} tab không hoạt động trên 3 tài khoản Chrome ({details}).", category="CHROME")
+    log_info(
+        f"Đã dọn sạch {closed_total} tab không hoạt động ({details})"
+        + (f" & tự tắt {len(closed_browsers)} Chrome chưa đăng nhập: {closed_browsers}" if closed_browsers else ""),
+        category="CHROME",
+    )
     return {
         "success": True,
         "closed_tabs": closed_total,
+        "closed_logged_out_browsers": closed_browsers,
         "by_account": details,
-        "message": f"Đã dọn sạch {closed_total} tab không hoạt động trên 3 tài khoản!",
+        "message": f"Đã dọn sạch {closed_total} tab"
+        + (f" và tắt {len(closed_browsers)} Chrome hết đăng nhập!" if closed_browsers else "!"),
     }
 
 
@@ -1356,38 +1480,52 @@ def select_best_available_account(
     exclude_accs: Optional[set] = None,
 ) -> str:
     """
-    Chọn tài khoản ChatGPT đã đăng nhập, KHÔNG bị tạm dừng Limit 30 phút và đang rảnh nhất
-    (Load Balancing + Automatic Failover trực tiếp thời gian thực giữa các Acc).
+    Chọn tài khoản ChatGPT đã XÁC THỰC đăng nhập thật, KHÔNG bị cooldown và đang rảnh nhất.
+    Tuyệt đối không mở Chrome cho tài khoản đã đăng xuất; nếu tài khoản được chọn bị out -> tự tắt Chrome
+    và chuyển sang nick khác còn đăng nhập.
     """
     global _ROUND_ROBIN_IDX
     excl = set(exclude_accs or set())
 
-    # Nếu có preferred_acc_id nhưng nick đó KHÔNG bị loại trừ và KHÔNG đang trong 30 phút tạm dừng Limit thì dùng luôn
     if preferred_acc_id and preferred_acc_id in ACCOUNTS_CONFIG and preferred_acc_id not in excl:
         in_cd, _, _ = is_account_in_cooldown(preferred_acc_id)
         if not in_cd:
-            if project_id:
-                with _STATE_LOCK:
-                    for aid in _PENDING_PROJECTS_BY_ACC:
-                        _PENDING_PROJECTS_BY_ACC[aid].discard(project_id)
-                    _PENDING_PROJECTS_BY_ACC.setdefault(preferred_acc_id, set()).add(project_id)
-            return preferred_acc_id
+            pref_cfg = ACCOUNTS_CONFIG[preferred_acc_id]
+            tabs_pref = _cdp_get_tabs(pref_cfg["port"], timeout=0.9)
+            pref_ok = False
+            if tabs_pref is not None:
+                pref_ok, _ = verify_account_logged_in(preferred_acc_id, wait_sec=2.5, close_if_logged_out=True)
+            elif _profile_has_saved_chatgpt_login(pref_cfg["profile_dir"]):
+                r_pref = ensure_chrome_debug_browser_open(
+                    open_chatgpt_home=True,
+                    force_bring_to_front=False,
+                    run_hidden=False,
+                    acc_id=preferred_acc_id,
+                    fast_if_already_open=True,
+                    verify_logged_in=True,
+                    close_if_logged_out=True,
+                )
+                pref_ok = bool(r_pref.get("logged_in"))
+            if pref_ok:
+                if project_id:
+                    with _STATE_LOCK:
+                        for aid in _PENDING_PROJECTS_BY_ACC:
+                            _PENDING_PROJECTS_BY_ACC[aid].discard(project_id)
+                        _PENDING_PROJECTS_BY_ACC.setdefault(preferred_acc_id, set()).add(project_id)
+                return preferred_acc_id
+            excl.add(preferred_acc_id)
 
-    status_all = check_all_web_accounts_status(force_refresh=False).get("accounts", {})
+    status_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
     logged_in_accs = [aid for aid in list(CHATGPT_ACC_IDS) if status_all.get(aid, {}).get("logged_in")]
     if len(logged_in_accs) < 2 or excl:
-        # Tự động kiểm tra và bật đủ các tài khoản ChatGPT đã lưu trên ổ cứng (Acc #1 → Acc #5)
         logged_in_accs = ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
 
-    # Ưu tiên 1: Các tài khoản đã đăng nhập, KHÔNG nằm trong danh sách loại trừ (excl) và KHÔNG bị tạm dừng 30p (cooldown)
     ready_accs = [
         aid for aid in logged_in_accs
         if aid not in excl and not is_account_in_cooldown(aid)[0]
     ]
-    # Ưu tiên 2: Nếu mọi tài khoản ngoài excl đều đang tạm dừng hoặc chưa lọc được, lấy tài khoản đã đăng nhập không nằm trong excl
     if not ready_accs:
-        ready_accs = [aid for aid in logged_in_accs if not is_account_in_cooldown(aid)[0]]
-    # Ưu tiên 3: Nếu tất cả các nick đều đang trong 30p cooldown, chọn nick ngoài excl có thời gian chờ còn lại ngắn nhất
+        ready_accs = [aid for aid in logged_in_accs if aid not in excl]
     if not ready_accs and logged_in_accs:
         cand_pool = [aid for aid in logged_in_accs if aid not in excl] or list(logged_in_accs)
         cand_pool.sort(key=lambda a: is_account_in_cooldown(a)[1])
@@ -1414,33 +1552,12 @@ def select_best_available_account(
                 _PENDING_PROJECTS_BY_ACC.setdefault(chosen, set()).add(project_id)
             return chosen
 
-    # Nếu chưa tài khoản nào xác nhận đăng nhập, ưu tiên tài khoản đang mở trình duyệt hoặc đã có hồ sơ đăng nhập trên ổ cứng (ngoài excl và không cooldown)
-    open_accs = [
-        aid for aid in list(CHATGPT_ACC_IDS)
-        if (status_all.get(aid, {}).get("browser_open") or _profile_has_saved_chatgpt_login(ACCOUNTS_CONFIG[aid]["profile_dir"]))
-        and aid not in excl
-        and not is_account_in_cooldown(aid)[0]
-    ]
-    if not open_accs:
-        open_accs = [
-            aid for aid in list(CHATGPT_ACC_IDS)
-            if (status_all.get(aid, {}).get("browser_open") or _profile_has_saved_chatgpt_login(ACCOUNTS_CONFIG[aid]["profile_dir"]))
-            and not is_account_in_cooldown(aid)[0]
-        ]
-    if not open_accs:
-        open_accs = [aid for aid in list(CHATGPT_ACC_IDS) if aid not in excl and not is_account_in_cooldown(aid)[0]]
-    fallback = open_accs[0] if open_accs else (preferred_acc_id if preferred_acc_id in ACCOUNTS_CONFIG else "acc_1")
-    ensure_chrome_debug_browser_open(
-        open_chatgpt_home=True,
-        force_bring_to_front=False,
-        run_hidden=False,
-        acc_id=fallback,
-        fast_if_already_open=True,
+    raise AccountRateLimitError(
+        preferred_acc_id or "acc_1",
+        "Không có tài khoản ChatGPT nào đang đăng nhập (các nick chưa đăng nhập đã bị tự động đóng Chrome). "
+        "Vui lòng bấm GPT #1..#5 trên thanh trên cùng để đăng nhập lại!",
+        real_limit=False,
     )
-    if project_id:
-        with _STATE_LOCK:
-            _PENDING_PROJECTS_BY_ACC.setdefault(fallback, set()).add(project_id)
-    return fallback
 
 
 class ChatGPTWebSession:
@@ -1468,6 +1585,7 @@ class ChatGPTWebSession:
         self.tab_id: Optional[str] = None
         self.ws_url: Optional[str] = None
         self.resumed_existing_chat: bool = False
+        self.logged_out_detected: bool = False
         self.cg_project_url: Optional[str] = str(cg_project_url or "").strip() or None
 
     def set_project_url(self, cg_project_url: Optional[str]) -> None:
@@ -1585,20 +1703,27 @@ class ChatGPTWebSession:
     def open_session_tab(self, force_new_chat: bool = True, lock_thinking_medium: bool = True) -> bool:
         """
         Cấp phát 1 Tab độc lập 100% cho `self.project_id` trên trình duyệt của `self.acc_id`.
-        Sử dụng khóa `_ACC_TAB_LOCKS[self.acc_id]` để đảm bảo khi chạy 3 luồng song song,
-        3 luồng BẮT BUỘC nhận được 3 `tab_id` hoàn toàn khác nhau (Mở đủ 3 Tab trên Chrome),
-        tuyệt đối không bao giờ tranh chấp chung 1 Tab hoặc đóng nhầm Tab của luồng khác!
+        Tự động kiểm tra tình trạng đăng nhập; nếu phát hiện Chrome bị đăng xuất khỏi ChatGPT
+        thì tự động tắt Chrome ngay thay vì chờ rồi bỏ mặc cửa sổ trên màn hình.
         """
+        self.logged_out_detected = False
         with _STATE_LOCK:
             is_hidden = _CHROME_HIDDEN_STATE.get(self.acc_id, False)
 
-        ensure_chrome_debug_browser_open(
+        res_open = ensure_chrome_debug_browser_open(
             open_chatgpt_home=True,
             force_bring_to_front=False,
             run_hidden=is_hidden,
             acc_id=self.acc_id,
             fast_if_already_open=True,
+            verify_logged_in=True,
+            close_if_logged_out=True,
         )
+        if res_open.get("logged_out_closed") or not res_open.get("browser_open"):
+            self.logged_out_detected = True
+            self.tab_id = None
+            self.ws_url = None
+            return False
 
         acc_lock = _ACC_TAB_LOCKS.setdefault(self.acc_id, threading.RLock())
         with acc_lock:
@@ -1748,9 +1873,19 @@ class ChatGPTWebSession:
                 f"""
                 (() => {{
                     const href = window.location.href || '';
+                    const lowHref = href.toLowerCase().split('?')[0].split('#')[0];
                     const path = window.location.pathname || '/';
+                    if (
+                        lowHref.includes('/auth/login') ||
+                        lowHref.includes('/u/login') ||
+                        lowHref.includes('auth.openai.com') ||
+                        lowHref.includes('auth0.openai.com') ||
+                        document.querySelector('[data-testid="login-button"], [data-testid="mobile-login-button"], a[href*="/auth/login"]')
+                    ) {{
+                        return {{ blank: false, wrong_proj: false, ready: false, login_req: true }};
+                    }}
                     if (href.startsWith('about:blank') || (!href.includes('chatgpt.com') && !href.includes('openai.com'))) {{
-                        return {{ blank: true, wrong_proj: false, ready: false }};
+                        return {{ blank: true, wrong_proj: false, ready: false, login_req: false }};
                     }}
                     const expProj = {pid_tok_js};
                     const wrongProj = Boolean(expProj && (!path.includes(expProj) || ({"true" if force_new_chat else "false"} && path.includes('/c/'))));
@@ -1765,7 +1900,8 @@ class ChatGPTWebSession:
                     return {{
                         blank: false,
                         wrong_proj: wrongProj,
-                        ready: Boolean(!wrongProj && boxHydrated)
+                        ready: Boolean(!wrongProj && boxHydrated),
+                        login_req: false
                     }};
                 }})()
                 """,
@@ -1773,6 +1909,22 @@ class ChatGPTWebSession:
                 timeout=3.0,
             )
             if isinstance(st, dict):
+                if st.get("login_req"):
+                    self.logged_out_detected = True
+                    scp.write_profile_saved_login_state(
+                        self.cfg["profile_dir"],
+                        logged_in=False,
+                        reason="Phiên ChatGPT đã bị đăng xuất khi mở Tab",
+                    )
+                    with _STATE_LOCK:
+                        _ACTIVE_JOBS_BY_ACC.get(self.acc_id, {}).pop(self.tab_id, None)
+                        _PENDING_PROJECTS_BY_ACC.get(self.acc_id, set()).discard(self.project_id)
+                        remaining_jobs = dict(_ACTIVE_JOBS_BY_ACC.get(self.acc_id, {}))
+                    self.tab_id = None
+                    self.ws_url = None
+                    if not remaining_jobs and not scp.is_manual_login_grace_active(self.acc_id):
+                        close_account_chrome(self.acc_id, reason="Mở Tab gặp trang Login ChatGPT")
+                    return False
                 if st.get("ready"):
                     time.sleep(0.4)
                     if lock_thinking_medium:
@@ -2218,10 +2370,21 @@ class ChatGPTWebSession:
         if timeout is not None:
             timeout_sec = int(timeout)
         if not self.ws_url:
-            if not self.open_session_tab():
-                raise RuntimeError(
-                    f"Không thể kết nối tới khung chat ChatGPT trên {self.cfg['label']}. "
-                    f"Hãy bấm mở {self.cfg['label']} trên thanh điều khiển và đăng nhập ChatGPT trước!"
+            opened_ok = self.open_session_tab()
+            if not opened_ok and self.logged_out_detected:
+                for _sw in range(len(CHATGPT_ACC_IDS)):
+                    try:
+                        if self.switch_to_another_account():
+                            opened_ok = True
+                            break
+                    except Exception:
+                        break
+            if not opened_ok:
+                raise AccountRateLimitError(
+                    self.acc_id,
+                    f"Không thể kết nối tới khung chat ChatGPT trên {self.cfg['label']} (hoặc nick đã bị đăng xuất). "
+                    f"Hãy bấm mở {self.cfg['label']} trên thanh điều khiển để kiểm tra đăng nhập!",
+                    real_limit=False,
                 )
 
         step_stamp = f"seen_{int(time.time() * 1000)}"
@@ -2683,13 +2846,27 @@ class ChatGPTWebSession:
             rl_detected = _detect_rate_limit_in_text(alert_text, 500) or (
                 _detect_rate_limit_in_text(curr_text, 600) if not is_streaming else ""
             )
+            is_auth_out = False
             if not rl_detected:
                 if _is_login_page_url(curr_href):
                     rl_detected = f"Phiên đăng nhập ChatGPT đã hết hạn ({curr_href})"
+                    is_auth_out = True
                 elif alert_text and stps.is_account_or_project_expiry_error(alert_text)[0]:
                     rl_detected = alert_text[:180]
+                    is_auth_out = stps.is_account_or_project_expiry_error(alert_text)[1] == "AUTH_EXPIRED"
                 elif not has_new_turn and not is_streaming and stps.is_account_or_project_expiry_error(body_head)[1] in {"AUTH_EXPIRED", "PROJECT_INACCESSIBLE"}:
                     rl_detected = body_head[:180].replace("\n", " ")
+                    is_auth_out = stps.is_account_or_project_expiry_error(body_head)[1] == "AUTH_EXPIRED"
+            if is_auth_out:
+                scp.write_profile_saved_login_state(self.cfg["profile_dir"], logged_in=False, reason=rl_detected)
+                try:
+                    self.close_session_tab(keep_open=False)
+                except Exception:
+                    pass
+                with _STATE_LOCK:
+                    has_other = bool(_ACTIVE_JOBS_BY_ACC.get(self.acc_id))
+                if not has_other and not scp.is_manual_login_grace_active(self.acc_id):
+                    close_account_chrome(self.acc_id, reason=rl_detected)
             if rl_detected:
                 mark_account_rate_limited(
                     self.acc_id,

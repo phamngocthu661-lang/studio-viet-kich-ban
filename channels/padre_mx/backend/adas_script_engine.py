@@ -1021,10 +1021,19 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                             pass
                     logged_n = 1
                     try:
-                        st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-                        if preferred_acc_id and preferred_acc_id in st_all:
+                        try:
+                            st_all = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
+                        except TypeError:
+                            st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                        if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
                             logged_n = 1
                         else:
+                            if preferred_acc_id:
+                                cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                try:
+                                    st_all = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
+                                except TypeError:
+                                    st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
                             logged_n = max(1, sum(1 for a in st_all.values() if a.get("logged_in")))
                     except Exception:
                         logged_n = 1

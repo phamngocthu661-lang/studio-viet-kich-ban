@@ -307,15 +307,30 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     # --- Chrome Accounts (ChatGPT 9232..9236 + Gemini 9242..9246) ---
     @app.get("/api/accounts/status")
     def api_accounts_status():
+        try:
+            cg_st = cgweb.check_all_web_accounts_status(force_refresh=False, auto_close_logged_out=True)
+        except TypeError:
+            cg_st = cgweb.check_all_web_accounts_status(force_refresh=False)
         return {
-            "chatgpt": cgweb.check_all_web_accounts_status(force_refresh=False),
+            "chatgpt": cg_st,
             "gemini": gemweb.check_all_gemini_accounts_status(force_refresh=False),
         }
 
     @app.post("/api/chatgpt/open-login")
     def api_chatgpt_open_login(req: OpenAccountReq):
         acc_id = req.acc_id or "acc_1"
-        cgweb.ensure_chrome_debug_browser_open(open_chatgpt_home=True, force_bring_to_front=True, acc_id=acc_id, fast_if_already_open=False)
+        try:
+            cgweb.ensure_chrome_debug_browser_open(
+                open_chatgpt_home=True,
+                force_bring_to_front=True,
+                acc_id=acc_id,
+                fast_if_already_open=False,
+                manual_login=True,
+            )
+        except TypeError:
+            cgweb.ensure_chrome_debug_browser_open(
+                open_chatgpt_home=True, force_bring_to_front=True, acc_id=acc_id, fast_if_already_open=False
+            )
         return cgweb.check_all_web_accounts_status(force_refresh=True)
 
     @app.post("/api/gemini/open-login")

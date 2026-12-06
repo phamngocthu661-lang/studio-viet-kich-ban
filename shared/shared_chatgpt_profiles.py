@@ -11,10 +11,11 @@ và đồng bộ danh sách tab đang bận giữa mọi tiến trình để kh�
 
 import json
 import os
+import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 SHARED_CHATGPT_PORT_SLOTS: Tuple[Tuple[str, str, int, str], ...] = (
     ("acc_1", "Acc #1", 9222, "BROWSER_PROFILE"),
@@ -223,4 +224,339 @@ def count_saved_chatgpt_profiles() -> int:
         if has_existing_chrome_data(pdir):
             ready += 1
     return ready
+
+
+def release_port_leases(port: int) -> None:
+    """Xóa toàn bộ tab lease trên port khi đóng trình duyệt Chrome của tài khoản."""
+    with _LEASE_IO_LOCK:
+        data = _read_leases_unlocked()
+        pkey = str(int(port))
+        if pkey in data:
+            data.pop(pkey, None)
+            _write_leases_unlocked(data)
+
+
+def _manual_grace_file() -> Path:
+    return get_shared_chatgpt_root() / "manual_login_grace.json"
+
+
+def mark_manual_login_opened(acc_id: str, ttl_sec: float = 600.0) -> None:
+    """Đánh dấu user chủ động bấm mở Chrome đăng nhập thủ công -> không tự tắt Chrome trong thời gian chờ."""
+    aid = str(acc_id or "").strip()
+    if not aid:
+        return
+    with _LEASE_IO_LOCK:
+        gf = _manual_grace_file()
+        data: Dict[str, Any] = {}
+        if gf.exists():
+            try:
+                loaded = json.loads(gf.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except Exception:
+                data = {}
+        data[aid] = time.time() + max(30.0, float(ttl_sec or 600.0))
+        try:
+            gf.parent.mkdir(parents=True, exist_ok=True)
+            tmp = gf.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, gf)
+        except Exception:
+            pass
+
+
+def clear_manual_login_grace(acc_id: str) -> None:
+    aid = str(acc_id or "").strip()
+    if not aid:
+        return
+    with _LEASE_IO_LOCK:
+        gf = _manual_grace_file()
+        if not gf.exists():
+            return
+        try:
+            loaded = json.loads(gf.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and aid in loaded:
+                loaded.pop(aid, None)
+                tmp = gf.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(loaded, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, gf)
+        except Exception:
+            pass
+
+
+def is_manual_login_grace_active(acc_id: str) -> bool:
+    aid = str(acc_id or "").strip()
+    if not aid:
+        return False
+    now = time.time()
+    with _LEASE_IO_LOCK:
+        gf = _manual_grace_file()
+        if not gf.exists():
+            return False
+        try:
+            loaded = json.loads(gf.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                return False
+            exp = float(loaded.get(aid) or 0.0)
+            if exp > now:
+                return True
+            if aid in loaded:
+                loaded.pop(aid, None)
+                tmp = gf.with_suffix(f".{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(loaded, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, gf)
+        except Exception:
+            pass
+    return False
+
+
+def read_profile_saved_login_state(profile_dir: str) -> Dict[str, Any]:
+    if not profile_dir:
+        return {}
+    info_path = os.path.join(profile_dir, ".studio_account_info.json")
+    if not os.path.exists(info_path):
+        return {}
+    try:
+        with open(info_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def write_profile_saved_login_state(
+    profile_dir: str,
+    *,
+    logged_in: bool,
+    user_email: str = "",
+    plan_type: str = "",
+    reason: str = "",
+) -> None:
+    if not profile_dir:
+        return
+    info_path = os.path.join(profile_dir, ".studio_account_info.json")
+    try:
+        os.makedirs(profile_dir, exist_ok=True)
+        payload = {
+            "logged_in": bool(logged_in),
+            "user_email": str(user_email or "") if logged_in else "",
+            "plan_type": str(plan_type or "") if logged_in else "",
+            "reason": str(reason or "") if not logged_in else "",
+            "ts": time.time(),
+        }
+        tmp = f"{info_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, info_path)
+    except Exception:
+        pass
+
+
+def profile_has_saved_chatgpt_login(profile_dir: str) -> bool:
+    """
+    Kiểm tra trên đĩa xem Profile này còn phiên đăng nhập hợp lệ không:
+    - Nếu `.studio_account_info.json` ĐÃ ghi rõ `logged_in=False`: trả False ngay để KHÔNG mở Chrome rác!
+    - Nếu `.studio_account_info.json` ghi `logged_in=True`: trả True.
+    - Chỉ khi chưa có file `.studio_account_info.json`: fallback kiểm tra file Cookies > 45KB (hồ sơ cũ lần đầu).
+    """
+    data = read_profile_saved_login_state(profile_dir)
+    if data:
+        if data.get("logged_in") is False:
+            return False
+        if data.get("logged_in") is True:
+            return True
+    try:
+        cookie_path = os.path.join(profile_dir, "Default", "Network", "Cookies")
+        if os.path.exists(cookie_path) and os.path.getsize(cookie_path) > 45000:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def is_chatgpt_login_page_url(url: str) -> bool:
+    """Nhận diện các URL trang đăng nhập / xác thực của ChatGPT (trước dấu ? và #)."""
+    base = str(url or "").split("#")[0].split("?")[0].lower()
+    return (
+        "/auth/login" in base
+        or "/u/login" in base
+        or "auth.openai.com" in base
+        or "auth0.openai.com" in base
+        or "challenges.cloudflare.com" in base
+    )
+
+
+CHATGPT_LIVE_AUTH_JS = r"""
+(async () => {
+    try {
+        const url = String(location.href || '');
+        const lowUrl = url.toLowerCase().split('?')[0].split('#')[0];
+        if (
+            lowUrl.includes('/auth/login') ||
+            lowUrl.includes('/u/login') ||
+            lowUrl.includes('auth.openai.com') ||
+            lowUrl.includes('auth0.openai.com')
+        ) {
+            return { logged_in: false, definitive: true, user: 'Đang ở trang Login ChatGPT' };
+        }
+        const loginBtn =
+            document.querySelector('[data-testid="login-button"], [data-testid="mobile-login-button"], a[href*="/auth/login"]') ||
+            Array.from(document.querySelectorAll('button, a')).find((el) =>
+                /^(log in|sign in|sign up|sign up for free|đăng nhập)$/i.test((el.innerText || '').trim())
+            );
+        if (loginBtn) {
+            return { logged_in: false, definitive: true, user: 'Chưa đăng nhập ChatGPT (Hiện nút Log in)' };
+        }
+        const bodyTxt = (document.body && document.body.innerText ? document.body.innerText : '').slice(0, 1200).toLowerCase();
+        if (
+            bodyTxt.includes('your session has expired') ||
+            bodyTxt.includes('session expired') ||
+            bodyTxt.includes('please log in again') ||
+            bodyTxt.includes('welcome back') && (bodyTxt.includes('log in') || bodyTxt.includes('sign up'))
+        ) {
+            return { logged_in: false, definitive: true, user: 'Phiên ChatGPT đã hết hạn — cần đăng nhập lại' };
+        }
+        try {
+            const r = await fetch('/api/auth/session', { credentials: 'include' });
+            if (r.ok) {
+                const d = await r.json();
+                const tok = d && d.accessToken ? d.accessToken : '';
+                if (tok) window.__studioAccessToken = tok;
+                const u = d && d.user ? d.user : {};
+                if (tok || u.email) {
+                    return {
+                        logged_in: true,
+                        definitive: true,
+                        user: u.email || u.name || 'Đã đăng nhập ChatGPT',
+                        plan: (d.account && d.account.planType) || ''
+                    };
+                }
+                return { logged_in: false, definitive: true, user: 'Chưa đăng nhập ChatGPT (Session trống)' };
+            }
+            if (r.status === 401 || r.status === 403) {
+                return { logged_in: false, definitive: true, user: 'Phiên đăng nhập ChatGPT hết hạn (' + r.status + ')' };
+            }
+        } catch (e) {}
+        const profileBtn = document.querySelector(
+            '[data-testid="profile-button"], button[aria-label*="profile" i], button[aria-label*="Open profile" i], img[alt*="User" i]'
+        );
+        let email = '';
+        try {
+            for (const s of Array.from(document.querySelectorAll('script'))) {
+                const m = (s.textContent || '').match(/"email"\s*:\s*"([^"@]+@[^"]+)"/);
+                if (m && m[1]) { email = m[1]; break; }
+            }
+        } catch (e) {}
+        if (profileBtn || email) {
+            return { logged_in: true, definitive: true, user: email || 'Đã đăng nhập ChatGPT' };
+        }
+        return { logged_in: false, definitive: false, user: 'Đang tải trang...' };
+    } catch (err) {
+        return { logged_in: false, definitive: false, user: 'Không rõ' };
+    }
+})()
+"""
+
+
+def close_chrome_browser_instance(
+    port: int,
+    profile_dir: str,
+    *,
+    cdp_get_tabs_fn: Optional[Callable[..., Any]] = None,
+    ws_connect_fn: Optional[Callable[..., Any]] = None,
+    get_pids_fn: Optional[Callable[[str, int], List[int]]] = None,
+    requests_mod: Any = None,
+) -> Dict[str, Any]:
+    """
+    Đóng gọn cửa sổ Chrome của đúng `port`/`profile_dir`:
+    1) Gửi CDP `Browser.close` để Chrome tự đóng sạch không để lại cảnh báo Restore.
+    2) Đợi tối đa 2.0s; nếu vẫn còn tiến trình bám `port`/`profile_dir` thì kết thúc đúng các PID đó.
+    """
+    closed_gracefully = False
+    killed_pids: List[int] = []
+    if requests_mod is None:
+        try:
+            import requests as requests_mod
+        except Exception:
+            requests_mod = None
+
+    ws_targets: List[str] = []
+    if requests_mod is not None:
+        try:
+            rv = requests_mod.get(f"http://127.0.0.1:{int(port)}/json/version", timeout=1.2)
+            if rv.status_code == 200:
+                bws = (rv.json() or {}).get("webSocketDebuggerUrl")
+                if bws:
+                    ws_targets.append(bws)
+        except Exception:
+            pass
+    if not ws_targets and callable(cdp_get_tabs_fn):
+        try:
+            tabs = cdp_get_tabs_fn(port, timeout=1.2) or []
+            for t in tabs:
+                if t.get("webSocketDebuggerUrl"):
+                    ws_targets.append(t["webSocketDebuggerUrl"])
+                    break
+        except Exception:
+            pass
+
+    if ws_targets and callable(ws_connect_fn):
+        for wsu in ws_targets:
+            try:
+                with ws_connect_fn(wsu, open_timeout=1.5, close_timeout=1.0) as ws:
+                    ws.send(json.dumps({"id": 9901, "method": "Browser.close", "params": {}}))
+                    try:
+                        ws.recv(timeout=1.0)
+                    except Exception:
+                        pass
+                closed_gracefully = True
+                break
+            except Exception:
+                pass
+
+    if closed_gracefully and callable(cdp_get_tabs_fn):
+        deadline = time.time() + 2.2
+        while time.time() < deadline:
+            try:
+                if cdp_get_tabs_fn(port, timeout=0.6) is None:
+                    break
+            except Exception:
+                break
+            time.sleep(0.25)
+
+    still_open = False
+    if callable(cdp_get_tabs_fn):
+        try:
+            still_open = cdp_get_tabs_fn(port, timeout=0.7) is not None
+        except Exception:
+            still_open = False
+
+    if (still_open or not closed_gracefully) and callable(get_pids_fn):
+        try:
+            pids = get_pids_fn(profile_dir, port) or []
+        except Exception:
+            pids = []
+        for pid in pids:
+            try:
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                        capture_output=True,
+                        timeout=4,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                else:
+                    os.kill(int(pid), 9)
+                killed_pids.append(int(pid))
+            except Exception:
+                pass
+
+    release_port_leases(port)
+    return {
+        "ok": True,
+        "port": int(port),
+        "closed_gracefully": closed_gracefully,
+        "killed_pids": killed_pids,
+    }
+
 

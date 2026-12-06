@@ -414,14 +414,23 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     # --- Chrome AI Accounts ---
     @app.get("/api/accounts/status")
     def api_accounts_status(force_refresh: bool = False):
+        try:
+            cg_st = check_all_web_accounts_status(force_refresh=force_refresh, auto_close_logged_out=True)
+        except TypeError:
+            cg_st = check_all_web_accounts_status(force_refresh=force_refresh)
         return {
-            "chatgpt": check_all_web_accounts_status(force_refresh=force_refresh),
+            "chatgpt": cg_st,
             "gemini": check_all_gemini_accounts_status(),
         }
 
     @app.post("/api/chatgpt/open-login")
     def api_chatgpt_open_login(req: OpenAccReq):
-        return ensure_chrome_debug_browser_open(acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True)
+        try:
+            return ensure_chrome_debug_browser_open(
+                acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True, manual_login=True
+            )
+        except TypeError:
+            return ensure_chrome_debug_browser_open(acc_id=req.acc_id, run_hidden=False, force_bring_to_front=True)
 
     @app.post("/api/gemini/open-login")
     def api_gemini_open_login(req: OpenAccReq):

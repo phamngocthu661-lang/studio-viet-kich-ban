@@ -3402,3 +3402,142 @@ def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_write
         assert (subdirs[0] / "THUMBNAIL-NENXANH.png").is_file()
         assert (subdirs[0] / "script_clean.txt").is_file()
 
+
+def test_chatgpt_logged_out_detection_auto_closes_browser_both_channels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Kiểm định check đăng nhập thật ChatGPT Web & tự đóng Chrome ngay khi phát hiện nick đã out ở cả 2 kênh."""
+    import time
+    shared_root = tmp_path / "SHARED_PROFILES"
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(shared_root))
+    monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / "LIC_DIR"))
+
+    from shared import shared_chatgpt_profiles as scp
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+    from channels.padre_mx.backend import chatgpt_web_client as mx_cgw
+
+    for mod_idx, cgw in enumerate((jp_cgw, mx_cgw), 1):
+        sub_root = shared_root / f"run_{mod_idx}"
+        monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(sub_root))
+        new_cfg = scp.build_shared_chatgpt_accounts_config()
+        monkeypatch.setattr(cgw, "ACCOUNTS_CONFIG", new_cfg)
+        cgw._STATUS_CACHE["data"] = None
+        cgw._STATUS_CACHE["ts"] = 0.0
+        cgw._LAST_VERIFIED_LOGIN_BY_PORT.clear()
+        for aid in cgw.CHATGPT_ACC_IDS:
+            cgw._ACTIVE_JOBS_BY_ACC[aid] = {}
+            cgw._PENDING_PROJECTS_BY_ACC[aid] = set()
+            cgw._ACCOUNT_COOLDOWN_UNTIL[aid] = 0.0
+            scp.clear_manual_login_grace(aid)
+
+        # 1) Profile đã có file Cookies > 45KB nhưng .studio_account_info.json ghi logged_in=False -> KHÔNG được phép mở lại
+        p1 = Path(new_cfg["acc_1"]["profile_dir"])
+        (p1 / "Default" / "Network").mkdir(parents=True, exist_ok=True)
+        (p1 / "Default" / "Network" / "Cookies").write_bytes(b"X" * 60000)
+        scp.write_profile_saved_login_state(str(p1), logged_in=False, reason="Out truoc do")
+        assert cgw._profile_has_saved_chatgpt_login(str(p1)) is False
+
+        # Tạo acc_1 (đang tưởng còn đăng nhập ở file cũ nhưng thực chất đã out trên tab /c/...) & acc_2 (đăng nhập thật)
+        scp.write_profile_saved_login_state(str(p1), logged_in=True, user_email="old@out.com")
+        p2 = Path(new_cfg["acc_2"]["profile_dir"])
+        p2.mkdir(parents=True, exist_ok=True)
+        scp.write_profile_saved_login_state(str(p2), logged_in=True, user_email="live@ok.com")
+
+        open_ports = set()
+        closed_accs = []
+        port_to_acc = {v["port"]: k for k, v in new_cfg.items()}
+        logged_out_ports = {new_cfg["acc_1"]["port"]}
+
+        def _fake_cdp_get_tabs(port, timeout=1.2):
+            if port not in open_ports:
+                return None
+            # Cố tình gắn URL /c/ cũ để kiểm chứng không báo ảo logged_in=True khi phiên đã out!
+            return [{"id": f"tab_{port}_1", "url": "https://chatgpt.com/c/old-session-123", "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/page/1"}]
+
+        def _fake_eval_js(ws_url, expr, await_promise=False, timeout=4.0):
+            port = int(str(ws_url).split(":")[2].split("/")[0])
+            if port in logged_out_ports:
+                if "login_req" in expr:
+                    return {"blank": False, "wrong_proj": False, "ready": False, "login_req": True}
+                return {"logged_in": False, "definitive": True, "user": "Chưa đăng nhập ChatGPT (Hiện nút Log in)"}
+            if "login_req" in expr:
+                return {"blank": False, "wrong_proj": False, "ready": True, "login_req": False}
+            return {"logged_in": True, "definitive": True, "user": "live@ok.com", "plan": "plus"}
+
+        def _fake_popen(args, **kwargs):
+            for a in args:
+                if str(a).startswith("--remote-debugging-port="):
+                    open_ports.add(int(str(a).split("=")[1]))
+            class _DummyProc:
+                pid = 99991
+            return _DummyProc()
+
+        def _fake_close_instance(port, profile_dir, **kwargs):
+            aid = port_to_acc.get(int(port))
+            if aid:
+                closed_accs.append(aid)
+            open_ports.discard(int(port))
+            return {"ok": True, "port": int(port), "closed_gracefully": True, "killed_pids": []}
+
+        monkeypatch.setattr(cgw, "_cdp_get_tabs", _fake_cdp_get_tabs)
+        monkeypatch.setattr(cgw, "_cdp_eval_js", _fake_eval_js)
+        monkeypatch.setattr(cgw, "_install_chatgpt_tab_protection_js", lambda *_a, **_kw: None)
+        monkeypatch.setattr(cgw, "_set_single_port_cdp_window_bounds", lambda *_a, **_kw: 1)
+        monkeypatch.setattr(cgw, "_get_pids_using_profile", lambda *_a, **_kw: [])
+        monkeypatch.setattr(cgw, "_move_chrome_windows_for_pids", lambda *_a, **_kw: 0)
+        monkeypatch.setattr(cgw, "find_chrome_executable", lambda: "chrome.exe")
+        monkeypatch.setattr(cgw.subprocess, "Popen", _fake_popen)
+        monkeypatch.setattr(scp, "close_chrome_browser_instance", _fake_close_instance)
+
+        # 2) ensure_all_saved_chatgpt_accounts_open mở thử các profile saved -> phát hiện acc_1 bị out dù có /c/ URL -> TẮT NGAY acc_1 & chỉ giữ acc_2!
+        logged = cgw.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+        assert logged == ["acc_2"], f"Kênh {mod_idx} kỳ vọng chỉ còn acc_2 đăng nhập thật, nhận được: {logged}"
+        assert "acc_1" in closed_accs, f"Kênh {mod_idx} phải tự tắt Chrome acc_1 khi bị out!"
+        assert new_cfg["acc_1"]["port"] not in open_ports
+        assert new_cfg["acc_2"]["port"] in open_ports
+        assert scp.read_profile_saved_login_state(str(p1)).get("logged_in") is False
+
+        # 3) select_best_available_account(preferred_acc_id="acc_1") KHÔNG được trả về nick bị out -> tự chuyển sang acc_2
+        picked = cgw.select_best_available_account(preferred_acc_id="acc_1", project_id="P_TEST")
+        assert picked == "acc_2"
+
+        # 4) Khi TẤT CẢ nick đều out -> KHÔNG mở thêm Chrome nào & báo lỗi rõ ràng thay vì mở web vứt đấy
+        logged_out_ports.add(new_cfg["acc_2"]["port"])
+        open_ports.clear()
+        closed_accs.clear()
+        scp.write_profile_saved_login_state(str(p2), logged_in=True, user_email="live@ok.com")
+        with pytest.raises(cgw.AccountRateLimitError) as exc_info:
+            cgw.select_best_available_account(preferred_acc_id="acc_2", project_id="P_ALL_OUT")
+        assert "Chưa đăng nhập" in str(exc_info.value) or "đã bị tự động đóng" in str(exc_info.value) or "đăng xuất" in str(exc_info.value)
+        assert new_cfg["acc_2"]["port"] not in open_ports
+        assert "acc_2" in closed_accs
+
+        # 5) Manual login grace: bấm nút mở đăng nhập thủ công -> check status với auto_close_logged_out=True KHÔNG tự tắt Chrome của user!
+        closed_accs.clear()
+        cgw.ensure_chrome_debug_browser_open(acc_id="acc_1", run_hidden=False, force_bring_to_front=True, manual_login=True)
+        assert new_cfg["acc_1"]["port"] in open_ports
+        st_manual = cgw.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True)["accounts"]["acc_1"]
+        assert st_manual["browser_open"] is True and st_manual["logged_in"] is False
+        assert "acc_1" not in closed_accs
+
+        # Khi HẾT grace đăng nhập thủ công (ví dụ mở tự động bị hết phiên) -> check status / sweep tự tắt Chrome ngay!
+        scp.clear_manual_login_grace("acc_1")
+        st_auto = cgw.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True)["accounts"]["acc_1"]
+        assert "acc_1" in closed_accs
+        assert st_auto["browser_open"] is False
+        assert new_cfg["acc_1"]["port"] not in open_ports
+
+        # 6) Nếu 1 nick đang tưởng còn đăng nhập ở session trước nhưng bất ngờ out đúng lúc mở tab -> open_session_tab() tắt ngay, không chờ 25s
+        scp.write_profile_saved_login_state(str(p1), logged_in=True, user_email="ok@test.com")
+        logged_out_ports.discard(new_cfg["acc_1"]["port"])
+        sess = cgw.ChatGPTWebSession(project_id="P_TAB_OUT", acc_id="acc_1")
+        logged_out_ports.add(new_cfg["acc_1"]["port"])  # Out đột ngột ngay trước lúc open_session_tab
+        closed_accs.clear()
+        t_start = time.time()
+        tab_ok = sess.open_session_tab(force_new_chat=True, lock_thinking_medium=False)
+        elapsed = time.time() - t_start
+        assert tab_ok is False and elapsed < 6.0
+        assert sess.logged_out_detected is True
+        assert "acc_1" in closed_accs
+        assert new_cfg["acc_1"]["port"] not in open_ports
+
+
+
