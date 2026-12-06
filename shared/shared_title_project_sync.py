@@ -600,6 +600,9 @@ def cdp_check_project_url_accessible(
     """
     deadline = time.time() + max(3.0, float(wait_sec))
     last_probe: Dict[str, Any] = {}
+    m_tok = re.search(r"/g/(g-p-[A-Za-z0-9_-]+)", nurl)
+    expected_tok = m_tok.group(1) if m_tok else ""
+    t_start = time.time()
     while time.time() < deadline:
         res = eval_js_fn(ws_url, probe_js, await_promise=False, timeout=3.5)
         if isinstance(res, dict):
@@ -620,8 +623,17 @@ def cdp_check_project_url_accessible(
                     "reason": rcode,
                     "href": href,
                 }
+            if res.get("ready") and expected_tok and expected_tok not in base_href and base_href.startswith("https://chatgpt.com") and (time.time() - t_start >= 1.6):
+                return {
+                    "accessible": False,
+                    "auth_expired": False,
+                    "not_found": True,
+                    "reason": f"PROJECT_REDIRECTED_AWAY:{base_href}",
+                    "href": href,
+                }
             if res.get("ready") and (res.get("hasComposer") or "/g/" in base_href):
-                return {"accessible": True, "auth_expired": False, "not_found": False, "reason": "OK", "href": href}
+                if not expected_tok or expected_tok in base_href:
+                    return {"accessible": True, "auth_expired": False, "not_found": False, "reason": "OK", "href": href}
         time.sleep(0.5)
 
     href = str(last_probe.get("href") or "")

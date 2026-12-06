@@ -19,6 +19,8 @@ from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from shared import shared_chatgpt_profiles as scp
+
 
 DEFAULT_ANTI_DUP_DIRECTIVE = (
     "[CHỈ THỊ BẮT BUỘC CHỐNG TRÙNG TRONG PROJECT]\n"
@@ -245,11 +247,88 @@ class CGProjectManager:
         proj["active_count"] = len(active_ids)
 
         cur_status = str(proj.get("status") or "OPEN").upper()
-        if cur_status != "ARCHIVED_MANUAL":
+        if cur_status not in ("ARCHIVED_MANUAL", "DEAD_ACCOUNT", "INACCESSIBLE"):
             proj["status"] = "FULL" if len(active_ids) >= max_items else "OPEN"
         return len(active_ids)
 
-    def sync_slot_statuses(self, ideas: Any = None) -> Dict[str, Any]:
+    def mark_project_dead(
+        self,
+        cg_project_id: str,
+        dead_status: str = "DEAD_ACCOUNT",
+        reason: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        """Đánh dấu 1 ChatGPT Project đã chết (Nick Out hoặc 404) để không bao giờ gán lại cho bài khác."""
+        pid = str(cg_project_id or "").strip()
+        if not pid:
+            return None
+        st_norm = str(dead_status or "DEAD_ACCOUNT").strip().upper()
+        if st_norm not in ("DEAD_ACCOUNT", "INACCESSIBLE", "ARCHIVED_MANUAL"):
+            st_norm = "DEAD_ACCOUNT"
+        with self._lock:
+            proj = self._state["projects"].get(pid)
+            self._state.setdefault("dead_projects", {})[pid] = {
+                "status": st_norm,
+                "reason": str(reason or ""),
+                "marked_at": time.time(),
+            }
+            if proj:
+                proj["status"] = st_norm
+                proj["dead_reason"] = str(reason or "")
+                proj["dead_at"] = time.time()
+                proj["updated_at"] = time.time()
+            self._save_registry_locked()
+            return copy.deepcopy(proj) if proj else {"cg_project_id": pid, "status": st_norm}
+
+    def restore_project_if_account_alive(self, cg_project_id: str) -> None:
+        """Khôi phục trạng thái OPEN/FULL nếu nick đã đăng nhập lại & verify Project mở được."""
+        pid = str(cg_project_id or "").strip()
+        if not pid:
+            return
+        cfg = self.get_workflow_config()
+        max_items = int(cfg.get("max_items_per_cg_project", 10))
+        with self._lock:
+            self._state.get("dead_projects", {}).pop(pid, None)
+            proj = self._state["projects"].get(pid)
+            if proj and str(proj.get("status") or "").upper() in ("DEAD_ACCOUNT", "INACCESSIBLE"):
+                proj["status"] = "OPEN"
+                proj.pop("dead_reason", None)
+                proj.pop("dead_at", None)
+                self._recompute_project_status_locked(proj, None, max_items)
+                self._save_registry_locked()
+
+    def unbind_idea_project(
+        self,
+        ma_id: str,
+        mark_project_dead: bool = False,
+        dead_status: str = "DEAD_ACCOUNT",
+        dead_reason: str = "",
+        ideas_map: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Optional[str]:
+        """Gỡ ràng buộc Project khỏi `ma_id` (giữ nguyên file Dàn ý), tùy chọn đánh dấu Project cũ đã chết."""
+        cfg = self.get_workflow_config()
+        max_items = int(cfg.get("max_items_per_cg_project", 10))
+        with self._lock:
+            old_b = self._state.get("idea_bindings", {}).pop(ma_id, None)
+            pid = str((old_b or {}).get("bound_cg_project_id") or "").strip()
+            for k_pid, proj in self._state["projects"].items():
+                if ma_id in (proj.get("assigned_ma_ids") or []):
+                    proj["assigned_ma_ids"] = [x for x in proj["assigned_ma_ids"] if x != ma_id]
+                    if ma_id not in (proj.get("freed_ma_ids") or []):
+                        proj.setdefault("freed_ma_ids", []).append(ma_id)
+                    if not pid:
+                        pid = k_pid
+                    self._recompute_project_status_locked(proj, ideas_map, max_items)
+            if pid and mark_project_dead:
+                self.mark_project_dead(pid, dead_status=dead_status, reason=dead_reason)
+            else:
+                self._save_registry_locked()
+            return pid or None
+
+    def sync_slot_statuses(
+        self,
+        ideas: Any = None,
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         """Đồng bộ số slot thực tế dựa trên danh sách ideas hiện tại (giải phóng slot bài bị loại trùng hoặc bị xóa)."""
         ideas_map: Optional[Dict[str, Dict[str, Any]]] = None
         if isinstance(ideas, list):
@@ -269,7 +348,7 @@ class CGProjectManager:
                     bacc = str(it.get("bound_acc_id") or "").strip()
                     if not pid and purl:
                         pid, purl = parse_chatgpt_project_url(purl)
-                    if pid and bacc:
+                    if pid and bacc and pid not in (self._state.get("dead_projects") or {}):
                         if ma_id not in self._state["idea_bindings"]:
                             self._state["idea_bindings"][ma_id] = {
                                 "bound_acc_id": bacc,
@@ -309,7 +388,7 @@ class CGProjectManager:
 
             if changed:
                 self._save_registry_locked()
-            return self.list_projects_summary(ideas=ideas_map)
+            return self.list_projects_summary(ideas=ideas_map, live_accounts_status=live_accounts_status)
 
     # ------------------------------------------------------------------
     # Manual & Auto Registration
@@ -617,6 +696,8 @@ class CGProjectManager:
         should_stop_cb: Optional[Callable[[], bool]] = None,
         rebalance_if_busy: bool = False,
         preferred_slot_fn: Optional[Callable[[str], int]] = None,
+        is_acc_usable_fn: Optional[Callable[[str], bool]] = None,
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Tuple[Dict[str, Any], bool]:
         """
         Cấp phát & khóa độc quyền 1 ChatGPT Project (Project-Only, < 10 bài sạch) để chạy Dàn ý/Kịch bản cho `ma_id`.
@@ -639,8 +720,39 @@ class CGProjectManager:
         acc_id = str(preferred_acc_id or "acc_1").strip()
         slot_idx = int(tab_slot) % max(1, tabs_per_acc)
 
-        # 1. Nếu `ma_id` đã có Project từ trước
+        # 1. Nếu `ma_id` đã có Project từ trước — kiểm tra trước xem Nick/Project cũ có bị Out hay hỏng không!
         existing_binding = self.get_bound_project(ma_id, idea=idea)
+        if existing_binding and existing_binding.get("bound_cg_project_id"):
+            pid = existing_binding["bound_cg_project_id"]
+            b_acc = str(existing_binding.get("bound_acc_id") or "").strip()
+            with self._lock:
+                old_p_obj = self._state["projects"].get(pid) or {}
+                old_st = str(old_p_obj.get("status") or "").upper()
+                is_dead_entry = pid in (self._state.get("dead_projects") or {})
+            health_chk = scp.evaluate_project_health(
+                b_acc,
+                project_status=old_st,
+                inaccessible_flag=(old_st == "INACCESSIBLE"),
+                inaccessible_reason=str(old_p_obj.get("dead_reason") or ""),
+                live_accounts_status=live_accounts_status,
+                treat_no_profile_as_dead=False,
+            )
+            acc_usable_ok = health_chk["usable"] and (
+                True if not callable(is_acc_usable_fn) else bool(is_acc_usable_fn(b_acc))
+            )
+            if is_dead_entry or not acc_usable_ok:
+                # Nick/Project cũ đã Out hoặc 404 -> TỰ GỠ link cũ, TUYỆT ĐỐI không gắn link cũ sang nick mới!
+                dead_st = "INACCESSIBLE" if old_st == "INACCESSIBLE" else "DEAD_ACCOUNT"
+                self.unbind_idea_project(
+                    ma_id,
+                    mark_project_dead=True,
+                    dead_status=dead_st,
+                    dead_reason=health_chk.get("reason") or f"Nick {b_acc} đã Out",
+                    ideas_map=ideas_map,
+                )
+                was_rebalanced = True
+                existing_binding = None
+
         if existing_binding and existing_binding.get("bound_cg_project_id"):
             pid = existing_binding["bound_cg_project_id"]
             if self.acquire_bound_project_lock_nonblocking(ma_id, pid):
@@ -802,7 +914,11 @@ class CGProjectManager:
     # ------------------------------------------------------------------
     # Reporting / UI Payload
     # ------------------------------------------------------------------
-    def list_projects_summary(self, ideas: Any = None) -> Dict[str, Any]:
+    def list_projects_summary(
+        self,
+        ideas: Any = None,
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
         ideas_map: Optional[Dict[str, Dict[str, Any]]] = None
         if isinstance(ideas, list):
             ideas_map = {str(it.get("ma_id")): it for it in ideas if isinstance(it, dict) and it.get("ma_id")}
@@ -812,6 +928,7 @@ class CGProjectManager:
         cfg = self.get_workflow_config()
         max_items = int(cfg.get("max_items_per_cg_project", 10))
         with self._lock:
+            dead_map = self._state.get("dead_projects") or {}
             projects_out: List[Dict[str, Any]] = []
             for pid, proj in self._state["projects"].items():
                 active_cnt = self._recompute_project_status_locked(proj, ideas_map, max_items)
@@ -819,21 +936,76 @@ class CGProjectManager:
                 item["max_items"] = max_items
                 item["active_count"] = active_cnt
                 item["in_use_by"] = self._in_use_projects.get(pid)
+                dead_rec = dead_map.get(pid) or {}
+                st_eff = str(dead_rec.get("status") or item.get("status") or "OPEN").upper()
+                h_info = scp.evaluate_project_health(
+                    str(item.get("acc_id") or ""),
+                    project_status=st_eff,
+                    inaccessible_flag=(st_eff == "INACCESSIBLE"),
+                    inaccessible_reason=str(item.get("dead_reason") or dead_rec.get("reason") or ""),
+                    live_accounts_status=live_accounts_status,
+                )
+                item["project_health"] = h_info["health"]
+                item["project_usable"] = bool(h_info["usable"])
+                item["project_health_label"] = h_info["label"]
+                item["project_health_reason"] = h_info["reason"]
                 projects_out.append(item)
 
             projects_out.sort(
                 key=lambda p: (
+                    0 if p.get("project_usable") else 1,
                     str(p.get("acc_id") or ""),
                     99 if p.get("tab_slot") is None else int(p.get("tab_slot")),
                     0 if p.get("status") == "OPEN" else 1,
                     float(p.get("created_at") or 0.0),
                 )
             )
+
+            dead_bound_ideas: List[Dict[str, Any]] = []
+            alive_bound_count = 0
+            if ideas_map:
+                by_pid = {p["cg_project_id"]: p for p in projects_out}
+                for mid, it in ideas_map.items():
+                    pid = str(it.get("bound_cg_project_id") or "").strip()
+                    bacc = str(it.get("bound_acc_id") or "").strip()
+                    if not pid:
+                        continue
+                    p_ref = by_pid.get(pid) or {}
+                    dead_rec = dead_map.get(pid) or {}
+                    st_eff = str(dead_rec.get("status") or p_ref.get("status") or "").upper()
+                    h_it = scp.evaluate_project_health(
+                        bacc,
+                        project_status=st_eff,
+                        inaccessible_flag=(st_eff == "INACCESSIBLE"),
+                        inaccessible_reason=str(p_ref.get("dead_reason") or dead_rec.get("reason") or ""),
+                        live_accounts_status=live_accounts_status,
+                    )
+                    if h_it["usable"]:
+                        alive_bound_count += 1
+                    else:
+                        dead_bound_ideas.append(
+                            {
+                                "ma_id": mid,
+                                "bound_acc_id": bacc,
+                                "bound_cg_project_id": pid,
+                                "bound_cg_project_url": str(it.get("bound_cg_project_url") or ""),
+                                "has_outline": bool(it.get("has_outline")),
+                                "has_script": bool(it.get("has_script")),
+                                "health": h_it["health"],
+                                "label": h_it["label"],
+                                "reason": h_it["reason"],
+                            }
+                        )
+
             return {
                 "config": cfg,
                 "projects": projects_out,
                 "total_projects": len(projects_out),
-                "open_projects": sum(1 for p in projects_out if p.get("status") == "OPEN"),
+                "open_projects": sum(1 for p in projects_out if p.get("status") == "OPEN" and p.get("project_usable")),
                 "full_projects": sum(1 for p in projects_out if p.get("status") == "FULL"),
+                "dead_projects": sum(1 for p in projects_out if not p.get("project_usable")),
+                "alive_bound_ideas": alive_bound_count,
+                "dead_bound_ideas": dead_bound_ideas,
+                "dead_bound_count": len(dead_bound_ideas),
                 "bindings_count": len(self._state.get("idea_bindings") or {}),
             }

@@ -1579,6 +1579,7 @@ class ChatGPTWebSession:
     ):
         self.project_id = project_id
         self.excluded_accs: set = set(exclude_accs or set())
+        req_acc = str(acc_id or "").strip()
         self.acc_id = select_best_available_account(acc_id, project_id=project_id, exclude_accs=self.excluded_accs)
         self.cfg = ACCOUNTS_CONFIG[self.acc_id]
         self.port = self.cfg["port"]
@@ -1586,10 +1587,40 @@ class ChatGPTWebSession:
         self.ws_url: Optional[str] = None
         self.resumed_existing_chat: bool = False
         self.logged_out_detected: bool = False
-        self.cg_project_url: Optional[str] = str(cg_project_url or "").strip() or None
+        self.project_inaccessible_detected: bool = False
+        self.project_inaccessible_reason: str = ""
+        self.project_invalidated_from_account: str = ""
+        self.old_dead_project_url: str = ""
+        self.on_project_account_switched: Optional[Callable[[str, str, str], Optional[str]]] = None
 
-    def set_project_url(self, cg_project_url: Optional[str]) -> None:
-        self.cg_project_url = str(cg_project_url or "").strip() or None
+        raw_purl = str(cg_project_url or "").strip() or None
+        if raw_purl and req_acc and self.acc_id != req_acc:
+            log_info(
+                f"[{project_id}] ⚠️ Nick {req_acc} không khả dụng (chuyển sang {self.acc_id}) -> GỠ bỏ link Project cũ {raw_purl}, cấm dùng chéo Nick!",
+                category="CHROME",
+                project_id=project_id,
+            )
+            self.project_invalidated_from_account = req_acc
+            self.old_dead_project_url = raw_purl
+            self.cg_project_url = None
+            self.cg_project_owner_acc = None
+        else:
+            self.cg_project_url = raw_purl
+            self.cg_project_owner_acc = self.acc_id if raw_purl else None
+
+    def set_project_url(self, cg_project_url: Optional[str], owner_acc: Optional[str] = None) -> None:
+        raw_purl = str(cg_project_url or "").strip() or None
+        eff_owner = str(owner_acc or "").strip()
+        if raw_purl and eff_owner and eff_owner != self.acc_id:
+            self.old_dead_project_url = raw_purl
+            self.project_invalidated_from_account = eff_owner
+            self.cg_project_url = None
+            self.cg_project_owner_acc = None
+            return
+        self.cg_project_url = raw_purl
+        self.cg_project_owner_acc = self.acc_id if raw_purl else None
+        self.project_inaccessible_detected = False
+        self.project_inaccessible_reason = ""
 
     def _get_target_home_url(self) -> str:
         return _project_guard_url(self.cg_project_url) if self.cg_project_url else CHATGPT_GUARD_URL
@@ -1671,9 +1702,11 @@ class ChatGPTWebSession:
 
     def switch_to_another_account(self, extra_exclude: Optional[set] = None) -> bool:
         """
-        Đóng tab hiện tại trên tài khoản vừa bị Limit/Lỗi và chuyển ngay phiên làm việc sang tài khoản (nick) khác đang rảnh.
+        Đóng tab hiện tại trên tài khoản vừa bị Limit/Out và chuyển phiên sang nick khác.
+        KHÓA CỨNG: Xóa ngay `cg_project_url` của nick cũ để KHÔNG BAO GIỜ mở link Project riêng của nick cũ trên nick mới!
         """
         old_acc = self.acc_id
+        old_url = self.cg_project_url
         try:
             self.close_session_tab(keep_open=False)
         except Exception:
@@ -1692,6 +1725,23 @@ class ChatGPTWebSession:
         self.tab_id = None
         self.ws_url = None
         self.resumed_existing_chat = False
+        if old_url and new_acc != old_acc:
+            self.old_dead_project_url = old_url
+            self.project_invalidated_from_account = old_acc
+            self.cg_project_url = None
+            self.cg_project_owner_acc = None
+            log_info(
+                f"[{self.project_id}] 🔒 Đã GỠ link Project cũ của {old_acc} ({old_url}) khi chuyển sang {self.cfg['label']}!",
+                category="CHROME",
+                project_id=self.project_id,
+            )
+            if callable(self.on_project_account_switched):
+                try:
+                    new_purl = self.on_project_account_switched(old_acc, new_acc, old_url)
+                    if new_purl:
+                        self.set_project_url(new_purl)
+                except Exception:
+                    pass
         log_info(
             f"[{self.project_id}] 🔀 Đã chuyển phiên từ {ACCOUNTS_CONFIG.get(old_acc, {}).get('label', old_acc)} "
             f"sang {self.cfg['label']} (Cổng {self.port})!",
@@ -1704,9 +1754,19 @@ class ChatGPTWebSession:
         """
         Cấp phát 1 Tab độc lập 100% cho `self.project_id` trên trình duyệt của `self.acc_id`.
         Tự động kiểm tra tình trạng đăng nhập; nếu phát hiện Chrome bị đăng xuất khỏi ChatGPT
-        thì tự động tắt Chrome ngay thay vì chờ rồi bỏ mặc cửa sổ trên màn hình.
+        thì tự động tắt Chrome ngay, và nếu `cg_project_url` thuộc nick khác / báo 404 thì chặn ngay lập tức.
         """
         self.logged_out_detected = False
+        self.project_inaccessible_detected = False
+        self.project_inaccessible_reason = ""
+        if self.cg_project_url and self.cg_project_owner_acc and self.cg_project_owner_acc != self.acc_id:
+            self.old_dead_project_url = self.cg_project_url
+            self.project_invalidated_from_account = self.cg_project_owner_acc
+            self.cg_project_url = None
+            self.cg_project_owner_acc = None
+            self.project_inaccessible_detected = True
+            self.project_inaccessible_reason = "PROJECT_CROSS_ACCOUNT_BLOCKED"
+            return False
         with _STATE_LOCK:
             is_hidden = _CHROME_HIDDEN_STATE.get(self.acc_id, False)
 
@@ -1897,11 +1957,16 @@ class ChatGPTWebSession:
                     const fm = visBox ? visBox.closest('form') : null;
                     const addBtn = fm ? fm.querySelector('button[aria-label="Add files and more"]') : null;
                     const boxHydrated = Boolean(visBox && (!addBtn || !addBtn.disabled));
+                    const bodyHead = String((document.body && document.body.innerText) || '').slice(0, 1000);
                     return {{
                         blank: false,
                         wrong_proj: wrongProj,
                         ready: Boolean(!wrongProj && boxHydrated),
-                        login_req: false
+                        login_req: false,
+                        path: path,
+                        doc_ready: document.readyState === 'complete',
+                        box_hydrated: boxHydrated,
+                        body_head: bodyHead
                     }};
                 }})()
                 """,
@@ -1925,6 +1990,26 @@ class ChatGPTWebSession:
                     if not remaining_jobs and not scp.is_manual_login_grace_active(self.acc_id):
                         close_account_chrome(self.acc_id, reason="Mở Tab gặp trang Login ChatGPT")
                     return False
+                if pid_tok:
+                    b_head = str(st.get("body_head") or "")
+                    matched_err, err_code = stps.is_account_or_project_expiry_error(b_head)
+                    redirected_home = bool(
+                        st.get("doc_ready")
+                        and st.get("box_hydrated")
+                        and pid_tok not in str(st.get("path") or "")
+                        and tick >= 4
+                    )
+                    if (matched_err and err_code == "PROJECT_INACCESSIBLE") or redirected_home:
+                        self.project_inaccessible_detected = True
+                        self.project_inaccessible_reason = err_code if matched_err else "PROJECT_REDIRECTED_HOME"
+                        self.old_dead_project_url = str(self.cg_project_url or "")
+                        self.cg_project_url = None
+                        self.cg_project_owner_acc = None
+                        try:
+                            self.close_session_tab(keep_open=False)
+                        except Exception:
+                            pass
+                        return False
                 if st.get("ready"):
                     time.sleep(0.4)
                     if lock_thinking_medium:
@@ -2371,7 +2456,19 @@ class ChatGPTWebSession:
             timeout_sec = int(timeout)
         if not self.ws_url:
             opened_ok = self.open_session_tab()
-            if not opened_ok and self.logged_out_detected:
+            if not opened_ok and getattr(self, "project_inaccessible_detected", False) and callable(getattr(self, "on_project_account_switched", None)):
+                try:
+                    new_purl = self.on_project_account_switched(
+                        self.acc_id,
+                        self.acc_id,
+                        getattr(self, "old_dead_project_url", ""),
+                    )
+                    if new_purl:
+                        self.set_project_url(new_purl)
+                        opened_ok = self.open_session_tab(force_new_chat=True)
+                except Exception:
+                    pass
+            if not opened_ok and (self.logged_out_detected or getattr(self, "project_inaccessible_detected", False)):
                 for _sw in range(len(CHATGPT_ACC_IDS)):
                     try:
                         if self.switch_to_another_account():

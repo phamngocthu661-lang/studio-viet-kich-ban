@@ -28,6 +28,7 @@ if str(ROOT_DIR_DEFAULT) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR_DEFAULT))
 
 from shared.shared_license import UnifiedLicenseManager, get_channel_metadata, normalize_channel_key
+from shared import shared_chatgpt_profiles as scp
 from shared import shared_video_distribution as svd
 from shared.shared_ota import (
     apply_github_update as ota_apply_github_update,
@@ -547,6 +548,13 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         archived: bool = True
         ma_id: Optional[str] = None
 
+    class ProjectHealthCheckReq(BaseModel):
+        verify_urls: bool = False
+        auto_clean: bool = False
+
+    class ProjectCleanupDeadReq(BaseModel):
+        ma_ids: Optional[List[str]] = None
+
     class DistChannelItemReq(BaseModel):
         target_id: Optional[str] = None
         name: str
@@ -777,11 +785,21 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
                 pass
         ideas = adas.load_saved_ideas()
         try:
-            adas.cg_project_manager.sync_slot_statuses(ideas)
+            live_st = (ctx["cgweb"].check_all_web_accounts_status(force_refresh=False) or {}).get("accounts", {})
+        except Exception:
+            live_st = {}
+        try:
+            adas.cg_project_manager.sync_slot_statuses(ideas, live_accounts_status=live_st)
+        except TypeError:
+            try:
+                adas.cg_project_manager.sync_slot_statuses(ideas)
+            except Exception:
+                pass
         except Exception:
             pass
+        enriched_src = scp.enrich_ideas_with_project_health(ideas, adas.cg_project_manager, live_accounts_status=live_st)
         enriched: List[Dict[str, Any]] = []
-        for it in ideas:
+        for it in enriched_src:
             row = dict(it)
             mid = str(row.get("ma_id") or "").strip()
             if mid and not row.get("project_dir"):
@@ -1093,9 +1111,42 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
     @app.get("/api/projects/list")
     def api_projects_list(channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
         ctx = _resolve_ctx(channel, x_studio_channel)
+        try:
+            live_st = (ctx["cgweb"].check_all_web_accounts_status(force_refresh=False) or {}).get("accounts", {})
+        except Exception:
+            live_st = {}
         if ctx["channel_key"] == "padre_mx":
-            return ctx["adas_engine"].cg_project_manager.list_all_slots()
-        return {"ok": True, **ctx["adas_engine"].get_cg_projects_summary()}
+            return ctx["adas_engine"].cg_project_manager.list_all_slots(
+                ideas=ctx["adas_engine"].load_saved_ideas(),
+                live_accounts_status=live_st,
+            )
+        return {"ok": True, **ctx["adas_engine"].get_cg_projects_summary(live_accounts_status=live_st)}
+
+    @app.post("/api/projects/check-health")
+    def api_projects_check_health(
+        req: Optional[ProjectHealthCheckReq] = Body(default=None),
+        channel: Optional[str] = None,
+        x_studio_channel: Optional[str] = Header(None),
+    ):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        _require_channel_license(ctx["channel_key"])
+        r = req or ProjectHealthCheckReq()
+        return scp.check_channel_projects_health(
+            ctx,
+            verify_urls=bool(r.verify_urls),
+            auto_clean=bool(r.auto_clean),
+        )
+
+    @app.post("/api/projects/cleanup-dead")
+    def api_projects_cleanup_dead(
+        req: Optional[ProjectCleanupDeadReq] = Body(default=None),
+        channel: Optional[str] = None,
+        x_studio_channel: Optional[str] = Header(None),
+    ):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        _require_channel_license(ctx["channel_key"])
+        r = req or ProjectCleanupDeadReq()
+        return scp.cleanup_channel_dead_project_bindings(ctx, ma_ids=r.ma_ids)
 
     @app.post("/api/projects/add-manual")
     def api_projects_add_manual(req: ManualProjectReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):

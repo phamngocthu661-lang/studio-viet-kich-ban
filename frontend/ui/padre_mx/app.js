@@ -252,8 +252,11 @@
       const stepLine = it.current_step
         ? `<div style="font-size:11px; color:${isRun ? "#7dd3fc" : (it.has_outline && !it.has_script ? "#6ee7b7" : "var(--muted)")}; margin-top:2px;">${escapeHtml(it.current_step)}</div>`
         : "";
+      const projDead = it.bound_cg_project_id && (it.bound_project_health === "DEAD_ACCOUNT" || it.bound_project_health === "INACCESSIBLE" || it.bound_project_usable === false);
       const projBadge = it.bound_cg_project_id
-        ? `<div style="margin-top:3px;"><a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill ok" style="text-decoration:none; font-size:11px;" title="Project riêng: ${escapeHtml(it.bound_cg_project_id)}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a></div>`
+        ? (projDead
+            ? `<div style="margin-top:3px;"><span class="pill bad" style="font-size:11px;" title="${escapeHtml(it.bound_project_health_reason || "Nick đã Out")}">⚠️ ${escapeHtml(it.bound_acc_id || "")} (${escapeHtml(it.bound_project_health === "INACCESSIBLE" ? "404" : "Nick Out")})</span> <button onclick="window.StudioProjectHealthUI && window.StudioProjectHealthUI.cleanupSingle('${escapeHtml(mid)}')" title="Gỡ link Project cũ khỏi mã này để viết tiếp trên Nick mới" type="button" style="padding:1px 6px; font-size:11px;">🧹 Gỡ</button></div>`
+            : `<div style="margin-top:3px;"><a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill ok" style="text-decoration:none; font-size:11px;" title="${escapeHtml(it.bound_project_health_reason || ("Project riêng: " + (it.bound_cg_project_id || "")))}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a></div>`)
         : "";
       const distBadge = it.assigned_channel_name
         ? `<div style="margin-top:3px;"><span class="pill ok" style="font-size:11px;" title="Đã phân bổ ${escapeHtml(it.assigned_group_label || "")} lúc ${escapeHtml(it.assigned_at || "")}">📺 ${escapeHtml(it.assigned_channel_name)}</span></div>`
@@ -1375,6 +1378,13 @@
       },
       onViewOutlineReport: () => setActiveClusterFilter("outline_report"),
       onAfterDistributionChange: () => { refreshIdeas(); refreshCluster(); },
+    });
+  }
+  if (window.StudioProjectHealthUI) {
+    window.StudioProjectHealthUI.init({
+      hostId: "cg-health-panel-host",
+      showProjectList: true,
+      onChanged: () => { refreshIdeas(); refreshAccounts(); },
     });
   }
   loadWfConfig();

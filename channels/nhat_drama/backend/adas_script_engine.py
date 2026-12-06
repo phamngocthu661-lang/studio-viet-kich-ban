@@ -29,6 +29,7 @@ from .chatgpt_web_client import (
     CHATGPT_ACC_IDS,
 )
 from .cg_project_manager import CGProjectManager, parse_chatgpt_project_url
+from shared import shared_chatgpt_profiles as scp
 from .project_cleanup import (
     read_video_done_marker,
     write_video_done_marker,
@@ -3561,8 +3562,11 @@ class ADASScriptEngine:
     def save_project_workflow_config(self, updates: Dict[str, Any]) -> Dict[str, Any]:
         return self.cg_project_manager.save_workflow_config(updates)
 
-    def get_cg_projects_summary(self) -> Dict[str, Any]:
-        return self.cg_project_manager.sync_slot_statuses(self.load_saved_ideas())
+    def get_cg_projects_summary(self, live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+        return self.cg_project_manager.sync_slot_statuses(
+            self.load_saved_ideas(),
+            live_accounts_status=live_accounts_status,
+        )
 
     def register_manual_cg_project(
         self,
@@ -5635,6 +5639,47 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 )
                 existing_binding = self.cg_project_manager.get_bound_project(ma_id, idea=idea)
                 existing_acquired = False
+                rebound_from_dead = False
+                idea_for_bind = dict(idea) if isinstance(idea, dict) else {}
+                if existing_binding and existing_binding.get("bound_cg_project_id"):
+                    b_acc_chk = str(existing_binding.get("bound_acc_id") or "").strip()
+                    b_pid_chk = str(existing_binding.get("bound_cg_project_id") or "").strip()
+                    with self.cg_project_manager._lock:
+                        p_reg = self.cg_project_manager._state["projects"].get(b_pid_chk) or {}
+                        p_st_up = str(p_reg.get("status") or "").upper()
+                        p_dead_reg = b_pid_chk in (self.cg_project_manager._state.get("dead_projects") or {})
+                    h_old = scp.evaluate_project_health(
+                        b_acc_chk,
+                        project_status=p_st_up,
+                        inaccessible_flag=(p_st_up == "INACCESSIBLE"),
+                        inaccessible_reason=str(p_reg.get("dead_reason") or ""),
+                        treat_no_profile_as_dead=False,
+                    )
+                    pref_switched_away = bool(
+                        preferred_acc_id
+                        and str(preferred_acc_id).strip() != b_acc_chk
+                        and (not h_old["usable"] or is_account_in_cooldown(b_acc_chk)[0])
+                    )
+                    excluded_old = bool(exclude_accs and b_acc_chk in exclude_accs)
+                    if p_dead_reg or (not h_old["usable"]) or pref_switched_away or excluded_old:
+                        dead_st = "INACCESSIBLE" if p_st_up == "INACCESSIBLE" else "DEAD_ACCOUNT"
+                        self.cg_project_manager.unbind_idea_project(
+                            ma_id,
+                            mark_project_dead=bool(p_dead_reg or not h_old["usable"]),
+                            dead_status=dead_st,
+                            dead_reason=h_old.get("reason") or f"Nick {b_acc_chk} không khả dụng",
+                        )
+                        self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
+                        for _bk in scp.clear_idea_project_binding_fields():
+                            idea_for_bind.pop(_bk, None)
+                        log_info(
+                            "SCRIPT",
+                            f"[{ma_id}] 🧹 Nick/Project cũ ({b_acc_chk} · {b_pid_chk}) đã Out/hỏng -> gỡ link cũ, tự chuyển sang Nick còn sống để viết tiếp từ Dàn Ý!",
+                            project_id=ma_id,
+                        )
+                        existing_binding = None
+                        rebound_from_dead = True
+
                 if existing_binding and existing_binding.get("bound_cg_project_id"):
                     bound_acc_locked = str(existing_binding["bound_acc_id"])
                     bound_cg_project_id = str(existing_binding["bound_cg_project_id"])
@@ -5745,9 +5790,9 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         tab_slot=allocated_tab_slot,
                         create_project_fn=_create_project_via_browser,
                         ideas=self.load_saved_ideas(),
-                        idea=idea,
+                        idea=idea_for_bind,
                         should_stop_cb=lambda: self.should_stop,
-                        rebalance_if_busy=can_rebalance_project,
+                        rebalance_if_busy=(can_rebalance_project or rebound_from_dead),
                         preferred_slot_fn=_reselect_acc_tab_slot,
                     )
                     if not lock_acquired:
@@ -5779,6 +5824,67 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             cg_project_url=bound_cg_project_url,
                         )
                     provider_label = f"ChatGPT Project-Only ({bound_project_name})"
+
+                if hasattr(session, "on_project_account_switched"):
+                    def _on_jp_proj_switch(old_acc: str, new_acc: str, dead_url: str) -> Optional[str]:
+                        nonlocal bound_acc_locked, bound_cg_project_id, bound_cg_project_url, bound_project_name, allocated_tab_slot, allocated_slot_acc, provider_label
+                        old_p = bound_cg_project_id
+                        if old_p:
+                            self.cg_project_manager.release_project_lock(old_p, ma_id)
+                            self.cg_project_manager.unbind_idea_project(
+                                ma_id,
+                                mark_project_dead=True,
+                                dead_status=("INACCESSIBLE" if old_acc == new_acc else "DEAD_ACCOUNT"),
+                                dead_reason=f"Nick {old_acc} đã Out hoặc Project {dead_url} không mở được",
+                            )
+                        self._release_acc_tab_slot(allocated_slot_acc, allocated_tab_slot)
+                        self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
+                        allocated_tab_slot = self._acquire_acc_tab_slot(new_acc)
+                        allocated_slot_acc = new_acc
+
+                        def _create_sw(c_acc: str, t_sl: int, p_name: str) -> Dict[str, Any]:
+                            ts = ChatGPTWebSession(project_id=ma_id, acc_id=c_acc, exclude_accs=exclude_accs)
+                            try:
+                                if not ts.open_session_tab(force_new_chat=True, lock_thinking_medium=False):
+                                    raise RuntimeError(f"Không mở được khung chat trên {ts.cfg['label']}")
+                                return ts.create_project_only_on_chatgpt(
+                                    project_name=p_name,
+                                    should_stop_cb=lambda: self.should_stop,
+                                )
+                            finally:
+                                try:
+                                    ts.close_session_tab(keep_open=False)
+                                except Exception:
+                                    pass
+
+                        new_b, ok_sw = self.cg_project_manager.acquire_project_for_outline(
+                            ma_id=ma_id,
+                            preferred_acc_id=new_acc,
+                            tab_slot=allocated_tab_slot,
+                            create_project_fn=_create_sw,
+                            ideas=self.load_saved_ideas(),
+                            idea={},
+                            should_stop_cb=lambda: self.should_stop,
+                            rebalance_if_busy=True,
+                        )
+                        if ok_sw and new_b.get("bound_cg_project_url"):
+                            bound_acc_locked = str(new_b["bound_acc_id"])
+                            bound_cg_project_id = str(new_b["bound_cg_project_id"])
+                            bound_cg_project_url = str(new_b["bound_cg_project_url"])
+                            bound_project_name = str(new_b.get("bound_project_name") or bound_cg_project_id)
+                            provider_label = f"ChatGPT Project-Only ({bound_project_name})"
+                            self._update_idea_record(
+                                ma_id,
+                                bound_acc_id=bound_acc_locked,
+                                bound_cg_project_id=bound_cg_project_id,
+                                bound_cg_project_url=bound_cg_project_url,
+                                bound_tab_slot=new_b.get("bound_tab_slot"),
+                                bound_project_name=bound_project_name,
+                            )
+                            return bound_cg_project_url
+                        return None
+
+                    session.on_project_account_switched = _on_jp_proj_switch
             else:
                 session = ChatGPTWebSession(project_id=ma_id, acc_id=preferred_acc_id, exclude_accs=exclude_accs)
                 provider_label = "ChatGPT Web (Medium)"
@@ -5803,15 +5909,117 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
             )
 
             if not tab_already_open and not session.open_session_tab():
-                if use_gemini_for_script:
-                    raise RuntimeError(
-                        f"Không mở được khung chat Gemini 4 Pro trên {session.cfg['label']} (Cổng {session.port}). "
-                        f"Hãy bấm nút '✨ Mở Gemini ({session.cfg['label']})' trên thanh điều khiển để đăng nhập tài khoản Google Gemini Pro!"
+                if (
+                    project_only_active
+                    and (getattr(session, "logged_out_detected", False) or getattr(session, "project_inaccessible_detected", False))
+                ):
+                    # Phát hiện thực tế ngay khi mở Chrome/Tab là Nick cũ vừa Out hoặc Project cũ báo 404 ->
+                    # Gỡ sạch Project chết & chuyển ngay sang Nick còn sống + Project MỚI (0 dùng lại link cũ)!
+                    old_b_pid = bound_cg_project_id
+                    old_b_acc = bound_acc_locked or getattr(session, "acc_id", "")
+                    is_404 = bool(getattr(session, "project_inaccessible_detected", False))
+                    dead_reason_live = (
+                        getattr(session, "project_inaccessible_reason", "")
+                        or ("Project cũ 404/không mở được" if is_404 else f"Nick {old_b_acc} vừa bị đăng xuất")
                     )
-                raise RuntimeError(
-                    f"Không mở được khung chat trên {session.cfg['label']} (Cổng {session.port}). "
-                    f"Hãy bấm mở {session.cfg['label']} trên thanh điều khiển để đăng nhập ChatGPT!"
-                )
+                    if old_b_pid:
+                        self.cg_project_manager.release_project_lock(old_b_pid, ma_id)
+                        self.cg_project_manager.unbind_idea_project(
+                            ma_id,
+                            mark_project_dead=True,
+                            dead_status=("INACCESSIBLE" if is_404 else "DEAD_ACCOUNT"),
+                            dead_reason=dead_reason_live,
+                        )
+                    self._release_acc_tab_slot(allocated_slot_acc, allocated_tab_slot)
+                    self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
+                    for _bk in scp.clear_idea_project_binding_fields():
+                        if isinstance(idea, dict):
+                            idea.pop(_bk, None)
+
+                    ex_live = set(exclude_accs or set())
+                    if getattr(session, "logged_out_detected", False) and old_b_acc:
+                        ex_live.add(old_b_acc)
+                    if getattr(session, "project_inaccessible_detected", False) and not getattr(session, "logged_out_detected", False):
+                        new_live_acc = old_b_acc or select_best_available_account(preferred_acc_id, project_id=ma_id, exclude_accs=ex_live)
+                    else:
+                        new_live_acc = select_best_available_account(None, project_id=ma_id, exclude_accs=ex_live)
+
+                    allocated_tab_slot = self._acquire_acc_tab_slot(new_live_acc)
+                    allocated_slot_acc = new_live_acc
+                    created_live_box: Dict[str, Any] = {"session": None}
+
+                    def _create_live_proj_recover(acc: str, slot: int, proj_name_arg: str) -> Dict[str, Any]:
+                        s = ChatGPTWebSession(project_id=ma_id, acc_id=acc, exclude_accs=ex_live)
+                        if not s.open_session_tab(force_new_chat=True, lock_thinking_medium=False):
+                            raise RuntimeError(f"Không mở được khung chat trên {s.cfg['label']} để tạo Project mới.")
+                        res_p = s.create_project_only_on_chatgpt(
+                            project_name=proj_name_arg,
+                            should_stop_cb=lambda: self.should_stop,
+                        )
+                        created_live_box["session"] = s
+                        return res_p
+
+                    def _reselect_live_slot(acc: str) -> int:
+                        nonlocal allocated_tab_slot, allocated_slot_acc
+                        self._release_acc_tab_slot(allocated_slot_acc, allocated_tab_slot)
+                        new_sl = self._acquire_acc_tab_slot(acc)
+                        allocated_slot_acc = acc
+                        allocated_tab_slot = new_sl
+                        return new_sl
+
+                    new_binding, ok_lk = self.cg_project_manager.acquire_project_for_outline(
+                        ma_id=ma_id,
+                        preferred_acc_id=new_live_acc,
+                        tab_slot=allocated_tab_slot,
+                        create_project_fn=_create_live_proj_recover,
+                        ideas=self.load_saved_ideas(),
+                        idea={},
+                        should_stop_cb=lambda: self.should_stop,
+                        rebalance_if_busy=True,
+                        preferred_slot_fn=_reselect_live_slot,
+                    )
+                    if not ok_lk:
+                        raise RuntimeError("Đã dừng khi khôi phục sang Project mới.")
+                    bound_acc_locked = str(new_binding["bound_acc_id"])
+                    bound_cg_project_id = str(new_binding["bound_cg_project_id"])
+                    bound_cg_project_url = str(new_binding["bound_cg_project_url"])
+                    bound_project_name = str(new_binding.get("bound_project_name") or bound_cg_project_id)
+                    self._update_idea_record(
+                        ma_id,
+                        bound_acc_id=bound_acc_locked,
+                        bound_cg_project_id=bound_cg_project_id,
+                        bound_cg_project_url=bound_cg_project_url,
+                        bound_tab_slot=new_binding.get("bound_tab_slot"),
+                        bound_project_name=bound_project_name,
+                    )
+                    log_info(
+                        "SCRIPT",
+                        f"[{ma_id}] ✅ Đã tự chuyển từ Project hỏng ({old_b_acc}/{old_b_pid}) sang Project mới '{bound_project_name}' trên {bound_acc_locked}!",
+                        project_id=ma_id,
+                    )
+                    if created_live_box["session"] is not None:
+                        session = created_live_box["session"]
+                        session.set_project_url(bound_cg_project_url)
+                        tab_already_open = True
+                    else:
+                        session = ChatGPTWebSession(
+                            project_id=ma_id,
+                            acc_id=bound_acc_locked,
+                            exclude_accs=ex_live,
+                            cg_project_url=bound_cg_project_url,
+                        )
+                        tab_already_open = session.open_session_tab(force_new_chat=True)
+                    provider_label = f"ChatGPT Project-Only ({bound_project_name})"
+                if not tab_already_open:
+                    if use_gemini_for_script:
+                        raise RuntimeError(
+                            f"Không mở được khung chat Gemini 4 Pro trên {session.cfg['label']} (Cổng {session.port}). "
+                            f"Hãy bấm nút '✨ Mở Gemini ({session.cfg['label']})' trên thanh điều khiển để đăng nhập tài khoản Google Gemini Pro!"
+                        )
+                    raise RuntimeError(
+                        f"Không mở được khung chat trên {session.cfg['label']} (Cổng {session.port}). "
+                        f"Hãy bấm mở {session.cfg['label']} trên thanh điều khiển để đăng nhập ChatGPT!"
+                    )
 
             # ------------------------------------------------------------------
             # ĐOẠN CHAT #1 (STEP 2): IDEA / TITLE / THUMBNAIL 6 DÒNG (BỎ QUA KHI BẬT PROJECT-ONLY)

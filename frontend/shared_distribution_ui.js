@@ -641,4 +641,151 @@
       }, 120);
     },
   };
+
+  // -------------------- Shared ChatGPT Project Health UI (2 kênh) --------------------
+  let _phHostEl = null;
+  let _phOpts = {};
+  let _phData = null;
+  let _phLastMsg = "";
+
+  function _renderProjectHealthWidget() {
+    if (!_phHostEl) return;
+    const d = _phData || {};
+    const projs = Array.isArray(d.projects) ? d.projects : (Array.isArray(d.slots) ? d.slots : []);
+    const deadProjs = projs.filter((p) => p && p.project_usable === false);
+    const aliveProjs = projs.filter((p) => p && p.project_usable !== false);
+    const deadIdeas = Array.isArray(d.dead_bound_ideas) ? d.dead_bound_ideas : [];
+    const aliveIdeasCnt = Number(d.alive_bound_ideas ?? 0);
+    const deadIdeasCnt = Number(d.dead_bound_count ?? deadIdeas.length);
+
+    let listHtml = "";
+    if (_phOpts.showProjectList) {
+      if (!projs.length) {
+        listHtml = '<div style="font-size:11.5px; color:#94a3b8; margin-top:6px;">Chưa có ChatGPT Project nào được tạo. Khi chạy Dàn ý hệ thống sẽ tự tạo tối đa 3 Project-only / nick.</div>';
+      } else {
+        listHtml = `
+          <div style="max-height:150px; overflow-y:auto; margin-top:6px; border-top:1px solid #28354d; padding-top:4px;">
+            ${projs
+              .map((p) => {
+                const isAlive = p.project_usable !== false;
+                const hPillCls = isAlive ? "sd-pill-ok" : "sd-pill-bad";
+                const hLbl = p.project_health_label || (isAlive ? `🟢 ${p.acc_id} còn sống` : `🔴 ${p.acc_id} đã Out`);
+                const tabNum = p.tab_slot !== null && p.tab_slot !== undefined ? Number(p.tab_slot) + 1 : (p.tab_index !== undefined ? Number(p.tab_index) + 1 : 1);
+                const cnt = p.active_count ?? p.active_items_count ?? 0;
+                const mx = p.max_items || 10;
+                const pUrl = p.project_url || p.cg_project_url || "#";
+                return `
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:4px 0; border-bottom:1px solid #1e293b; font-size:12px;">
+                    <div style="min-width:0;">
+                      <span class="sd-pill sd-pill-blue">${esc(p.acc_id || "")} · Tab ${tabNum}</span>
+                      <strong style="color:#f1f5f9;">${esc(p.name || p.cg_project_id || "")}</strong>
+                      <span class="sd-pill">${cnt}/${mx} bài</span>
+                      <span class="sd-pill ${hPillCls}" title="${esc(p.project_health_reason || "")}">${esc(hLbl)}</span>
+                    </div>
+                    <div style="flex-shrink:0;">
+                      <a class="sd-btn" href="${esc(pUrl)}" target="_blank" style="text-decoration:none;">Mở</a>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `;
+      }
+    }
+
+    const deadIdeaBanner = deadIdeasCnt > 0
+      ? `<div style="margin-top:6px; padding:6px 9px; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.35); color:#fecaca; font-size:11.5px;">
+           ⚠️ Phát hiện <strong>${deadIdeasCnt} Dàn Ý</strong> đang gắn với Nick/Project đã Out (${esc(deadIdeas.slice(0, 6).map((x) => `${x.ma_id}:${x.bound_acc_id}`).join(", "))}${deadIdeas.length > 6 ? "..." : ""}). Hãy bấm <strong>🧹 Gỡ Link Project Đã Out</strong> (hoặc bấm Viết KB để tự tạo Project mới trên Nick đang sống).
+         </div>`
+      : "";
+
+    _phHostEl.innerHTML = `
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px;">
+          <strong style="font-size:12.5px; color:#f8fafc;">🩺 Sức Khỏe Project &amp; Dàn Ý:</strong>
+          <span class="sd-pill sd-pill-ok" title="Project thuộc Nick còn đăng nhập dùng tiếp được">🟢 ${aliveProjs.length} Project sống</span>
+          <span class="sd-pill ${deadProjs.length ? "sd-pill-bad" : ""}" title="Project thuộc Nick đã Out hoặc lỗi 404">🔴 ${deadProjs.length} Project chết/Out</span>
+          <span class="sd-pill sd-pill-blue" title="Dàn ý đang gắn Project dùng tiếp được">🧩 ${aliveIdeasCnt} DY còn link</span>
+          ${deadIdeasCnt ? `<span class="sd-pill sd-pill-bad">⚠️ ${deadIdeasCnt} DY dính Nick Out</span>` : `<span class="sd-pill sd-pill-ok">✅ 0 DY lỗi link</span>`}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+          <label style="font-size:11.5px; display:inline-flex; align-items:center; gap:4px; cursor:pointer; color:#cbd5e1;" title="Mở kiểm tra trực tiếp từng link Project trên Chrome đang đăng nhập để phát hiện link 404/đã xóa">
+            <input type="checkbox" id="ph-chk-deep-urls" /> Check sâu link 404
+          </label>
+          <button type="button" class="sd-btn sd-btn-blue" id="ph-btn-check-health">🩺 Check Sống/Chết</button>
+          <button type="button" class="sd-btn ${deadIdeasCnt ? "sd-btn-red" : ""}" id="ph-btn-cleanup-dead">🧹 Gỡ Link Nick Out (${deadIdeasCnt})</button>
+        </div>
+      </div>
+      ${_phLastMsg ? `<div style="margin-top:5px; font-size:11.5px; color:#93c5fd;">${esc(_phLastMsg)}</div>` : ""}
+      ${deadIdeaBanner}
+      ${listHtml}
+    `;
+
+    _phHostEl.querySelector("#ph-btn-check-health")?.addEventListener("click", async () => {
+      const btn = _phHostEl.querySelector("#ph-btn-check-health");
+      const verifyUrls = !!_phHostEl.querySelector("#ph-chk-deep-urls")?.checked;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = verifyUrls ? "⏳ Đang check sâu Chrome..." : "⏳ Đang kiểm tra...";
+      }
+      try {
+        const res = await reqJson("/api/projects/check-health", "POST", { verify_urls: verifyUrls, auto_clean: false });
+        _phData = res.summary || _phData;
+        _phLastMsg = res.message || "";
+        _renderProjectHealthWidget();
+        if (typeof _phOpts.onChanged === "function") _phOpts.onChanged(_phData);
+      } catch (e) {
+        alert(e.message);
+        _renderProjectHealthWidget();
+      }
+    });
+
+    _phHostEl.querySelector("#ph-btn-cleanup-dead")?.addEventListener("click", async () => {
+      try {
+        const res = await reqJson("/api/projects/cleanup-dead", "POST", {});
+        _phData = res.summary || _phData;
+        _phLastMsg = res.message || "";
+        _renderProjectHealthWidget();
+        if (typeof _phOpts.onChanged === "function") _phOpts.onChanged(_phData);
+        if (res.message) alert(res.message);
+      } catch (e) {
+        alert(e.message);
+      }
+    });
+  }
+
+  window.StudioProjectHealthUI = {
+    init(opts = {}) {
+      _injectStylesOnce();
+      _phHostEl = document.getElementById(opts.hostId || "cg-health-panel-host");
+      _phOpts = opts || {};
+      this.refresh();
+    },
+    updateFromListRes(res) {
+      if (!res) return;
+      _phData = res;
+      _renderProjectHealthWidget();
+    },
+    async refresh() {
+      try {
+        _phData = await reqJson("/api/projects/list");
+        _renderProjectHealthWidget();
+      } catch (_) {}
+    },
+    async cleanupSingle(maId) {
+      const mid = String(maId || "").trim();
+      if (!mid) return;
+      if (!confirm(`Gỡ link ChatGPT Project cũ khỏi mã ${mid} (giữ nguyên file Dàn Ý để lần chạy sau tự tạo Project mới trên Nick đang sống)?`)) return;
+      try {
+        const res = await reqJson("/api/projects/cleanup-dead", "POST", { ma_ids: [mid] });
+        _phData = res.summary || _phData;
+        _phLastMsg = res.message || "";
+        _renderProjectHealthWidget();
+        if (typeof _phOpts.onChanged === "function") _phOpts.onChanged(_phData);
+      } catch (e) {
+        alert(e.message);
+      }
+    },
+  };
 })();

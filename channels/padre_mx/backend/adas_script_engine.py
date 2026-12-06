@@ -33,6 +33,7 @@ if str(_STUDIO_ROOT) not in sys.path:
     sys.path.insert(0, str(_STUDIO_ROOT))
 
 from shared import shared_dedup_funnel as df
+from shared import shared_chatgpt_profiles as scp
 from . import chatgpt_web_client as cgweb
 from . import gemini_web_client as gemweb
 from . import green_plate_utils as gpu
@@ -637,18 +638,48 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
             rebalance_ok = bool(force_rewrite_script) or (
                 not part_a_pre.exists() or part_a_pre.stat().st_size < 200
             )
+            st_all: Dict[str, Any] = {}
+            try:
+                st_all = cgweb.check_all_web_accounts_status(force_refresh=False).get("accounts", {})
+            except Exception:
+                st_all = {}
             allowed_accs_live: Optional[List[str]] = None
             if not preferred_acc_id:
                 try:
-                    st_all = cgweb.check_all_web_accounts_status(force_refresh=False).get("accounts", {})
                     live_accs = [
                         aid for aid, st in st_all.items()
-                        if st.get("logged_in") and not cgweb.is_account_in_cooldown(aid)[0]
+                        if (st.get("logged_in") or scp.evaluate_project_health(aid, live_accounts_status=st_all, treat_no_profile_as_dead=False)["usable"])
+                        and not (st.get("browser_open") and not st.get("logged_in"))
+                        and not cgweb.is_account_in_cooldown(aid)[0]
                     ]
                     if live_accs:
                         allowed_accs_live = live_accs
                 except Exception:
                     allowed_accs_live = None
+            elif st_all:
+                h_pref = scp.evaluate_project_health(str(preferred_acc_id).strip(), live_accounts_status=st_all, treat_no_profile_as_dead=False)
+                if not h_pref["usable"]:
+                    # Nếu user để nick ưu tiên nhưng nick đó đã Out -> bỏ preferred để tự chuyển sang nick đang sống
+                    preferred_acc_id = None
+
+            # Nếu idea đang trỏ tới Nick/Project cũ đã Out -> gỡ ngay trước khi acquire_project_for_item
+            idea_for_bind = dict(idea) if isinstance(idea, dict) else {}
+            b_old_acc = str(idea_for_bind.get("bound_acc_id") or "").strip()
+            b_old_pid = str(idea_for_bind.get("bound_cg_project_id") or "").strip()
+            if b_old_pid and b_old_acc:
+                h_old = scp.evaluate_project_health(b_old_acc, live_accounts_status=st_all, treat_no_profile_as_dead=False)
+                pref_diff = bool(preferred_acc_id and str(preferred_acc_id).strip() != b_old_acc)
+                if (not h_old["usable"]) or pref_diff or cgweb.is_account_in_cooldown(b_old_acc)[0] and pref_diff:
+                    self.cg_project_manager.unbind_item_project(
+                        ma_id,
+                        mark_project_dead=(not h_old["usable"]),
+                        dead_status="dead_account",
+                        dead_reason=h_old.get("reason") or f"Nick {b_old_acc} đã Out",
+                    )
+                    self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
+                    for _bk in scp.clear_idea_project_binding_fields():
+                        idea_for_bind.pop(_bk, None)
+                    rebalance_ok = True
 
             if use_proj_only:
                 created_sess_box: Dict[str, Any] = {"session": None, "acc_id": ""}
@@ -683,9 +714,10 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     preferred_acc_id=preferred_acc_id,
                     allowed_accs=allowed_accs_live,
                     create_fn=_create_mx_project,
-                    idea_obj=idea,
+                    idea_obj=idea_for_bind,
                     rebalance_if_busy=rebalance_ok,
                     should_stop_cb=lambda: self.should_stop,
+                    live_accounts_status=st_all,
                 )
                 target_acc = str(binding.get("acc_id") or preferred_acc_id or "acc_1")
                 locked_cg_pid = str(binding.get("cg_project_id") or "").strip() or None
@@ -707,6 +739,63 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                         acc_id=target_acc,
                         cg_project_url=locked_cg_url or None,
                     )
+
+                def _on_mx_proj_switch(old_acc: str, new_acc: str, dead_url: str) -> Optional[str]:
+                    nonlocal target_acc, locked_cg_pid, locked_cg_url, rebalanced_project
+                    old_p = locked_cg_pid
+                    if old_p:
+                        self.cg_project_manager.release_project_in_use(old_p, ma_id)
+                        self.cg_project_manager.unbind_item_project(
+                            ma_id,
+                            mark_project_dead=True,
+                            dead_status=("inaccessible" if old_acc == new_acc else "dead_account"),
+                            dead_reason=f"Nick {old_acc} đã Out hoặc Project {dead_url} không truy cập được",
+                        )
+                    self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
+                    def _create_recovery_proj(c_acc: str, p_name: str, t_idx: int) -> Tuple[str, str]:
+                        ts = cgweb.ChatGPTWebSession(project_id=ma_id, acc_id=c_acc)
+                        try:
+                            ens_r = self.cg_project_manager.ensure_slot_project_ready(
+                                ma_id,
+                                slot_cfg={"acc_id": c_acc, "project_name": p_name, "tab_index": t_idx},
+                                cg_session=ts,
+                                should_stop_cb=lambda: self.should_stop,
+                            )
+                            return (
+                                str((ens_r or {}).get("cg_project_id") or "").strip(),
+                                str((ens_r or {}).get("project_url") or "").strip(),
+                            )
+                        finally:
+                            try:
+                                ts.close_session_tab(keep_open=False)
+                            except Exception:
+                                pass
+
+                    new_b = self.cg_project_manager.acquire_project_for_item(
+                        ma_id,
+                        preferred_acc_id=new_acc,
+                        create_fn=_create_recovery_proj,
+                        idea_obj={},
+                        rebalance_if_busy=True,
+                        should_stop_cb=lambda: self.should_stop,
+                    )
+                    target_acc = str(new_b.get("acc_id") or new_acc)
+                    locked_cg_pid = str(new_b.get("cg_project_id") or "").strip() or None
+                    locked_cg_url = str(new_b.get("cg_project_url") or "").strip()
+                    rebalanced_project = True
+                    if locked_cg_pid:
+                        self._update_idea_record(
+                            ma_id,
+                            bound_acc_id=target_acc,
+                            bound_cg_project_id=locked_cg_pid,
+                            bound_cg_project_url=locked_cg_url,
+                            bound_project_name=str(new_b.get("project_name") or locked_cg_pid),
+                            bound_tab_index=int(new_b.get("tab_index", 0) or 0),
+                        )
+                    return locked_cg_url or None
+
+                if hasattr(session, "on_project_account_switched"):
+                    session.on_project_account_switched = _on_mx_proj_switch
 
                 if locked_cg_pid:
                     self._update_idea_record(

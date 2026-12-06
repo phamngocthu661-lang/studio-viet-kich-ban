@@ -1,6 +1,6 @@
 {
-  "version": "V2.7.0-UNIFIED",
-  "build_number": 232,
+  "version": "V2.7.1-UNIFIED",
+  "build_number": 233,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 12:36",
-  "changelog": "Dong bo kich ban da viet xong vao dung ca 2 folder Cum (>30%) o DAN_Y_CHIA_FOLDER va KHO_PHAN_LOAI (khong xoa CUM_ khi xong KB); chuan hoa nguong Cum 30% mac dinh ca 2 kenh; khoa cung 1 Cum (>30%) = toi da 1 kich ban / 1 kenh (khong phat 2 KB cung Cum vao 1 kenh); tam giu cac bai <=30% o Kho Cho Nhom chua chia den khi co nhom >30% moi chia."
+  "released_at": "2026-12-06 13:12",
+  "changelog": "Khoa cung cam gan link ChatGPT Project cu (g-p-...) cua Nick da Out/doi Nick sang Nick moi trong ChatGPTWebSession & cg_project_manager; tu dong go Project chet & tao Project moi tren Nick dang song khi viet tiep KB tu Dan y co san; bo sung API /api/projects/check-health (ho tro check sau link 404), /api/projects/cleanup-dead va giao dien Check Song/Chet Project & Dan y tren ca 2 kenh Nhat Drama + PADRE MX."
 }

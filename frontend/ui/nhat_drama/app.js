@@ -269,8 +269,11 @@
       }
       const seoBadge = it.has_seo ? '<span class="pill pill-green">SEO</span>' : '<span class="pill">Chưa SEO</span>';
       const kbBadge = it.has_script ? `<span class="pill pill-green">${chars.toLocaleString()} chữ</span>` : `<span class="pill">${it.script_parts_done || it.completed_parts_count || 0}/3 Part</span>`;
+      const projDead = it.bound_cg_project_id && (it.bound_project_health === "DEAD_ACCOUNT" || it.bound_project_health === "INACCESSIBLE" || it.bound_project_usable === false);
       const projBadge = it.bound_cg_project_id
-        ? `<a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill pill-blue" style="text-decoration:none;" title="Khóa 1-1 trên Nick ${escapeHtml(it.bound_acc_id || "")} — không chạy sang Project khác">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a>`
+        ? (projDead
+            ? `<span class="pill pill-red" title="${escapeHtml(it.bound_project_health_reason || "Nick/Project cũ đã Out")}">⚠️ ${escapeHtml(it.bound_acc_id || "")} (${escapeHtml(it.bound_project_health === "INACCESSIBLE" ? "404" : "Nick Out")})</span> <button class="btn btn-sm" onclick="window.StudioProjectHealthUI && window.StudioProjectHealthUI.cleanupSingle('${escapeHtml(mid)}')" title="Gỡ link Project chết khỏi mã này để viết tiếp trên Nick mới" type="button">🧹 Gỡ link</button>`
+            : `<a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill pill-blue" style="text-decoration:none;" title="${escapeHtml(it.bound_project_health_reason || "Project đang sống")}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a>`)
         : (it.bound_gemini_acc_id
             ? `<span class="pill pill-green" title="Khóa 1-1 trên Gemini Nick ${escapeHtml(it.bound_gemini_acc_id)}">✨ ${escapeHtml(it.bound_gemini_label || it.bound_gemini_acc_id)}</span>`
             : "");
@@ -1508,7 +1511,11 @@
       }
       const projs = res.projects || [];
       if ($("cg-proj-summary-pill")) {
-        $("cg-proj-summary-pill").textContent = `${projs.length} Project (${res.open_projects || 0} Mở · ${res.full_projects || 0} Đầy)`;
+        const deadTxt = res.dead_projects ? ` · ${res.dead_projects} Out/Hỏng` : "";
+        $("cg-proj-summary-pill").textContent = `${projs.length} Project (${res.open_projects || 0} Mở · ${res.full_projects || 0} Đầy${deadTxt})`;
+      }
+      if (window.StudioProjectHealthUI) {
+        window.StudioProjectHealthUI.updateFromListRes(res);
       }
       if (!projs.length) {
         $("cg-projects-list").innerHTML = '<span class="muted">Chưa có ChatGPT Project nào được tạo. Khi chạy Dàn ý hệ thống sẽ tự tạo tối đa 3 Project-only / nick.</span>';
@@ -1516,7 +1523,11 @@
       }
       $("cg-projects-list").innerHTML = projs.map((p) => {
         const slotTxt = p.tab_slot !== null && p.tab_slot !== undefined ? `Tab ${Number(p.tab_slot) + 1}` : "Thủ công";
-        const stCls = p.status === "OPEN" ? "pill-green" : (p.status === "FULL" ? "pill-yellow" : "pill");
+        const isUsable = p.project_usable !== false;
+        const stCls = !isUsable ? "pill-red" : (p.status === "OPEN" ? "pill-green" : (p.status === "FULL" ? "pill-yellow" : "pill"));
+        const healthPill = p.project_health_label
+          ? `<span class="pill ${isUsable ? "pill-green" : "pill-red"}" title="${escapeHtml(p.project_health_reason || "")}">${escapeHtml(p.project_health_label)}</span>`
+          : "";
         const busyTxt = p.in_use_by ? `<span class="pill pill-blue">Đang viết ${escapeHtml(p.in_use_by)}</span>` : "";
         const archBtnLabel = p.status === "ARCHIVED_MANUAL" ? "Mở lại" : "Khóa";
         const archNext = p.status === "ARCHIVED_MANUAL" ? "false" : "true";
@@ -1526,6 +1537,7 @@
               <span class="pill pill-blue">${escapeHtml(p.acc_id)} · ${slotTxt}</span>
               <strong style="color:#f1f5f9;">${escapeHtml(p.name || p.cg_project_id)}</strong>
               <span class="pill ${stCls}">${p.active_count || 0}/${p.max_items || 10} bài · ${escapeHtml(p.status)}</span>
+              ${healthPill}
               ${busyTxt}
             </div>
             <div class="row" style="gap:4px; flex-shrink:0;">
@@ -2371,6 +2383,13 @@
       },
       onViewOutlineReport: () => setActiveClusterFilter("outline_report"),
       onAfterDistributionChange: () => { refreshIdeas(); refreshClusterSummary(); },
+    });
+  }
+  if (window.StudioProjectHealthUI) {
+    window.StudioProjectHealthUI.init({
+      hostId: "cg-health-panel-host",
+      showProjectList: false,
+      onChanged: () => { refreshIdeas(); refreshAccounts(); refreshCgProjects(false); },
     });
   }
   refreshAccounts();

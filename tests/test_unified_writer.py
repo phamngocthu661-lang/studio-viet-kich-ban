@@ -18,6 +18,7 @@ if str(ROOT_DIR) not in sys.path:
 def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local_appdata"))
     monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / "lic_dir"))
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(tmp_path / "shared_chatgpt_profiles"))
     cfg_bak = {}
     for rel in (
         "config.json",
@@ -65,6 +66,7 @@ def isolated_writer_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_unified_license_csharp_parity_and_cross_app_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local_appdata"))
     monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / "lic_dir"))
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(tmp_path / "shared_chatgpt_profiles"))
     from shared.shared_license import UnifiedLicenseManager, generate_license_key, get_machine_hwids
 
     hw = get_machine_hwids()
@@ -3808,6 +3810,274 @@ def test_finished_script_syncs_into_outline_and_kho_clusters_and_enforces_1_per_
         assert {x["ma_id"] for x in res_c2["plan"]} == {"OLD_LOW", "OL_D"}
         assert len({x["target_id"] for x in res_c2["plan"]}) == 2
         assert res_c2["skipped_under_30_ids"] == ["OL_LOW"]
+
+
+def test_dead_account_project_health_check_and_no_cross_account_url_leak(isolated_writer_env, monkeypatch):
+    """
+    Kiểm định toàn diện V2.7.1 cho cả Nhật Drama & PADRE MX:
+    1. Cấm 100% gắn link Project cũ (`g-p-OLD`) của Nick đã Out/chết sang Nick mới (`__init__` & `switch_to_another_account`).
+    2. API `/api/projects/list`, `/api/adas/ideas`, `/api/projects/check-health` (gồm verify_urls), `/api/projects/cleanup-dead` phân biệt chính xác Nick/Project nào còn sống, cái nào Out/404 và gỡ sạch link chết giữ nguyên Dàn ý.
+    3. Khi viết tiếp KB cho Dàn ý có sẵn đang trỏ tới Nick đã Out -> tự động gỡ Project chết, chọn Nick sống, tạo Project mới và hoàn thành KB không bao giờ mở link cũ trên nick mới.
+    """
+    app, c, tmp_path = isolated_writer_env
+    from shared import shared_chatgpt_profiles as scp
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+    from channels.nhat_drama.backend import adas_script_engine as jp_eng_mod
+    from channels.padre_mx.backend import chatgpt_web_client as mx_cgw
+    from channels.padre_mx.backend import adas_script_engine as mx_eng_mod
+
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # Thiết lập profile shared thật trong `tmp_path/SHARED_PROFILES` (`acc_1` ĐÃ OUT, `acc_2` CÒN SỐNG, `acc_3` CÒN SỐNG)
+    shared_root = tmp_path / "SHARED_PROFILES"
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(shared_root))
+    for cg_mod in (jp_cgw, mx_cgw):
+        fresh_cfg = scp.build_shared_chatgpt_accounts_config()
+        monkeypatch.setattr(cg_mod, "ACCOUNTS_CONFIG", fresh_cfg)
+        monkeypatch.setattr(cg_mod, "check_all_web_accounts_status", lambda force_refresh=False, auto_close_logged_out=True, _cfg=fresh_cfg: {
+            "accounts": {
+                aid: {
+                    "acc_id": aid,
+                    "browser_open": (aid == "acc_2"),
+                    "logged_in": (aid in ("acc_2", "acc_3")),
+                    "status_note": "Đã đăng xuất" if aid == "acc_1" else "Đang đăng nhập",
+                }
+                for aid in _cfg
+            }
+        })
+    p_acc1 = Path(scp.build_shared_chatgpt_accounts_config()["acc_1"]["profile_dir"])
+    p_acc2 = Path(scp.build_shared_chatgpt_accounts_config()["acc_2"]["profile_dir"])
+    p_acc3 = Path(scp.build_shared_chatgpt_accounts_config()["acc_3"]["profile_dir"])
+    scp.write_profile_saved_login_state(str(p_acc1), logged_in=False, reason="Session expired")
+    scp.write_profile_saved_login_state(str(p_acc2), logged_in=True, user_email="alive2@test.com")
+    scp.write_profile_saved_login_state(str(p_acc3), logged_in=True, user_email="alive3@test.com")
+
+    # 1) Khóa cứng không rò link Project cũ sang Nick mới trên CẢ 2 client
+    for cg_mod in (jp_cgw, mx_cgw):
+        # 1a) acc_1 cooldown/out -> select_best trả acc_2 -> cg_project_url BẮT BUỘC phải là None!
+        monkeypatch.setattr(
+            cg_mod,
+            "select_best_available_account",
+            lambda preferred_acc_id=None, project_id="", exclude_accs=None: "acc_2",
+        )
+        s1 = cg_mod.ChatGPTWebSession(
+            project_id="LEAK_CHK",
+            acc_id="acc_1",
+            cg_project_url="https://chatgpt.com/g/g-p-deadold111/project",
+        )
+        assert s1.acc_id == "acc_2"
+        assert s1.cg_project_url is None
+        assert s1.project_invalidated_from_account == "acc_1"
+
+        # 1b) Đang chạy acc_1 với Project g-p-deadold222 rồi switch_to_another_account sang acc_2 -> cũng XÓA URL cũ!
+        monkeypatch.setattr(
+            cg_mod,
+            "select_best_available_account",
+            lambda preferred_acc_id=None, project_id="", exclude_accs=None: (
+                "acc_2" if (exclude_accs and "acc_1" in exclude_accs) else (preferred_acc_id or "acc_1")
+            ),
+        )
+        s2 = cg_mod.ChatGPTWebSession(
+            project_id="SWITCH_CHK",
+            acc_id="acc_1",
+            cg_project_url="https://chatgpt.com/g/g-p-deadold222/project",
+        )
+        assert s2.acc_id == "acc_1" and s2.cg_project_url == "https://chatgpt.com/g/g-p-deadold222/project"
+        monkeypatch.setattr(s2, "close_session_tab", lambda keep_open=False: True)
+        monkeypatch.setattr(s2, "open_session_tab", lambda force_new_chat=True: True)
+        assert s2.switch_to_another_account() is True
+        assert s2.acc_id == "acc_2"
+        assert s2.cg_project_url is None
+        assert s2.old_dead_project_url == "https://chatgpt.com/g/g-p-deadold222/project"
+
+        # Trả `select_best_available_account` về trả `acc_2` (vì acc_1 đang Out!) cho bước E2E tiếp theo
+        monkeypatch.setattr(
+            cg_mod,
+            "select_best_available_account",
+            lambda preferred_acc_id=None, project_id="", exclude_accs=None: "acc_3" if (exclude_accs and "acc_2" in exclude_accs) else "acc_2",
+        )
+    monkeypatch.setattr(
+        jp_eng_mod,
+        "select_best_available_account",
+        lambda preferred_acc_id=None, project_id="", exclude_accs=None: "acc_3" if (exclude_accs and "acc_2" in exclude_accs) else "acc_2",
+    )
+
+    # 2) Kiểm tra API Check Health + Cleanup + Chạy tiếp KB không dùng lại link chết cho CẢ 2 kênh
+    for ck, cg_mod, eng_mod, is_mx in (
+        ("nhat_drama", jp_cgw, jp_eng_mod, False),
+        ("padre_mx", mx_cgw, mx_eng_mod, True),
+    ):
+        hdr = {"X-Studio-Channel": ck}
+        ctx = app.state.contexts[ck]
+        adas = ctx["adas_engine"]
+        pm = adas.cg_project_manager
+        if is_mx:
+            pm.save_workflow_config({"auto_extract_d1_d10_web": False, "run_qa_step5": False, "generate_green_only_on_write": False})
+        else:
+            adas.save_project_workflow_config({"auto_extract_d1_d10_web": False, "skip_step2_in_project_mode": True, "skip_step5_in_project_mode": True})
+            adas.skip_thumbnail_generation = True
+
+        # Đăng ký 3 Project: 1 thuộc acc_1 (OUT), 1 thuộc acc_2 (SỐNG), 1 thuộc acc_2 nhưng link 404 khi check sâu
+        p_dead_url = "https://chatgpt.com/g/g-p-acc1dead999/project"
+        p_live_url = "https://chatgpt.com/g/g-p-acc2live888/project"
+        p_404_url = "https://chatgpt.com/g/g-p-acc2gone404/project"
+        if is_mx:
+            pm.register_manual_project("acc_1", p_dead_url, name="Proj_Acc1_Dead", tab_index=0)
+            pm.register_manual_project("acc_2", p_live_url, name="Proj_Acc2_Live", tab_index=0)
+            pm.register_manual_project("acc_2", p_404_url, name="Proj_Acc2_404", tab_index=1)
+        else:
+            pm.register_project("acc_1", p_dead_url, name="Proj_Acc1_Dead", tab_slot=0)
+            pm.register_project("acc_2", p_live_url, name="Proj_Acc2_Live", tab_slot=0)
+            pm.register_project("acc_2", p_404_url, name="Proj_Acc2_404", tab_slot=1)
+
+        ideas = []
+        for mid, bacc, bpid, burl, pname in (
+            ("DY_DEAD", "acc_1", "g-p-acc1dead999", p_dead_url, "Proj_Acc1_Dead"),
+            ("DY_LIVE", "acc_2", "g-p-acc2live888", p_live_url, "Proj_Acc2_Live"),
+            ("DY_404", "acc_2", "g-p-acc2gone404", p_404_url, "Proj_Acc2_404"),
+        ):
+            pdir = adas.projects_dir / mid
+            pdir.mkdir(parents=True, exist_ok=True)
+            ol_body = ("Cốt truyện dàn ý chuẩn sẵn sàng viết tiếp KB. " if not is_mx else "[PART 1] CANON_TABLE\nEsquema listo. ") * 25
+            (pdir / "step3_architecture.txt").write_text(ol_body, encoding="utf-8")
+            (pdir / "title_handoff_22_fields.txt").write_text(f"LOCKED_TITLE: {mid}\n", encoding="utf-8")
+            rec = {
+                "ma_id": mid,
+                "locked_title": f"Title {mid}",
+                "title_engine_story_id": f"TE-{mid}",
+                "has_outline": True,
+                "has_script": False,
+                "approved_for_script": True,
+                "bound_acc_id": bacc,
+                "bound_cg_project_id": bpid,
+                "bound_cg_project_url": burl,
+                "bound_project_name": pname,
+                "bound_tab_slot": 0,
+                "bound_tab_index": 0,
+            }
+            (pdir / "idea_info.json").write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+            ideas.append(rec)
+        adas.save_ideas_list(ideas)
+
+        # Kiểm API /api/adas/ideas & /api/projects/list phát hiện ngay DY_DEAD có bound_project_health == DEAD_ACCOUNT
+        r_ideas = c.get("/api/adas/ideas", headers=hdr)
+        assert r_ideas.status_code == 200
+        by_mid = {x["ma_id"]: x for x in r_ideas.json()["ideas"]}
+        assert by_mid["DY_DEAD"]["bound_project_health"] == "DEAD_ACCOUNT"
+        assert by_mid["DY_DEAD"]["bound_project_usable"] is False
+        assert by_mid["DY_LIVE"]["bound_project_health"] == "OK"
+        assert by_mid["DY_LIVE"]["bound_project_usable"] is True
+
+        r_plist = c.get("/api/projects/list", headers=hdr)
+        assert r_plist.status_code == 200
+        assert r_plist.json()["dead_bound_count"] == 1
+        assert r_plist.json()["alive_bound_ideas"] == 2
+
+        # Check Health sâu link 404 qua POST /api/projects/check-health (verify_urls=True)
+        seen_init_sessions = []
+
+        class _FakeSessionCheckAndWrite:
+            def __init__(self, project_id="", acc_id=None, exclude_accs=None, cg_project_url=None, **kw):
+                self.project_id = project_id
+                self.excluded_accs = set(exclude_accs or set())
+                self.acc_id = "acc_2" if acc_id in ("acc_1", None, "") else acc_id
+                self.cfg = {"label": f"Mock-{self.acc_id}", "port": 9223}
+                self.port = 9223
+                self.ws_url = "ws://mock"
+                self.logged_out_detected = False
+                self.project_inaccessible_detected = False
+                self.cg_project_url = None if (cg_project_url and acc_id == "acc_1" and self.acc_id != "acc_1") else cg_project_url
+                seen_init_sessions.append((project_id, self.acc_id, self.cg_project_url, cg_project_url))
+
+            def set_project_url(self, u, owner_acc=None):
+                self.cg_project_url = u
+
+            def open_session_tab(self, *a, **k):
+                # Chắc chắn không bao giờ mở link của acc_1 trên nick mới
+                assert self.cg_project_url != p_dead_url
+                return True
+
+            def close_session_tab(self, keep_open=False):
+                return True
+
+            def start_fresh_chat(self, *a, **k):
+                return True
+
+            def check_project_url_accessible(self, url=None, navigate_first=True):
+                u = str(url or self.cg_project_url or "")
+                if "acc2gone404" in u:
+                    return {"accessible": False, "auth_expired": False, "not_found": True, "reason": "PROJECT_INACCESSIBLE"}
+                return {"accessible": True, "auth_expired": False, "not_found": False, "reason": "OK"}
+
+            def create_project_only_on_chatgpt(self, project_name="NewProj", should_stop_cb=None):
+                new_pid = f"g-p-{ck[:2]}new333"
+                return {
+                    "cg_project_id": new_pid,
+                    "project_url": f"https://chatgpt.com/g/{new_pid}/project",
+                    "name": project_name,
+                    "memory_mode": "project-only",
+                }
+
+            def send_prompt_and_wait(self, prompt, **kw):
+                assert self.cg_project_url != p_dead_url
+                lbl = str(kw.get("step_label") or "")
+                if is_mx:
+                    if lbl.startswith("STAGE_A"):
+                        return "[PART 1]\n" + ("Texto es-MX parte uno. " * 1100) + "\n[PART 2]\n" + ("Texto es-MX parte dos. " * 1200)
+                    if lbl.startswith("STAGE_B"):
+                        return "[PART 3]\n" + ("Parte tres. " * 1000) + "\n[PART 4]\n" + ("Parte cuatro. " * 1000) + "\n[PART 5]\n" + ("Parte cinco. " * 1000)
+                    if lbl.startswith("STAGE_C"):
+                        return "[PART 6]\n" + ("Parte seis. " * 1000) + "\n[PART 7]\n" + ("Parte siete. " * 1000)
+                    return "TITULO: Recuperado\nDESCRIPCION: SEO completo " + ("detalle " * 40)
+                if "PART_A" in lbl or "PART_B" in lbl or "PART_C" in lbl:
+                    return "老後の喫茶店で働く元職人の物語。" * 900
+                return "TITLE: Test\nDESCRIPTION: SEO JP " + ("詳細" * 120)
+
+        monkeypatch.setattr(cg_mod, "ChatGPTWebSession", _FakeSessionCheckAndWrite)
+        if not is_mx:
+            monkeypatch.setattr(jp_eng_mod, "ChatGPTWebSession", _FakeSessionCheckAndWrite)
+        else:
+            monkeypatch.setattr(mx_eng_mod.cgweb, "ChatGPTWebSession", _FakeSessionCheckAndWrite)
+
+        r_hc = c.post("/api/projects/check-health", headers=hdr, json={"verify_urls": True, "auto_clean": False})
+        assert r_hc.status_code == 200
+        hc_sum = r_hc.json()["summary"]
+        assert hc_sum["dead_bound_count"] == 2  # DY_DEAD (Nick Out) + DY_404 (Link 404)
+        assert hc_sum["alive_bound_ideas"] == 1  # DY_LIVE
+        assert {d["ma_id"] for d in hc_sum["dead_bound_ideas"]} == {"DY_DEAD", "DY_404"}
+
+        # Dọn riêng mã `DY_404` -> giữ nguyên file Dàn ý
+        r_cln1 = c.post("/api/projects/cleanup-dead", headers=hdr, json={"ma_ids": ["DY_404"]})
+        assert r_cln1.status_code == 200 and r_cln1.json()["cleaned_count"] == 1
+        assert (adas.projects_dir / "DY_404" / "step3_architecture.txt").is_file()
+        assert r_cln1.json()["summary"]["dead_bound_count"] == 1  # Còn DY_DEAD chưa dọn thủ công để test auto-recover lúc viết KB!
+
+        # 3) KHÔNG cần user bấm gỡ thủ công cho `DY_DEAD` -> bấm Viết KB trực tiếp từ Dàn Ý có sẵn!
+        # Hệ thống phải TỰ phát hiện acc_1 đã Out -> GỠ link p_dead_url -> tạo Project MỚI trên acc_2 -> viết xong KB!
+        seen_init_sessions.clear()
+        if is_mx:
+            # Cho phép test pass qua scene check khi Stage B dùng nội dung ngắn gọn bằng mock verify/min chars nếu cần; hoặc kiểm tra trực tiếp binding trước/sau
+            res_run = adas.run_single_project("DY_DEAD", only_outline=False, run_qa_override=False, generate_green_override=False)
+            assert res_run["ma_id"] == "DY_DEAD"
+        else:
+            res_run = adas.run_single_idea_pipeline_sync(
+                "DY_DEAD",
+                only_outline=False,
+                auto_produce_video=False,
+                defer_video_handoff=True,
+            )
+            assert res_run.get("script_path") or (adas.projects_dir / "DY_DEAD" / "script_clean.txt").is_file()
+
+        # Xác nhận 100% KHÔNG mở p_dead_url trên bất kỳ session nào và đã gán sang Project MỚI trên acc_2!
+        assert all(u != p_dead_url for (_pid, _acc, u, _raw) in seen_init_sessions)
+        updated_dead_row = next(x for x in adas.load_saved_ideas() if x["ma_id"] == "DY_DEAD")
+        assert updated_dead_row["bound_acc_id"] in ("acc_2", "acc_3")
+        assert updated_dead_row["bound_cg_project_id"] != "g-p-acc1dead999"
+        assert (adas.projects_dir / "DY_DEAD" / "script_clean.txt").is_file()
+
 
 
 

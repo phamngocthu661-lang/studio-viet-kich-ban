@@ -560,3 +560,401 @@ def close_chrome_browser_instance(
     }
 
 
+def get_accounts_saved_health_map(
+    accounts_cfg: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """
+    Kiểm tra nhanh (<1ms, không mở Chrome) sức khỏe 5 Profile ChatGPT dùng chung
+    dựa trên `.studio_account_info.json` và dữ liệu Chrome trên ổ cứng.
+    """
+    cfg = accounts_cfg or build_shared_chatgpt_accounts_config()
+    out: Dict[str, Dict[str, Any]] = {}
+    for acc_id, info in cfg.items():
+        pdir = Path(str(info.get("profile_dir") or ""))
+        saved = read_profile_saved_login_state(pdir)
+        if isinstance(saved, dict) and "logged_in" in saved:
+            if saved.get("logged_in") is False:
+                out[acc_id] = {
+                    "acc_id": acc_id,
+                    "alive": False,
+                    "status": "DEAD_AUTH",
+                    "reason": str(saved.get("reason") or "Nick đã bị đăng xuất khỏi ChatGPT"),
+                    "user_email": str(saved.get("user_email") or ""),
+                }
+            else:
+                out[acc_id] = {
+                    "acc_id": acc_id,
+                    "alive": True,
+                    "status": "ALIVE",
+                    "reason": "Đang đăng nhập ChatGPT",
+                    "user_email": str(saved.get("user_email") or ""),
+                }
+        elif has_existing_chrome_data(pdir):
+            out[acc_id] = {
+                "acc_id": acc_id,
+                "alive": None,
+                "status": "UNKNOWN",
+                "reason": "Có dữ liệu Chrome (chưa kiểm tra phiên gần đây)",
+                "user_email": "",
+            }
+        else:
+            out[acc_id] = {
+                "acc_id": acc_id,
+                "alive": False,
+                "status": "NO_PROFILE",
+                "reason": "Profile chưa từng đăng nhập ChatGPT",
+                "user_email": "",
+            }
+    return out
+
+
+def evaluate_project_health(
+    acc_id: str,
+    project_status: str = "",
+    inaccessible_flag: bool = False,
+    inaccessible_reason: str = "",
+    live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+    accounts_cfg: Optional[Dict[str, Dict[str, Any]]] = None,
+    treat_no_profile_as_dead: bool = True,
+) -> Dict[str, Any]:
+    """
+    Đánh giá 1 Project hoặc 1 binding Dàn Ý còn dùng được hay đã hỏng (nick out / link 404).
+    """
+    acc = str(acc_id or "").strip()
+    st_up = str(project_status or "").strip().upper()
+    if inaccessible_flag or st_up in ("INACCESSIBLE", "NOT_FOUND", "DEAD", "EXPIRED"):
+        return {
+            "health": "INACCESSIBLE",
+            "usable": False,
+            "label": "⛔ Link Project lỗi/404",
+            "reason": str(inaccessible_reason or "Link Project không truy cập được trên ChatGPT (đã xóa hoặc sai nick)."),
+        }
+    if st_up in ("DEAD_ACCOUNT", "ARCHIVED_DEAD"):
+        return {
+            "health": "DEAD_ACCOUNT",
+            "usable": False,
+            "label": f"🔴 Nick {acc or '?'} đã Out",
+            "reason": str(inaccessible_reason or f"Tài khoản {acc or '?'} gắn với Project này đã bị Out."),
+        }
+    if not acc:
+        return {
+            "health": "UNKNOWN",
+            "usable": False,
+            "label": "⚠️ Thiếu thông tin Nick",
+            "reason": "Không xác định được Nick sở hữu Project.",
+        }
+
+    if isinstance(live_accounts_status, dict) and acc in live_accounts_status:
+        live = live_accounts_status[acc] or {}
+        if live.get("browser_open") and not live.get("logged_in"):
+            return {
+                "health": "DEAD_ACCOUNT",
+                "usable": False,
+                "label": f"🔴 Nick {acc} đã Out",
+                "reason": str(live.get("status_note") or live.get("reason") or f"Nick {acc} đang mở nhưng đã bị đăng xuất khỏi ChatGPT."),
+            }
+        if live.get("logged_in") is True:
+            return {
+                "health": "OK",
+                "usable": True,
+                "label": f"🟢 {acc} còn sống",
+                "reason": "Nick sở hữu Project đang đăng nhập ChatGPT.",
+            }
+
+    saved = get_accounts_saved_health_map(accounts_cfg).get(acc) or {}
+    sv_st = saved.get("status")
+    if sv_st == "DEAD_AUTH":
+        return {
+            "health": "DEAD_ACCOUNT",
+            "usable": False,
+            "label": f"🔴 Nick {acc} đã Out",
+            "reason": str(saved.get("reason") or f"Nick {acc} đã bị đăng xuất khỏi ChatGPT."),
+        }
+    if sv_st == "NO_PROFILE":
+        if not treat_no_profile_as_dead:
+            return {
+                "health": "OK",
+                "usable": True,
+                "unverified": True,
+                "label": f"🟡 {acc} (Chưa mở/chưa check)",
+                "reason": str(saved.get("reason") or f"Profile {acc} chưa có phiên đã lưu."),
+            }
+        return {
+            "health": "DEAD_ACCOUNT",
+            "usable": False,
+            "label": f"🔴 {acc} chưa đăng nhập",
+            "reason": str(saved.get("reason") or f"Profile {acc} chưa có phiên đăng nhập ChatGPT."),
+        }
+    if sv_st == "ALIVE":
+        return {
+            "health": "OK",
+            "usable": True,
+            "label": f"🟢 {acc} còn sống",
+            "reason": "Tài khoản còn trạng thái đăng nhập đã lưu.",
+        }
+    return {
+        "health": "OK",
+        "usable": True,
+        "unverified": True,
+        "label": f"🟡 {acc} (Chưa kiểm live)",
+        "reason": "Có dữ liệu Chrome nhưng chưa kiểm tra live — nên bấm Check Sống/Chết.",
+    }
+
+
+def clear_idea_project_binding_fields() -> Dict[str, Any]:
+    """Trả dict các field cần reset khi gỡ link Project chết khỏi 1 Dàn ý (`saved_ideas` / `idea_info`)."""
+    return {
+        "bound_acc_id": "",
+        "bound_cg_project_id": "",
+        "bound_cg_project_url": "",
+        "bound_project_name": "",
+        "bound_tab_slot": None,
+        "bound_tab_index": None,
+        "bound_project_health": "",
+        "bound_project_health_reason": "",
+    }
+
+
+def enrich_ideas_with_project_health(
+    ideas: List[Dict[str, Any]],
+    project_manager: Any,
+    live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Gắn trạng thái sức khỏe (còn sống / nick đã Out / link 404) cho từng Dàn Ý đang khóa vào Project."""
+    state = getattr(project_manager, "_state", {}) or {}
+    dead_map = state.get("dead_projects") or {}
+    raw_projs = state.get("projects")
+    proj_by_id: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_projs, dict):
+        proj_by_id = {str(k): v for k, v in raw_projs.items() if isinstance(v, dict)}
+    elif isinstance(raw_projs, list):
+        for p in raw_projs:
+            if isinstance(p, dict) and p.get("cg_project_id"):
+                proj_by_id[str(p["cg_project_id"])] = p
+
+    enriched: List[Dict[str, Any]] = []
+    for it in ideas or []:
+        row = dict(it)
+        pid = str(row.get("bound_cg_project_id") or "").strip()
+        bacc = str(row.get("bound_acc_id") or "").strip()
+        if pid:
+            p_ref = proj_by_id.get(pid) or {}
+            dead_rec = dead_map.get(pid) or {}
+            st_eff = str(dead_rec.get("status") or p_ref.get("status") or "").upper()
+            h_info = evaluate_project_health(
+                bacc,
+                project_status=st_eff,
+                inaccessible_flag=(st_eff == "INACCESSIBLE"),
+                inaccessible_reason=str(p_ref.get("dead_reason") or dead_rec.get("reason") or ""),
+                live_accounts_status=live_accounts_status,
+            )
+            row["bound_project_health"] = h_info["health"]
+            row["bound_project_usable"] = bool(h_info["usable"])
+            row["bound_project_health_label"] = h_info["label"]
+            row["bound_project_health_reason"] = h_info["reason"]
+        else:
+            row["bound_project_health"] = ""
+            row["bound_project_usable"] = True
+            row["bound_project_health_label"] = ""
+            row["bound_project_health_reason"] = ""
+        enriched.append(row)
+    return enriched
+
+
+def cleanup_channel_dead_project_bindings(
+    ctx: Dict[str, Any],
+    *,
+    ma_ids: Optional[List[str]] = None,
+    live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Gỡ sạch ràng buộc Project chết (Nick đã Out / link 404) khỏi `saved_ideas`, `idea_info.json`
+    và `chatgpt_projects_registry.json`, bảo toàn 100% file Dàn Ý trên đĩa để viết tiếp trên Nick mới.
+    """
+    adas = ctx["adas_engine"]
+    cgweb = ctx["cgweb"]
+    pm = adas.cg_project_manager
+    if live_accounts_status is None:
+        try:
+            live_accounts_status = (cgweb.check_all_web_accounts_status(force_refresh=False) or {}).get("accounts", {})
+        except Exception:
+            live_accounts_status = {}
+
+    ideas = adas.load_saved_ideas()
+    summary = pm.list_projects_summary(ideas=ideas, live_accounts_status=live_accounts_status)
+
+    wanted_set = {str(x).strip() for x in (ma_ids or []) if str(x).strip()}
+    dead_targets: List[Dict[str, Any]] = []
+    if wanted_set:
+        for it in ideas:
+            mid = str(it.get("ma_id") or "").strip()
+            if mid in wanted_set and str(it.get("bound_cg_project_id") or "").strip():
+                dead_targets.append(
+                    {
+                        "ma_id": mid,
+                        "bound_cg_project_id": str(it.get("bound_cg_project_id") or "").strip(),
+                        "health": "MANUAL",
+                        "reason": "Người dùng yêu cầu gỡ link Project cũ",
+                    }
+                )
+    else:
+        dead_targets = list(summary.get("dead_bound_ideas") or [])
+
+    # Đồng thời đánh dấu các Project trong registry có chủ sở hữu đã Out là DEAD_ACCOUNT
+    for p in summary.get("projects") or []:
+        if not p.get("project_usable") and p.get("cg_project_id"):
+            st_p = "INACCESSIBLE" if p.get("project_health") == "INACCESSIBLE" else "DEAD_ACCOUNT"
+            pm.mark_project_dead(
+                str(p["cg_project_id"]),
+                dead_status=st_p,
+                reason=str(p.get("project_health_reason") or "Nick đã Out"),
+            )
+
+    cleaned_ids: List[str] = []
+    reset_fields = clear_idea_project_binding_fields()
+    for d in dead_targets:
+        mid = str(d.get("ma_id") or "").strip()
+        if not mid:
+            continue
+        is_404 = d.get("health") == "INACCESSIBLE"
+        if hasattr(pm, "unbind_idea_project"):
+            pm.unbind_idea_project(
+                mid,
+                mark_project_dead=True,
+                dead_status=("INACCESSIBLE" if is_404 else "DEAD_ACCOUNT"),
+                dead_reason=str(d.get("reason") or ""),
+            )
+        elif hasattr(pm, "unbind_item_project"):
+            pm.unbind_item_project(
+                mid,
+                mark_project_dead=True,
+                dead_status=("inaccessible" if is_404 else "dead_account"),
+                dead_reason=str(d.get("reason") or ""),
+            )
+        adas._update_idea_record(mid, **reset_fields)
+        cleaned_ids.append(mid)
+
+    updated_ideas = adas.load_saved_ideas()
+    updated_summary = pm.list_projects_summary(ideas=updated_ideas, live_accounts_status=live_accounts_status)
+    return {
+        "ok": True,
+        "cleaned_count": len(cleaned_ids),
+        "cleaned_ids": cleaned_ids,
+        "summary": updated_summary,
+        "message": (
+            f"Đã gỡ link Project hỏng khỏi {len(cleaned_ids)} Dàn Ý (giữ nguyên 100% nội dung Dàn Ý để viết tiếp bằng Nick mới)."
+            if cleaned_ids
+            else "Không có Dàn Ý nào bị dính Nick/Project đã Out cần dọn."
+        ),
+    }
+
+
+def check_channel_projects_health(
+    ctx: Dict[str, Any],
+    *,
+    verify_urls: bool = False,
+    auto_clean: bool = False,
+) -> Dict[str, Any]:
+    """
+    Kiểm tra thực tế sức khỏe 5 Nick ChatGPT (`force_refresh=True`) + toàn bộ Project & Dàn Ý đang gắn Project.
+    Tùy chọn `verify_urls=True`: mở trực tiếp link Project trên Nick sở hữu còn sống để phát hiện Project 404/đã xóa.
+    Tùy chọn `auto_clean=True`: tự gỡ sạch các Dàn Ý dính Nick Out / Project 404.
+    """
+    adas = ctx["adas_engine"]
+    cgweb = ctx["cgweb"]
+    pm = adas.cg_project_manager
+
+    try:
+        st_res = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True) or {}
+    except TypeError:
+        st_res = cgweb.check_all_web_accounts_status(force_refresh=True) or {}
+    live_st = st_res.get("accounts", {}) if isinstance(st_res, dict) else {}
+
+    ideas = adas.load_saved_ideas()
+    if hasattr(pm, "sync_slot_statuses"):
+        try:
+            pm.sync_slot_statuses(ideas, live_accounts_status=live_st)
+        except TypeError:
+            pm.sync_slot_statuses(ideas)
+    summary = pm.list_projects_summary(ideas=ideas, live_accounts_status=live_st)
+
+    verified_urls_count = 0
+    if verify_urls:
+        for p in summary.get("projects") or []:
+            pid = str(p.get("cg_project_id") or "").strip()
+            acc_id = str(p.get("acc_id") or "").strip()
+            purl = str(p.get("project_url") or p.get("cg_project_url") or "").strip()
+            if not pid or not acc_id or not purl:
+                continue
+            acc_live = live_st.get(acc_id) or {}
+            if not acc_live.get("logged_in"):
+                continue
+            sess = None
+            try:
+                sess = cgweb.ChatGPTWebSession(
+                    project_id=f"_HLTH_{pid[-6:]}",
+                    acc_id=acc_id,
+                    cg_project_url=purl,
+                )
+                probe = sess.check_project_url_accessible(purl, navigate_first=True)
+                verified_urls_count += 1
+                if probe.get("auth_expired"):
+                    pm.mark_project_dead(pid, dead_status="DEAD_ACCOUNT", reason=str(probe.get("reason") or "Phiên đăng nhập hết hạn"))
+                    if acc_id in live_st:
+                        live_st[acc_id]["logged_in"] = False
+                elif probe.get("not_found") or not probe.get("accessible"):
+                    pm.mark_project_dead(pid, dead_status="INACCESSIBLE", reason=str(probe.get("reason") or "Link Project 404/không mở được"))
+                else:
+                    pm.restore_project_if_account_alive(pid)
+            except Exception:
+                pass
+            finally:
+                if sess is not None:
+                    try:
+                        sess.close_session_tab(keep_open=False)
+                    except Exception:
+                        pass
+        summary = pm.list_projects_summary(ideas=adas.load_saved_ideas(), live_accounts_status=live_st)
+
+    # Tự động đánh dấu mọi Project thuộc nick đã Out
+    for p in summary.get("projects") or []:
+        if p.get("project_health") == "DEAD_ACCOUNT" and p.get("cg_project_id"):
+            pm.mark_project_dead(
+                str(p["cg_project_id"]),
+                dead_status="DEAD_ACCOUNT",
+                reason=str(p.get("project_health_reason") or "Nick đã Out"),
+            )
+
+    clean_res: Optional[Dict[str, Any]] = None
+    if auto_clean:
+        clean_res = cleanup_channel_dead_project_bindings(ctx, live_accounts_status=live_st)
+        summary = clean_res["summary"]
+    else:
+        summary = pm.list_projects_summary(ideas=adas.load_saved_ideas(), live_accounts_status=live_st)
+
+    alive_p = sum(1 for p in (summary.get("projects") or []) if p.get("project_usable"))
+    dead_p = sum(1 for p in (summary.get("projects") or []) if not p.get("project_usable"))
+    dead_ideas_cnt = int(summary.get("dead_bound_count") or 0)
+    alive_ideas_cnt = int(summary.get("alive_bound_ideas") or 0)
+
+    msg = (
+        f"Đã kiểm tra: {alive_p} Project còn sống / {dead_p} Project hỏng (Nick Out hoặc 404) · "
+        f"{alive_ideas_cnt} Dàn Ý chạy được / {dead_ideas_cnt} Dàn Ý dính Nick Out."
+    )
+    if verified_urls_count:
+        msg += f" (Đã mở verify trực tiếp {verified_urls_count} link Project)"
+    if clean_res and clean_res.get("cleaned_count"):
+        msg += f" · Đã tự gỡ link cũ ở {clean_res['cleaned_count']} Dàn Ý."
+
+    return {
+        "ok": True,
+        "accounts": live_st,
+        "summary": summary,
+        "verified_urls_count": verified_urls_count,
+        "cleaned": clean_res,
+        "message": msg,
+    }
+
+
+
+
