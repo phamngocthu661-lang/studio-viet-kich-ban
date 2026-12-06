@@ -4079,6 +4079,564 @@ def test_dead_account_project_health_check_and_no_cross_account_url_leak(isolate
         assert (adas.projects_dir / "DY_DEAD" / "script_clean.txt").is_file()
 
 
+def test_same_slot_email_switch_isolates_projects_and_title_engine_both_channels(
+    isolated_writer_env,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    Kiểm chứng kịch bản người dùng đăng xuất Email A và đăng nhập Email B vào CÙNG slot Chrome `acc_1` ở CẢ 2 kênh:
+    1. Hệ thống tự nhận ra `nick_a@gmail.com -> nick_b@gmail.com`, tự xóa cooldown cũ trên `acc_1`.
+    2. Toàn bộ Project & Dàn ý cũ thuộc `nick_a@gmail.com` bị khóa trạng thái `IDENTITY_CHANGED` (`usable=False`),
+       TUYỆT ĐỐI không tái sử dụng hay mở nhầm URL Project cũ trên `nick_b@gmail.com`.
+    3. Bài mới hoặc Dàn ý cũ chạy lại trên `acc_1` dưới `nick_b@gmail.com` tự tạo Project mới riêng cho Email B.
+    4. Tìm Tiêu Đề (`shared_title_project_sync`) trên cùng `acc_1` cũng tự tách URL cũ của Email A,
+       tạo Project Tìm Tiêu Đề mới cho Email B và tự động nạp lại `BANG_TIEU_DE_DA_LUU.txt`.
+    """
+    from shared import shared_chatgpt_profiles as scp
+    from shared import shared_title_project_sync as stps
+    from shared.shared_license import generate_license_key, get_machine_hwids
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+    from channels.padre_mx.backend import chatgpt_web_client as mx_cgw
+    from channels.nhat_drama.backend import adas_script_engine as jp_eng_mod
+    from channels.padre_mx.backend import adas_script_engine as mx_eng_mod
+
+    app, c, tmp_path = isolated_writer_env
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    for ch, cgw in (("nhat_drama", jp_cgw), ("padre_mx", mx_cgw)):
+        hdr = {"X-Studio-Channel": ch}
+        ctx = app.state.contexts[ch]
+        adas = ctx["adas_engine"]
+        pm = adas.cg_project_manager
+        title_svc = ctx["title_engine"]
+        is_mx = (ch == "padre_mx")
+
+        sub_prof = tmp_path / f"_TEST_IDENT_{ch}"
+        monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(sub_prof))
+        new_cfg = scp.build_shared_chatgpt_accounts_config()
+        monkeypatch.setattr(cgw, "ACCOUNTS_CONFIG", new_cfg)
+        cgw._STATUS_CACHE["data"] = None
+        cgw._STATUS_CACHE["ts"] = 0.0
+        cgw._LAST_VERIFIED_LOGIN_BY_PORT.clear()
+        cgw.clear_account_cooldown()
+
+        # Bước 1: Nick acc_1 đang đăng nhập `nick_a@gmail.com` và có 1 Project OPEN `< 10` bài (`g-p-emaila1`) + 1 Title Project
+        p1_dir = Path(new_cfg["acc_1"]["profile_dir"])
+        scp.write_profile_saved_login_state(
+            str(p1_dir),
+            logged_in=True,
+            user_email="nick_a@gmail.com",
+            user_id="user-A-001",
+            plan_type="plus",
+        )
+        old_proj_url = "https://chatgpt.com/g/g-p-emaila1/project"
+        old_title_url = "https://chatgpt.com/g/g-p-titlea1/project"
+
+        if is_mx:
+            pm.register_manual_project("acc_1", old_proj_url, name="MX_NickA_P01", tab_index=0)
+            b_init = {
+                "acc_id": "acc_1",
+                "cg_project_id": "g-p-emaila1",
+                "cg_project_url": old_proj_url,
+                "project_name": "MX_NickA_P01",
+                "tab_index": 0,
+                "owner_email": "nick_a@gmail.com",
+                "owner_user_id": "user-A-001",
+                "owner_identity": "nick_a@gmail.com",
+            }
+            pm._state.setdefault("item_bindings", {})["ID_A1"] = b_init
+            pm._save_registry_locked()
+        else:
+            pm.register_project("acc_1", old_proj_url, name="JP_NickA_P01", tab_slot=0)
+            pm.bind_idea_to_project("ID_A1", "g-p-emaila1", acc_id="acc_1")
+
+        # Lưu 1 dàn ý `ID_A1` gắn Project của Email A + 1 bài mới `ID_B1` chưa gắn Project
+        for mid in ("ID_A1", "ID_B1"):
+            d = adas.projects_dir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            ol = (
+                "[PART 1] CANON_TABLE PAYOFF_LEDGER RETENTION_LEDGER\n" + ("Esquema del padre carpintero. " * 25)
+                if is_mx
+                else ("STORY BIBLE SCENE LOGIC LEDGER APPROVED_FOR_DRAFTING\n" + ("老職人の定年後の再会物語。" * 35))
+            )
+            (d / "step3_architecture.txt").write_text(ol, encoding="utf-8")
+        adas.save_ideas_list([
+            {
+                "ma_id": "ID_A1",
+                "locked_title": "Bai cu cua Email A",
+                "title_es" if is_mx else "title_ja": "Bai cu cua Email A",
+                "has_outline": True,
+                "approved_for_script": True,
+                "bound_acc_id": "acc_1",
+                "bound_cg_project_id": "g-p-emaila1",
+                "bound_cg_project_url": old_proj_url,
+                "bound_project_name": "NickA_P01",
+                "bound_owner_email": "nick_a@gmail.com",
+                "bound_owner_user_id": "user-A-001",
+                "bound_owner_identity": "nick_a@gmail.com",
+            },
+            {
+                "ma_id": "ID_B1",
+                "locked_title": "Bai moi tren Email B",
+                "title_es" if is_mx else "title_ja": "Bai moi tren Email B",
+                "has_outline": True,
+                "approved_for_script": True,
+            },
+        ])
+        pm.save_workflow_config({"use_project_only_workflow": True, "tabs_per_account": 3, "max_items_per_cg_project": 10})
+
+        # Lưu thêm Title Engine Project đã đồng bộ của Email A trên `acc_1` + 1 tiêu đề trong Kho để auto-upload
+        t_cfg = stps.bind_project_url_to_account(
+            title_svc.get_config(),
+            "acc_1",
+            old_title_url,
+            owner_email="nick_a@gmail.com",
+            owner_user_id="user-A-001",
+            owner_identity="nick_a@gmail.com",
+        )
+        t_cfg = stps.record_project_synced(t_cfg, old_title_url, "acc_1", count=1, sha256="abc", method="project_files")
+        title_svc.save_config(t_cfg)
+        if hasattr(title_svc, "import_titles_from_text"):
+            title_svc.import_titles_from_text("Tieu de luu tu may cho Nick moi", source_label="TEST_ARCHIVE")
+
+        # Giả lập `nick_a@gmail.com` trên `acc_1` bị cooldown trước khi user đổi Email
+        cgw.mark_account_rate_limited("acc_1", reason="Rate limit cua Email A", cooldown_sec=1800)
+        assert cgw.is_account_in_cooldown("acc_1")[0] is True
+
+        # Bước 2: User đăng nhập `nick_b@gmail.com` vào CHÍNH Chrome slot `acc_1`!
+        p1_port = new_cfg["acc_1"]["port"]
+        monkeypatch.setattr(
+            cgw,
+            "_cdp_get_tabs",
+            lambda port, timeout=1.2: (
+                [{"id": "tab_b_1", "url": "https://chatgpt.com/", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p1_port}/b"}]
+                if int(port) == int(p1_port)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            cgw,
+            "_cdp_eval_js",
+            lambda ws, expr, await_promise=False, timeout=4.0: {
+                "logged_in": True,
+                "definitive": True,
+                "user": "nick_b@gmail.com",
+                "user_email": "nick_b@gmail.com",
+                "user_id": "user-B-002",
+                "account_id": "acct-B-002",
+                "plan": "plus",
+            },
+        )
+        monkeypatch.setattr(cgw, "_install_chatgpt_tab_protection_js", lambda *_a, **_kw: None)
+
+        st_inspect = cgw._inspect_account_login_state("acc_1", force_verify=True)
+        assert st_inspect["logged_in"] is True
+        assert st_inspect["user_email"] == "nick_b@gmail.com"
+        assert st_inspect["identity_key"] == "nick_b@gmail.com"
+        assert st_inspect["identity_changed"] is True
+        # Đổi sang Email mới phải tự xóa cooldown limit cũ của Email A!
+        assert cgw.is_account_in_cooldown("acc_1")[0] is False
+        assert scp.read_profile_saved_login_state(str(p1_dir)).get("user_email") == "nick_b@gmail.com"
+
+        # Kiểm tra /api/projects/check-health phát hiện chính xác g-p-emaila1 & ID_A1 là IDENTITY_CHANGED!
+        r_hc = c.post("/api/projects/check-health", headers=hdr, json={"verify_urls": False, "auto_clean": False})
+        assert r_hc.status_code == 200
+        hc_sum = r_hc.json()["summary"]
+        assert hc_sum["dead_bound_count"] == 1
+        assert hc_sum["dead_bound_ideas"][0]["ma_id"] == "ID_A1"
+        assert hc_sum["dead_bound_ideas"][0]["health"] == "IDENTITY_CHANGED"
+
+        # Bước 3: Chạy `ID_B1` (chưa gắn Project) và `ID_A1` (từng gắn Project của Email A) trên `acc_1` (`nick_b@gmail.com`):
+        # Cả hai KHÔNG ĐƯỢC reuse `g-p-emaila1` và KHÔNG ĐƯỢC mở URL cũ!
+        seen_urls = []
+        created_seq = {"n": 0}
+        title_uploads = []
+
+        class _FakeEmailBSession:
+            SUPPORTS_DONE_RE = True
+
+            def __init__(self, project_id, acc_id=None, exclude_accs=None, cg_project_url=None, **kw):
+                self.project_id = project_id
+                self.acc_id = "acc_1"
+                self.cfg = {"label": "Acc #1", "port": p1_port}
+                self.port = p1_port
+                self.cg_project_url = cg_project_url
+                self.tab_id = "tab_b_1"
+                self.ws_url = f"ws://127.0.0.1:{p1_port}/b"
+                self.expected_owner_email = ""
+                self.expected_owner_identity = ""
+                if cg_project_url:
+                    seen_urls.append(cg_project_url)
+
+            def set_project_url(self, u, owner_acc=None, **kw):
+                assert u != old_proj_url, "Không được mở lại Project của Email A trên Email B!"
+                assert u != old_title_url, "Không được mở lại Title Project của Email A trên Email B!"
+                self.cg_project_url = u
+                if u:
+                    seen_urls.append(u)
+
+            def open_session_tab(self, **kw):
+                return True
+
+            def close_session_tab(self, keep_open=False):
+                return True
+
+            def start_fresh_chat(self, *a, **kw):
+                return True
+
+            def ensure_project_only(self, *a, **kw):
+                return True
+
+            def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+                created_seq["n"] += 1
+                pid = f"g-p-emailb-{ch[:2]}-{created_seq['n']}"
+                url = f"https://chatgpt.com/g/{pid}/project"
+                return {"cg_project_id": pid, "project_url": url, "name": project_name, "memory_mode": "project-only"}
+
+            def ensure_project_only(self, *a, **kw):
+                return True
+
+            def upload_file_cdp(self, *a, **kw):
+                return True
+
+            def attach_file_to_project_sources(self, *a, **kw):
+                return {"ok": True}
+
+            def check_project_url_accessible(self, u, **kw):
+                return {"accessible": True, "auth_expired": False, "not_found": False}
+
+            def send_prompt_and_wait(self, prompt, **kw):
+                assert self.cg_project_url != old_proj_url
+                lbl = str(kw.get("step_label") or "")
+                if is_mx:
+                    if lbl.startswith("STAGE_A"):
+                        return "[PART 1]\n" + ("Texto B1. " * 1100) + "\n[PART 2]\n" + ("Texto B2. " * 1200)
+                    if lbl.startswith("STAGE_B"):
+                        return "[PART 3]\n" + ("Texto B3. " * 1000) + "\n[PART 4]\n" + ("Texto B4. " * 1000) + "\n[PART 5]\n" + ("Texto B5. " * 1000)
+                    if lbl.startswith("STAGE_C"):
+                        return "[PART 6]\n" + ("Texto B6. " * 1000) + "\n[PART 7]\n" + ("Texto B7. " * 1000)
+                    return "TITULO: Nuevo Email B\nDESCRIPCION: SEO completo " + ("detalle " * 40)
+                if "PART_A" in lbl or "PART_B" in lbl or "PART_C" in lbl:
+                    return "新しいメールアカウント用の脚本本文です。" * 900
+                return "TITLE: Email B\nDESCRIPTION: SEO JP " + ("詳細" * 120)
+
+        monkeypatch.setattr(cgw, "ChatGPTWebSession", _FakeEmailBSession)
+        if is_mx:
+            monkeypatch.setattr(mx_eng_mod.cgweb, "ChatGPTWebSession", _FakeEmailBSession)
+        else:
+            monkeypatch.setattr(jp_eng_mod, "ChatGPTWebSession", _FakeEmailBSession)
+
+        for target_id in ("ID_B1", "ID_A1"):
+            if is_mx:
+                adas.run_single_project(target_id, only_outline=False, run_qa_override=False, generate_green_override=False)
+            else:
+                adas.run_single_idea_pipeline_sync(target_id, only_outline=False, auto_produce_video=False, defer_video_handoff=True)
+
+        assert all(u != old_proj_url for u in seen_urls)
+        rows_after = {x["ma_id"]: x for x in adas.load_saved_ideas()}
+        for target_id in ("ID_B1", "ID_A1"):
+            assert rows_after[target_id]["bound_acc_id"] == "acc_1"
+            assert rows_after[target_id]["bound_cg_project_id"] != "g-p-emaila1"
+            assert rows_after[target_id]["bound_owner_email"] == "nick_b@gmail.com"
+            assert rows_after[target_id]["bound_owner_identity"] == "nick_b@gmail.com"
+
+        # Bước 4: Kiểm tra Tìm Tiêu Đề trên cùng `acc_1` (`nick_b@gmail.com`) -> tự tạo Project mới + auto upload Bảng Tiêu Đề!
+        monkeypatch.setattr(
+            stps,
+            "upload_file_to_project_or_seed_chat",
+            lambda sess, fpath, purl, **kw: (title_uploads.append(purl) or {"ok": True, "method": "project_files"}),
+        )
+        t_res = title_svc.ensure_title_project(acc_id="acc_1")
+        assert t_res["ok"] is True
+        assert t_res["created"] is True
+        assert t_res["project_url"] != old_title_url
+        assert t_res["project_url"] in title_uploads
+        t_cfg_after = title_svc.get_config()
+        assert t_cfg_after["title_project_identities"]["acc_1"]["owner_email"] == "nick_b@gmail.com"
+        assert t_cfg_after["title_projects_by_identity"]["nick_b@gmail.com"] == t_res["project_url"]
+
+
+def test_newly_logged_account_activates_mid_batch_after_restart_and_spreads_both_channels(
+    isolated_writer_env,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    Kiểm chứng triệt để vấn đề 1 ở CẢ 2 KÊNH (Nhật Drama & Padre MX):
+    1. Profile có Cookies nhỏ (20KB < 45KB như Chrome mới thực tế) + vừa cập nhật cookie mới sau restart
+       vẫn được `_profile_has_saved_chatgpt_login` mở lại chuẩn xác; đồng thời trong `manual_login_grace`
+       không bị poll trạng thái ghi đè `logged_in=False`.
+    2. Khi cả `acc_1` và `acc_2` đều đăng nhập, hệ thống rải đều 1 Tab/Acc trước (`acc_1` -> `acc_2`),
+       không nhồi cả 3 tab vào `acc_1` trước khi sờ tới `acc_2`.
+    3. Khi batch đang chạy dở với chỉ `acc_1` (giới hạn 2 luồng/nick -> chỉ 2 bài đầu chạy trên `acc_1`),
+       người dùng vừa đăng nhập thêm `acc_2` GIỮA CHỪNG thì các bài đang xếp hàng tự mở rộng luồng và
+       chạy NGAY trên `acc_2` trong chính batch đang chạy đó (không cần tắt bật lại)!
+    """
+    import threading
+    import time
+    from shared import shared_chatgpt_profiles as scp
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+    from channels.padre_mx.backend import chatgpt_web_client as mx_cgw
+    from channels.nhat_drama.backend import adas_script_engine as jp_eng_mod
+    from channels.padre_mx.backend import adas_script_engine as mx_eng_mod
+
+    app, _c, tmp_path = isolated_writer_env
+
+    for ch, cgw in (("nhat_drama", jp_cgw), ("padre_mx", mx_cgw)):
+        # 1) Kiểm tra profile mới Cookies 20,480 bytes (< 45KB) + manual grace + cookie re-login sau timestamp cũ
+        prof_root = tmp_path / f"_TEST_NEWACC_{ch}"
+        monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(prof_root))
+        p2 = prof_root / "BROWSER_PROFILE_2"
+        (p2 / "Default" / "Network").mkdir(parents=True, exist_ok=True)
+        cookie_p2 = p2 / "Default" / "Network" / "Cookies"
+        cookie_p2.write_bytes(b"C" * 20480)
+        assert cgw._profile_has_saved_chatgpt_login(str(p2)) is True
+
+        # Nếu từng ghi logged_in=False cách đây 30s rồi user mới mở Chrome đăng nhập (cookie mtime mới hơn > 5s) -> True!
+        scp.write_profile_saved_login_state(str(p2), logged_in=False, reason="Out cu")
+        info_f = p2 / ".studio_account_info.json"
+        old_d = json.loads(info_f.read_text(encoding="utf-8"))
+        old_d["ts"] = time.time() - 30.0
+        info_f.write_text(json.dumps(old_d), encoding="utf-8")
+        cookie_p2.write_bytes(b"N" * 20480)
+        assert cgw._profile_has_saved_chatgpt_login(str(p2)) is True
+
+        # Khi đang ở trong `manual_login_grace` và trình duyệt đang hiện trang login -> KHÔNG được ghi logged_in=False đè lên đĩa!
+        scp.write_profile_saved_login_state(str(p2), logged_in=True, user_email="keep@ok.com")
+        scp.mark_manual_login_opened("acc_2", ttl_sec=300.0)
+        new_cfg = scp.build_shared_chatgpt_accounts_config()
+        monkeypatch.setattr(cgw, "ACCOUNTS_CONFIG", new_cfg)
+        monkeypatch.setattr(
+            cgw,
+            "_cdp_get_tabs",
+            lambda port, timeout=1.2, nc=new_cfg: (
+                [{"id": "t_login", "url": "https://chatgpt.com/auth/login", "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/l"}]
+                if int(port) == int(nc["acc_2"]["port"])
+                else None
+            ),
+        )
+        monkeypatch.setattr(cgw, "_install_chatgpt_tab_protection_js", lambda *_a, **_kw: None)
+        cgw._inspect_account_login_state("acc_2", force_verify=True)
+        assert scp.read_profile_saved_login_state(str(p2)).get("logged_in") is True
+        scp.clear_manual_login_grace("acc_2")
+
+        # 2) Kiểm tra Padre MX `acquire_project_for_item` rải đều 1 Tab/Nick (`acc_1` -> `acc_2`) trước khi mở Tab 2
+        ctx = app.state.contexts[ch]
+        adas = ctx["adas_engine"]
+        pm = adas.cg_project_manager
+        pm.save_workflow_config({"use_project_only_workflow": True, "tabs_per_account": 2, "max_items_per_cg_project": 10})
+        if ch == "padre_mx":
+            live_2 = {
+                "acc_1": {"acc_id": "acc_1", "logged_in": True, "user_email": "a1@test.com", "identity_key": "a1@test.com"},
+                "acc_2": {"acc_id": "acc_2", "logged_in": True, "user_email": "a2@test.com", "identity_key": "a2@test.com"},
+            }
+            cnt_cr = {"n": 0}
+            def _cr_spread(acc, pn, ti):
+                cnt_cr["n"] += 1
+                pid = f"g-p-spr-{acc}-{ti}-{cnt_cr['n']}"
+                return pid, f"https://chatgpt.com/g/{pid}/project"
+            b1 = pm.acquire_project_for_item("SPR_1", allowed_accs=["acc_1", "acc_2"], create_fn=_cr_spread, live_accounts_status=live_2)
+            b2 = pm.acquire_project_for_item("SPR_2", allowed_accs=["acc_1", "acc_2"], create_fn=_cr_spread, live_accounts_status=live_2)
+            assert {b1["acc_id"], b2["acc_id"]} == {"acc_1", "acc_2"}
+            pm.release_project_in_use(b1["cg_project_id"], "SPR_1")
+            pm.release_project_in_use(b2["cg_project_id"], "SPR_2")
+
+        # 3) Kiểm tra kích hoạt nick #2 GIỮA CHỪNG khi batch đang chạy với nick #1!
+        is_mx = (ch == "padre_mx")
+        # Reset sạch project cũ để đo ròng batch mới
+        if is_mx:
+            pm._state["projects"] = []
+            pm._state["item_bindings"] = {}
+        else:
+            pm._state["projects"] = {}
+            pm._state["idea_bindings"] = {}
+        pm._in_use_projects.clear()
+        pm._save_registry_locked()
+
+        mids = [f"MID_HOT_{ch[:2]}_{i}" for i in range(1, 5)]
+        ideas_batch = []
+        for mid in mids:
+            d = adas.projects_dir / mid
+            d.mkdir(parents=True, exist_ok=True)
+            ol = (
+                "[PART 1] CANON_TABLE PAYOFF_LEDGER RETENTION_LEDGER\n" + ("Esquema dinamico. " * 25)
+                if is_mx
+                else ("二アカウント動的並列テスト。" * 35)
+            )
+            (d / "step3_architecture.txt").write_text(ol, encoding="utf-8")
+            ideas_batch.append({
+                "ma_id": mid,
+                "locked_title": f"Titulo {mid}",
+                "title_es" if is_mx else "title_ja": f"Titulo {mid}",
+                "has_outline": True,
+                "approved_for_script": True,
+            })
+        adas.save_ideas_list(ideas_batch)
+
+        state_live = {"acc2_online": False}
+        rr_lock = threading.Lock()
+        used_accs_map: Dict[str, str] = {}
+        two_started_ev = threading.Event()
+        acc2_picked_ev = threading.Event()
+        release_acc1_ev = threading.Event()
+
+        class _FakeDynCGWeb:
+            ACCOUNTS_CONFIG = {
+                "acc_1": {"label": "Acc #1", "port": 9222, "profile_dir": str(prof_root / "BROWSER_PROFILE")},
+                "acc_2": {"label": "Acc #2", "port": 9223, "profile_dir": str(prof_root / "BROWSER_PROFILE_2")},
+            }
+            CHATGPT_ACC_IDS = ("acc_1", "acc_2")
+
+            @staticmethod
+            def ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+                return ["acc_1", "acc_2"] if state_live["acc2_online"] else ["acc_1"]
+
+            @staticmethod
+            def check_all_web_accounts_status(force_refresh=False, auto_close_logged_out=False):
+                accs = {
+                    "acc_1": {
+                        "acc_id": "acc_1", "label": "Acc #1", "port": 9222,
+                        "browser_open": True, "logged_in": True,
+                        "user_email": "one@live.com", "identity_key": "one@live.com",
+                    },
+                    "acc_2": {
+                        "acc_id": "acc_2", "label": "Acc #2", "port": 9223,
+                        "browser_open": state_live["acc2_online"],
+                        "logged_in": state_live["acc2_online"],
+                        "user_email": "two@live.com" if state_live["acc2_online"] else "",
+                        "identity_key": "two@live.com" if state_live["acc2_online"] else "",
+                    },
+                }
+                return {"success": True, "accounts": accs}
+
+            @staticmethod
+            def is_account_in_cooldown(aid):
+                return (False, 0, "")
+
+            @staticmethod
+            def sweep_completed_and_idle_tabs_across_all_accounts():
+                return {"ok": True}
+
+        if not is_mx:
+            monkeypatch.setattr(jp_cgw, "ACCOUNTS_CONFIG", _FakeDynCGWeb.ACCOUNTS_CONFIG)
+            monkeypatch.setattr(jp_cgw, "CHATGPT_ACC_IDS", ("acc_1", "acc_2"))
+            monkeypatch.setattr(jp_cgw, "ensure_all_saved_chatgpt_accounts_open", _FakeDynCGWeb.ensure_all_saved_chatgpt_accounts_open)
+            monkeypatch.setattr(jp_cgw, "check_all_web_accounts_status", _FakeDynCGWeb.check_all_web_accounts_status)
+            monkeypatch.setattr(jp_cgw, "is_account_in_cooldown", _FakeDynCGWeb.is_account_in_cooldown)
+            monkeypatch.setattr(jp_cgw, "sweep_completed_and_idle_tabs_across_all_accounts", _FakeDynCGWeb.sweep_completed_and_idle_tabs_across_all_accounts)
+            monkeypatch.setattr(jp_eng_mod, "is_account_in_cooldown", _FakeDynCGWeb.is_account_in_cooldown)
+        else:
+            monkeypatch.setattr(mx_eng_mod, "cgweb", _FakeDynCGWeb)
+
+        cr_counter = {"n": 0}
+        # Ghi đè MAX_THREADS_PER_ACCOUNT = 2 (trong nhat_drama) để batch 4 bài khóa đầu ở 2 bài trên acc_1!
+        if not is_mx:
+            monkeypatch.setattr(jp_cgw, "MAX_THREADS_PER_ACCOUNT", 2)
+
+        class _FakeDynSession:
+            SUPPORTS_DONE_RE = True
+
+            def __init__(self, project_id, acc_id=None, exclude_accs=None, cg_project_url=None, **kw):
+                self.project_id = project_id
+                if acc_id in ("acc_1", "acc_2") and (acc_id == "acc_1" or state_live["acc2_online"]):
+                    self.acc_id = acc_id
+                else:
+                    # Pick least loaded online account
+                    avail = ["acc_1", "acc_2"] if state_live["acc2_online"] else ["acc_1"]
+                    with rr_lock:
+                        counts = {a: sum(1 for v in used_accs_map.values() if v == a) for a in avail}
+                        self.acc_id = min(avail, key=lambda a: counts[a])
+                self.cfg = _FakeDynCGWeb.ACCOUNTS_CONFIG[self.acc_id]
+                self.port = self.cfg["port"]
+                self.cg_project_url = cg_project_url
+                self.tab_id = f"tab_{project_id}"
+                self.ws_url = f"ws://127.0.0.1:{self.port}/{self.tab_id}"
+                with rr_lock:
+                    if not project_id.startswith("MID_HOT_") or project_id not in used_accs_map:
+                        used_accs_map[project_id] = self.acc_id
+                    if sum(1 for v in used_accs_map.values() if v == "acc_1") >= 2:
+                        two_started_ev.set()
+                    if self.acc_id == "acc_2":
+                        acc2_picked_ev.set()
+
+            def set_project_url(self, u, **kw):
+                self.cg_project_url = u
+
+            def open_session_tab(self, **kw):
+                return True
+
+            def close_session_tab(self, keep_open=False):
+                return True
+
+            def start_fresh_chat(self, *a, **kw):
+                return True
+
+            def ensure_project_only(self, *a, **kw):
+                return True
+
+            def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+                with rr_lock:
+                    cr_counter["n"] += 1
+                    pid = f"g-p-dyn-{cr_counter['n']}"
+                return {"cg_project_id": pid, "project_url": f"https://chatgpt.com/g/{pid}/project", "name": project_name, "memory_mode": "project-only"}
+
+            def send_prompt_and_wait(self, prompt, **kw):
+                if self.acc_id == "acc_1":
+                    # Giữ 2 luồng đầu trên acc_1 cho tới khi `acc_2` bật online & nhận bài kế tiếp ngay trong lúc acc_1 vẫn đang chạy!
+                    release_acc1_ev.wait(timeout=12.0)
+                lbl = str(kw.get("step_label") or "")
+                if is_mx:
+                    if lbl.startswith("STAGE_A"):
+                        return "[PART 1]\n" + ("Parte uno. " * 1100) + "\n[PART 2]\n" + ("Parte dos. " * 1200)
+                    if lbl.startswith("STAGE_B"):
+                        return "[PART 3]\n" + ("Parte tres. " * 1000) + "\n[PART 4]\n" + ("Parte cuatro. " * 1000) + "\n[PART 5]\n" + ("Parte cinco. " * 1000)
+                    if lbl.startswith("STAGE_C"):
+                        return "[PART 6]\n" + ("Parte seis. " * 1000) + "\n[PART 7]\n" + ("Parte siete. " * 1000)
+                    return "TITULO: Dinamico\nDESCRIPCION: SEO completo " + ("detalle " * 40)
+                if "PART_A" in lbl or "PART_B" in lbl or "PART_C" in lbl:
+                    return "二番目のアカウントが即座に動作開始しました。" * 900
+                return "TITLE: Dyn\nDESCRIPTION: SEO JP " + ("詳細" * 120)
+
+        if not is_mx:
+            monkeypatch.setattr(jp_cgw, "ChatGPTWebSession", _FakeDynSession)
+            monkeypatch.setattr(jp_eng_mod, "ChatGPTWebSession", _FakeDynSession)
+            monkeypatch.setattr(jp_cgw, "select_best_available_account", lambda pref=None, project_id=None, exclude_accs=None: (
+                "acc_2" if (state_live["acc2_online"] and sum(1 for v in used_accs_map.values() if v == "acc_1") >= 2) else (pref or "acc_1")
+            ))
+            monkeypatch.setattr(jp_eng_mod, "select_best_available_account", jp_cgw.select_best_available_account)
+            adas.start_run_ideas_async(mids, auto_produce_video=False, only_outline=False)
+        else:
+            monkeypatch.setattr(_FakeDynCGWeb, "ChatGPTWebSession", _FakeDynSession, raising=False)
+            adas.start_run_ideas_async(
+                ma_ids=mids,
+                only_outline=False,
+                run_qa_step5=False,
+                generate_green_only=False,
+            )
+
+        assert two_started_ev.wait(timeout=8.0), f"[{ch}] Hai luồng đầu trên acc_1 không kịp chạy"
+        # NGAY TRONG LÚC acc_1 vẫn đang chạy 2 bài đầu (chưa thả release_acc1_ev!), bật acc_2 đăng nhập online:
+        state_live["acc2_online"] = True
+        try:
+            assert acc2_picked_ev.wait(timeout=10.0), f"[{ch}] Đăng nhập thêm acc_2 giữa chừng phải chạy NGAY trên acc_2 mà không cần chờ acc_1 xong!"
+        finally:
+            release_acc1_ev.set()
+
+        # Chờ cả batch hoàn thành sạch sẽ trên cả 2 acc
+        deadline_done = time.time() + 18.0
+        while time.time() < deadline_done:
+            st_b = adas.get_state() if is_mx else adas.state
+            running_now = st_b.get("running") if is_mx else (st_b.get("status") == "running" or adas.is_running)
+            if not running_now:
+                break
+            time.sleep(0.15)
+
+        assert "acc_1" in set(used_accs_map.values())
+        assert "acc_2" in set(used_accs_map.values())
+
+
+
 
 
 

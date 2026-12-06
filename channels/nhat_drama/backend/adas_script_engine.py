@@ -5648,12 +5648,22 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         p_reg = self.cg_project_manager._state["projects"].get(b_pid_chk) or {}
                         p_st_up = str(p_reg.get("status") or "").upper()
                         p_dead_reg = b_pid_chk in (self.cg_project_manager._state.get("dead_projects") or {})
+                    st_live_pre: Dict[str, Any] = {}
+                    try:
+                        from .chatgpt_web_client import check_all_web_accounts_status
+                        st_live_pre = (check_all_web_accounts_status(force_refresh=False) or {}).get("accounts", {})
+                    except Exception:
+                        st_live_pre = {}
                     h_old = scp.evaluate_project_health(
                         b_acc_chk,
                         project_status=p_st_up,
                         inaccessible_flag=(p_st_up == "INACCESSIBLE"),
                         inaccessible_reason=str(p_reg.get("dead_reason") or ""),
+                        live_accounts_status=st_live_pre or None,
                         treat_no_profile_as_dead=False,
+                        owner_email=str(existing_binding.get("bound_owner_email") or p_reg.get("owner_email") or ""),
+                        owner_user_id=str(existing_binding.get("bound_owner_user_id") or p_reg.get("owner_user_id") or ""),
+                        owner_identity=str(existing_binding.get("bound_owner_identity") or p_reg.get("owner_identity") or ""),
                     )
                     pref_switched_away = bool(
                         preferred_acc_id
@@ -5662,7 +5672,12 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     )
                     excluded_old = bool(exclude_accs and b_acc_chk in exclude_accs)
                     if p_dead_reg or (not h_old["usable"]) or pref_switched_away or excluded_old:
-                        dead_st = "INACCESSIBLE" if p_st_up == "INACCESSIBLE" else "DEAD_ACCOUNT"
+                        ph_old = str(h_old.get("health") or "").upper()
+                        dead_st = (
+                            "INACCESSIBLE"
+                            if p_st_up == "INACCESSIBLE"
+                            else ("IDENTITY_CHANGED" if ph_old == "IDENTITY_CHANGED" else "DEAD_ACCOUNT")
+                        )
                         self.cg_project_manager.unbind_idea_project(
                             ma_id,
                             mark_project_dead=bool(p_dead_reg or not h_old["usable"]),
@@ -5674,7 +5689,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             idea_for_bind.pop(_bk, None)
                         log_info(
                             "SCRIPT",
-                            f"[{ma_id}] 🧹 Nick/Project cũ ({b_acc_chk} · {b_pid_chk}) đã Out/hỏng -> gỡ link cũ, tự chuyển sang Nick còn sống để viết tiếp từ Dàn Ý!",
+                            f"[{ma_id}] 🧹 Nick/Project cũ ({b_acc_chk} · {b_pid_chk}) đã Out/hỏng/đổi Email -> gỡ link cũ, tự chuyển sang Nick/Project mới!",
                             project_id=ma_id,
                         )
                         existing_binding = None
@@ -5735,16 +5750,25 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             exclude_accs=set(),
                             cg_project_url=bound_cg_project_url,
                         )
+                        session.expected_owner_email = str(existing_binding.get("bound_owner_email") or "")
+                        session.expected_owner_identity = str(existing_binding.get("bound_owner_identity") or "")
                         provider_label = f"ChatGPT Project-Only ({bound_project_name})"
                         existing_acquired = True
 
                 if not existing_acquired:
                     max_tabs_cfg = max(1, int(wf_cfg.get("tabs_per_account", 3) or 3))
                     old_b_acc = str(existing_binding["bound_acc_id"]) if (existing_binding and existing_binding.get("bound_acc_id")) else ""
-                    old_acc_busy_full = bool(
-                        old_b_acc and len(self.cg_project_manager.get_busy_tab_slots(old_b_acc)) >= max_tabs_cfg
-                    )
-                    if old_b_acc and not is_account_in_cooldown(old_b_acc)[0] and (not old_acc_busy_full or preferred_acc_id == old_b_acc):
+                    old_acc_busy_slots = len(self.cg_project_manager.get_busy_tab_slots(old_b_acc)) if old_b_acc else 0
+                    old_acc_busy_full = bool(old_b_acc and old_acc_busy_slots >= max_tabs_cfg)
+                    # Nếu Project cũ không đang khóa được (existing_acquired=False vì đang bận tab khác) VÀ chưa chỉ định nick cứng:
+                    # ưu tiên phân tán sang nick đang rảnh nhất (0 nhồi hết sang nick cũ nếu có nick #2/#3 vừa đăng nhập!)
+                    should_spread_other_acc = bool(can_rebalance_project and old_acc_busy_slots > 0 and not preferred_acc_id)
+                    if (
+                        old_b_acc
+                        and not is_account_in_cooldown(old_b_acc)[0]
+                        and not should_spread_other_acc
+                        and (not old_acc_busy_full or preferred_acc_id == old_b_acc)
+                    ):
                         target_acc = old_b_acc
                     else:
                         extra_ex = ({old_b_acc} if old_acc_busy_full else set())
@@ -5810,11 +5834,16 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         bound_cg_project_url=bound_cg_project_url,
                         bound_tab_slot=binding.get("bound_tab_slot"),
                         bound_project_name=bound_project_name,
+                        bound_owner_email=str(binding.get("bound_owner_email") or ""),
+                        bound_owner_user_id=str(binding.get("bound_owner_user_id") or ""),
+                        bound_owner_identity=str(binding.get("bound_owner_identity") or ""),
                     )
 
                     if created_session_box["session"] is not None:
                         session = created_session_box["session"]
                         session.set_project_url(bound_cg_project_url)
+                        session.expected_owner_email = str(binding.get("bound_owner_email") or "")
+                        session.expected_owner_identity = str(binding.get("bound_owner_identity") or "")
                         tab_already_open = True
                     else:
                         session = ChatGPTWebSession(
@@ -5823,6 +5852,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             exclude_accs=exclude_accs,
                             cg_project_url=bound_cg_project_url,
                         )
+                        session.expected_owner_email = str(binding.get("bound_owner_email") or "")
+                        session.expected_owner_identity = str(binding.get("bound_owner_identity") or "")
                     provider_label = f"ChatGPT Project-Only ({bound_project_name})"
 
                 if hasattr(session, "on_project_account_switched"):
@@ -5880,6 +5911,9 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 bound_cg_project_url=bound_cg_project_url,
                                 bound_tab_slot=new_b.get("bound_tab_slot"),
                                 bound_project_name=bound_project_name,
+                                bound_owner_email=str(new_b.get("bound_owner_email") or ""),
+                                bound_owner_user_id=str(new_b.get("bound_owner_user_id") or ""),
+                                bound_owner_identity=str(new_b.get("bound_owner_identity") or ""),
                             )
                             return bound_cg_project_url
                         return None
@@ -5918,8 +5952,10 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     old_b_pid = bound_cg_project_id
                     old_b_acc = bound_acc_locked or getattr(session, "acc_id", "")
                     is_404 = bool(getattr(session, "project_inaccessible_detected", False))
+                    raw_inacc_rs = str(getattr(session, "project_inaccessible_reason", "") or "")
+                    is_ident_chg = "ACCOUNT_IDENTITY_CHANGED" in raw_inacc_rs
                     dead_reason_live = (
-                        getattr(session, "project_inaccessible_reason", "")
+                        raw_inacc_rs
                         or ("Project cũ 404/không mở được" if is_404 else f"Nick {old_b_acc} vừa bị đăng xuất")
                     )
                     if old_b_pid:
@@ -5927,7 +5963,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         self.cg_project_manager.unbind_idea_project(
                             ma_id,
                             mark_project_dead=True,
-                            dead_status=("INACCESSIBLE" if is_404 else "DEAD_ACCOUNT"),
+                            dead_status=("IDENTITY_CHANGED" if is_ident_chg else ("INACCESSIBLE" if is_404 else "DEAD_ACCOUNT")),
                             dead_reason=dead_reason_live,
                         )
                     self._release_acc_tab_slot(allocated_slot_acc, allocated_tab_slot)
@@ -5939,7 +5975,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     ex_live = set(exclude_accs or set())
                     if getattr(session, "logged_out_detected", False) and old_b_acc:
                         ex_live.add(old_b_acc)
-                    if getattr(session, "project_inaccessible_detected", False) and not getattr(session, "logged_out_detected", False):
+                    if is_404 and not is_ident_chg and not getattr(session, "logged_out_detected", False):
                         new_live_acc = old_b_acc or select_best_available_account(preferred_acc_id, project_id=ma_id, exclude_accs=ex_live)
                     else:
                         new_live_acc = select_best_available_account(None, project_id=ma_id, exclude_accs=ex_live)
@@ -5991,6 +6027,9 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         bound_cg_project_url=bound_cg_project_url,
                         bound_tab_slot=new_binding.get("bound_tab_slot"),
                         bound_project_name=bound_project_name,
+                        bound_owner_email=str(new_binding.get("bound_owner_email") or ""),
+                        bound_owner_user_id=str(new_binding.get("bound_owner_user_id") or ""),
+                        bound_owner_identity=str(new_binding.get("bound_owner_identity") or ""),
                     )
                     log_info(
                         "SCRIPT",
@@ -7395,66 +7434,120 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         def _worker():
             from concurrent.futures import ThreadPoolExecutor, wait as futures_wait, FIRST_COMPLETED
             from .chatgpt_web_client import (
+                CHATGPT_ACC_IDS,
                 check_all_web_accounts_status,
                 ensure_all_saved_chatgpt_accounts_open,
                 sweep_completed_and_idle_tabs_across_all_accounts,
                 MAX_THREADS_PER_ACCOUNT,
             )
 
-            acct_ctx: Dict[str, Any] = {"ready": False, "active_accs": ["acc_1"], "max_workers": 1}
+            pool_max_cap = max(
+                MAX_THREADS_PER_ACCOUNT,
+                len(CHATGPT_ACC_IDS) * MAX_THREADS_PER_ACCOUNT,
+            )
+            acct_ctx: Dict[str, Any] = {
+                "ready": False,
+                "active_accs": ["acc_1"],
+                "max_workers": MAX_THREADS_PER_ACCOUNT,
+                "last_refresh_ts": 0.0,
+            }
+            acct_refresh_lock = threading.Lock()
             processed_ids: List[str] = []   # Toàn bộ mã đã nhận trong phiên (kể cả mã nạp thêm khi Chạy Tiếp)
             swept_ids: Set[str] = set()     # Mã đã quét vét Thumbnail/Render cuối phiên
             executor_box: Dict[str, Any] = {"ex": None}
             futs: Dict[Any, str] = {}
             counters = {"submitted": 0, "done": 0}
 
-            def _setup_accounts() -> None:
-                if acct_ctx["ready"]:
+            def _setup_accounts(force_refresh: bool = False) -> None:
+                now_ts = time.time()
+                if (
+                    acct_ctx["ready"]
+                    and not force_refresh
+                    and (now_ts - float(acct_ctx.get("last_refresh_ts") or 0.0)) < 3.5
+                ):
                     return
-                if provider_norm in ("gemini_4_pro", "gemini_3_8_high", "hybrid_gemini_chatgpt"):
-                    st_gem = check_all_gemini_accounts_status().get("accounts", {})
-                    logged_accs = [aid for aid, a in st_gem.items() if a.get("logged_in")]
-                    if preferred_acc_id and preferred_acc_id in GEMINI_ACC_IDS:
-                        active_accs = [preferred_acc_id]
-                        pool_size = MAX_THREADS_PER_ACCOUNT
+                with acct_refresh_lock:
+                    now_in = time.time()
+                    is_first_setup = not acct_ctx["ready"]
+                    if (
+                        not is_first_setup
+                        and not force_refresh
+                        and (now_in - float(acct_ctx.get("last_refresh_ts") or 0.0)) < 3.5
+                    ):
+                        return
+                    prev_accs = list(acct_ctx.get("active_accs") or [])
+                    if provider_norm in ("gemini_4_pro", "gemini_3_8_high", "hybrid_gemini_chatgpt"):
+                        st_gem = check_all_gemini_accounts_status().get("accounts", {})
+                        logged_accs = [aid for aid, a in st_gem.items() if a.get("logged_in")]
+                        if preferred_acc_id and preferred_acc_id in GEMINI_ACC_IDS:
+                            active_accs = [preferred_acc_id]
+                            pool_size = MAX_THREADS_PER_ACCOUNT
+                        else:
+                            active_accs = logged_accs if logged_accs else ["acc_1"]
+                            pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
                     else:
-                        active_accs = logged_accs if logged_accs else ["acc_1"]
-                        pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
-                else:
-                    if not preferred_acc_id:
-                        ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
-                    try:
-                        st_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
-                    except TypeError:
-                        st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-                    logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
-                    if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
-                        active_accs = [preferred_acc_id]
-                        pool_size = MAX_THREADS_PER_ACCOUNT
-                    else:
-                        if preferred_acc_id and not logged_accs:
-                            ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                        if is_first_setup and not preferred_acc_id:
                             try:
-                                st_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
-                            except TypeError:
-                                st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-                            logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
-                        active_accs = logged_accs if logged_accs else [preferred_acc_id or "acc_1"]
-                        pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
+                                ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                            except Exception:
+                                pass
+                        auto_close_flag = bool(is_first_setup)
+                        try:
+                            st_all = check_all_web_accounts_status(
+                                force_refresh=True,
+                                auto_close_logged_out=auto_close_flag,
+                            ).get("accounts", {})
+                        except TypeError:
+                            st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                        logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
+                        if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
+                            active_accs = [preferred_acc_id]
+                            pool_size = MAX_THREADS_PER_ACCOUNT
+                        else:
+                            if is_first_setup and preferred_acc_id and not logged_accs:
+                                try:
+                                    ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                except Exception:
+                                    pass
+                                try:
+                                    st_all = check_all_web_accounts_status(
+                                        force_refresh=True,
+                                        auto_close_logged_out=True,
+                                    ).get("accounts", {})
+                                except TypeError:
+                                    st_all = check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                                logged_accs = [aid for aid, a in st_all.items() if a.get("logged_in")]
+                            active_accs = logged_accs if logged_accs else (prev_accs or [preferred_acc_id or "acc_1"])
+                            pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
 
-                # Chức năng 2: Chạy 70% công suất (work_70) -> Giới hạn cứng tối đa 3 luồng tổng cộng!
-                perf_mode_now = (os.environ.get("STUDIO_PERF_MODE") or "").strip().lower()
-                if not perf_mode_now:
-                    try:
-                        cfg_p = self.root_dir / "config.json"
-                        if cfg_p.exists():
-                            perf_mode_now = str(json.loads(cfg_p.read_text(encoding="utf-8")).get("performance_mode", "full_100")).strip().lower()
-                    except Exception:
-                        perf_mode_now = "full_100"
-                if perf_mode_now == "work_70":
-                    pool_size = min(pool_size, 3)
+                    # Chức năng 2: Chạy 70% công suất (work_70) -> Giới hạn cứng tối đa 3 luồng tổng cộng!
+                    perf_mode_now = (os.environ.get("STUDIO_PERF_MODE") or "").strip().lower()
+                    if not perf_mode_now:
+                        try:
+                            cfg_p = self.root_dir / "config.json"
+                            if cfg_p.exists():
+                                perf_mode_now = str(json.loads(cfg_p.read_text(encoding="utf-8")).get("performance_mode", "full_100")).strip().lower()
+                        except Exception:
+                            perf_mode_now = "full_100"
+                    if perf_mode_now == "work_70":
+                        pool_size = min(pool_size, 3)
 
-                acct_ctx.update({"ready": True, "active_accs": active_accs, "max_workers": max(1, pool_size)})
+                    new_max_w = max(1, pool_size)
+                    if not is_first_setup and len(active_accs) > len(prev_accs) and set(active_accs) != set(prev_accs):
+                        added_new_accs = [a for a in active_accs if a not in prev_accs]
+                        if added_new_accs:
+                            log_info(
+                                "SCRIPT",
+                                f"🆕 [ĐA LUỒNG TỨC THÌ] Phát hiện vừa đăng nhập thêm {added_new_accs} -> Mở rộng ngay lên {new_max_w} luồng trên {len(active_accs)} Acc ({active_accs})!",
+                            )
+                    acct_ctx.update(
+                        {
+                            "ready": True,
+                            "active_accs": active_accs,
+                            "max_workers": new_max_w,
+                            "last_refresh_ts": time.time(),
+                        }
+                    )
 
             active_slot_lock = threading.Lock()
             active_slot_state = {"count": 0}
@@ -7475,14 +7568,22 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
 
             def _acquire_perf_slot():
                 while not self.should_stop:
+                    try:
+                        _setup_accounts(force_refresh=False)
+                    except Exception:
+                        pass
                     pm = _get_live_perf_mode()
-                    # 100%: tối đa 3 luồng/nick trên số nick đang đăng nhập (5 nick = 15 luồng); 70%: tối đa 3 luồng
-                    limit_slots = 3 if pm == "work_70" else max(9, int(acct_ctx.get("max_workers") or 9))
+                    # 100%: 3 luồng/nick trên số nick đang đăng nhập (1 nick=3, vừa thêm nick #2 -> tự mở ngay lên 6!); 70%: tối đa 3 luồng
+                    limit_slots = (
+                        3
+                        if pm == "work_70"
+                        else max(MAX_THREADS_PER_ACCOUNT, int(acct_ctx.get("max_workers") or MAX_THREADS_PER_ACCOUNT))
+                    )
                     with active_slot_lock:
                         if active_slot_state["count"] < limit_slots:
                             active_slot_state["count"] += 1
                             return True
-                    time.sleep(1.0)
+                    time.sleep(0.8)
                 return False
 
             def _release_perf_slot():
@@ -7519,7 +7620,14 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             use_gemini=use_gemini_for_script_global,
                             idea=idea_now,
                         )
-                        if locked_binding and locked_binding.get("bound_acc_id"):
+                        pa_started = bool(
+                            not use_force_rw
+                            and (self.projects_dir / mid_item / "part_a.txt").exists()
+                            and (self.projects_dir / mid_item / "part_a.txt").stat().st_size >= 200
+                        )
+                        if locked_binding and locked_binding.get("bound_acc_id") and (
+                            use_gemini_for_script_global or pa_started or bool(acc_item)
+                        ):
                             try_acc = str(locked_binding["bound_acc_id"])
                             excl_now = set()
                             switched_to_other_acc = False
@@ -7702,6 +7810,11 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             switched_to_other_acc = True
 
                             if attempt_idx < total_attempts - 1:
+                                try:
+                                    _setup_accounts(force_refresh=True)
+                                except Exception:
+                                    pass
+                                active_accs = acct_ctx["active_accs"]
                                 _is_cd_fn = is_gemini_account_in_cooldown if use_gemini_for_script_global else is_account_in_cooldown
                                 # Chỉ luân chuyển trong tập active_accs hợp lệ (đã đăng nhập / được chỉ định), tuyệt đối không tự mở acc chưa đăng nhập
                                 free_accs_now = [
@@ -7873,10 +7986,10 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     return
 
                 # LUỒNG AI VIẾT KỊCH BẢN ĐA LUỒNG (VIẾT XONG MÃ NÀO -> ĐẨY SANG RENDER NGAY MÃ ĐÓ)
-                _setup_accounts()
+                _setup_accounts(force_refresh=True)
                 active_accs = acct_ctx["active_accs"]
                 if executor_box["ex"] is None:
-                    executor_box["ex"] = ThreadPoolExecutor(max_workers=acct_ctx["max_workers"])
+                    executor_box["ex"] = ThreadPoolExecutor(max_workers=pool_max_cap)
                 n_auto_need = sum(1 for m in need_script_ids if _item_auto(m))
                 only_outline_batch = bool(need_script_ids) and all(bool(_opts(m).get("only_outline")) for m in need_script_ids)
                 prefix = "▶️ [CHẠY TIẾP] " if is_hot else ""
@@ -7940,7 +8053,15 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         use_gemini=use_gemini_for_script_global,
                         idea=self._get_idea_by_id(mid),
                     )
-                    if b_bound and b_bound.get("bound_acc_id"):
+                    pa_item_file = self.projects_dir / mid / "part_a.txt"
+                    pa_item_started = bool(
+                        not _opts(mid).get("force_rewrite_script")
+                        and pa_item_file.exists()
+                        and pa_item_file.stat().st_size >= 200
+                    )
+                    if b_bound and b_bound.get("bound_acc_id") and (
+                        use_gemini_for_script_global or pa_item_started or bool(pref_item)
+                    ):
                         assigned_acc = str(b_bound["bound_acc_id"])
                     else:
                         assigned_acc = (

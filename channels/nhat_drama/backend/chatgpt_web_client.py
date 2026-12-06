@@ -953,6 +953,9 @@ def ensure_chrome_debug_browser_open(
             "browser_open": True,
             "logged_in": True,
             "email": st_login.get("email") or "Đã đăng nhập ChatGPT",
+            "user_email": st_login.get("user_email") or "",
+            "user_id": st_login.get("user_id") or "",
+            "identity_key": st_login.get("identity_key") or "",
             "open_tabs_count": int(st_login.get("open_tabs_count") or len(tabs or [])),
         }
 
@@ -1038,6 +1041,9 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
             "definitive": True,
             "email": "Chưa mở Chrome",
             "user_email": "",
+            "user_id": "",
+            "identity_key": "",
+            "identity_changed": False,
             "open_tabs_count": 0,
             "chatgpt_tabs": 0,
             "gemini_tabs": 0,
@@ -1073,6 +1079,9 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
     logged_in = False
     definitive = False
     email_or_user = "Chưa đăng nhập"
+    real_user_id = ""
+    real_identity_key = ""
+    identity_changed_now = False
 
     any_login_tab = any(_is_login_page_url(t.get("url") or "") for t in chatgpt_tabs)
     working_tabs = [t for t in chatgpt_tabs if not _is_login_page_url(t.get("url") or "")]
@@ -1080,7 +1089,8 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
         _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
         definitive = True
         email_or_user = "Đang ở trang đăng nhập — cần đăng nhập lại"
-        scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
+        if not scp.is_manual_login_grace_active(acc_id):
+            scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
     elif chatgpt_tabs:
         cached_login = _LAST_VERIFIED_LOGIN_BY_PORT.get(port)
         if (
@@ -1102,6 +1112,9 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
                 "definitive": True,
                 "email": email_val,
                 "user_email": email_val,
+                "user_id": str(cached_login.get("user_id") or ""),
+                "identity_key": str(cached_login.get("identity_key") or ""),
+                "identity_changed": bool(cached_login.get("identity_changed")),
                 "open_tabs_count": len(chatgpt_tabs) + len(gemini_tabs),
                 "chatgpt_tabs": len(chatgpt_tabs),
                 "gemini_tabs": len(gemini_tabs),
@@ -1123,16 +1136,45 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
         if isinstance(info, dict):
             logged_in = bool(info.get("logged_in"))
             definitive = bool(info.get("definitive", False))
+            ext_id = scp.extract_status_identity(info)
+            real_email = ext_id["user_email"]
+            real_user_id = ext_id["user_id"]
+            real_identity_key = ext_id["identity_key"]
             email_or_user = str(
-                info.get("user")
+                real_email
+                or info.get("user")
                 or (saved_disk_info.get("user_email") if logged_in else "")
                 or ("Đã đăng nhập" if logged_in else "Chưa đăng nhập")
             )
             if logged_in:
+                prev_src = cached_login if (cached_login and (cached_login.get("user_email") or cached_login.get("identity_key"))) else saved_disk_info
+                prev_em = str((prev_src or {}).get("user_email") or (prev_src or {}).get("last_user_email") or "").strip()
+                prev_uid = str((prev_src or {}).get("user_id") or "").strip()
+                prev_ident = str((prev_src or {}).get("identity_key") or (prev_src or {}).get("last_identity_key") or "").strip()
+                same_id, diff_id = scp.identities_match(
+                    prev_em, prev_uid, prev_ident,
+                    real_email, real_user_id, real_identity_key,
+                )
+                if not same_id:
+                    identity_changed_now = True
+                    clear_account_cooldown(acc_id)
+                    with _STATE_LOCK:
+                        if acc_id in _PENDING_PROJECTS_BY_ACC:
+                            _PENDING_PROJECTS_BY_ACC[acc_id].clear()
+                    log_warn(
+                        f"🔄 [{cfg['label']}] Phát hiện đã ĐỔI SANG EMAIL CHATGPT MỚI ({diff_id}) -> "
+                        "Đã tự động xóa cooldown cũ & tách biệt toàn bộ Project của Email cũ!",
+                        category="CHROME",
+                    )
+
                 new_cache = {
                     "logged_in": True,
-                    "user_email": email_or_user,
-                    "plan_type": info.get("plan") or saved_disk_info.get("plan_type") or "",
+                    "user_email": real_email or email_or_user,
+                    "user_id": real_user_id,
+                    "account_id": str(info.get("account_id") or ""),
+                    "identity_key": real_identity_key,
+                    "identity_changed": identity_changed_now,
+                    "plan_type": info.get("plan") or (saved_disk_info.get("plan_type") if not identity_changed_now else "") or "",
                     "ts": time.time(),
                 }
                 _LAST_VERIFIED_LOGIN_BY_PORT[port] = new_cache
@@ -1140,15 +1182,21 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
                 scp.write_profile_saved_login_state(
                     profile_dir,
                     logged_in=True,
-                    user_email=email_or_user,
+                    user_email=str(new_cache["user_email"]),
+                    user_id=real_user_id,
+                    account_id=str(new_cache["account_id"]),
+                    identity_key=real_identity_key,
                     plan_type=str(new_cache["plan_type"]),
                 )
             elif definitive:
                 _LAST_VERIFIED_LOGIN_BY_PORT.pop(port, None)
-                scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
+                if not scp.is_manual_login_grace_active(acc_id):
+                    scp.write_profile_saved_login_state(profile_dir, logged_in=False, reason=email_or_user)
         elif not force_verify and cached_login and cached_login.get("logged_in") and not any_login_tab:
             logged_in = True
             email_or_user = (cached_login or {}).get("user_email") or "Đã đăng nhập ChatGPT"
+            real_user_id = str((cached_login or {}).get("user_id") or "")
+            real_identity_key = str((cached_login or {}).get("identity_key") or "")
     elif gemini_tabs:
         gem_ws = gemini_tabs[0].get("webSocketDebuggerUrl")
         gem_info = _cdp_eval_js(
@@ -1190,6 +1238,9 @@ def _inspect_account_login_state(acc_id: str, force_verify: bool = False) -> Dic
         "definitive": definitive,
         "email": email_or_user,
         "user_email": email_or_user if logged_in else "",
+        "user_id": real_user_id if logged_in else "",
+        "identity_key": (real_identity_key or scp.build_account_identity_key(email_or_user, real_user_id)) if logged_in else "",
+        "identity_changed": identity_changed_now,
         "open_tabs_count": len(chatgpt_tabs) + len(gemini_tabs),
         "chatgpt_tabs": len(chatgpt_tabs),
         "gemini_tabs": len(gemini_tabs),
@@ -1231,7 +1282,11 @@ def verify_account_logged_in(
 
     cfg = ACCOUNTS_CONFIG.get(acc_id, {})
     prof = cfg.get("profile_dir", "")
-    if prof:
+    saved_before = scp.read_profile_saved_login_state(prof) if prof else {}
+    in_grace = scp.is_manual_login_grace_active(acc_id)
+    # Chỉ ghi nhận logged_in=False khi xác thực CHẮC CHẮN (definitive=True) và KHÔNG đang đăng nhập thủ công,
+    # hoặc profile trước đó vốn chưa từng có phiên đăng nhập (tránh Chrome mới bật tải chậm >7s bị xóa mất phiên).
+    if prof and not in_grace and (last_st.get("definitive") or not saved_before.get("logged_in")):
         scp.write_profile_saved_login_state(
             prof,
             logged_in=False,
@@ -1243,7 +1298,8 @@ def verify_account_logged_in(
         and last_st.get("browser_open")
         and not last_st.get("gemini_tabs")
         and not last_st.get("running_threads")
-        and not scp.is_manual_login_grace_active(acc_id)
+        and not in_grace
+        and (last_st.get("definitive") or not saved_before.get("logged_in"))
     ):
         close_account_chrome(acc_id, reason=str(last_st.get("email") or "Chưa đăng nhập ChatGPT"))
         last_st = {
@@ -1266,6 +1322,7 @@ def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str
     """
     Mở các profile có phiên đăng nhập lưu hợp lệ, XÁC THỰC TRỰC TIẾP trên Chrome,
     và tự động TẮT ngay bất kỳ Chrome nào bị phát hiện chưa đăng nhập / đã out khỏi ChatGPT!
+    Bất kỳ Chrome nào ĐANG MỞ sẵn trên máy cũng luôn được kiểm tra live (kể cả vừa đăng nhập mới).
     """
     spawned_accs = set()
     checked_accs: List[str] = []
@@ -1284,7 +1341,7 @@ def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str
             )
             spawned_accs.add(aid)
             checked_accs.append(aid)
-            time.sleep(0.5)
+            time.sleep(0.3)
         elif tabs is not None:
             has_cg = any("chatgpt.com" in (t.get("url") or "") for t in tabs)
             has_gem = any("gemini.google.com" in (t.get("url") or "") for t in tabs)
@@ -1300,7 +1357,7 @@ def ensure_all_saved_chatgpt_accounts_open(run_hidden: bool = False) -> List[str
 
     logged: List[str] = []
     for aid in checked_accs:
-        wait_s = 7.0 if aid in spawned_accs else 2.5
+        wait_s = 11.0 if aid in spawned_accs else 3.0
         ok_login, _st = verify_account_logged_in(aid, wait_sec=wait_s, close_if_logged_out=True)
         if ok_login:
             logged.append(aid)
@@ -1513,8 +1570,17 @@ def select_best_available_account(
 
     status_all = check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
     logged_in_accs = [aid for aid in list(CHATGPT_ACC_IDS) if status_all.get(aid, {}).get("logged_in")]
-    if len(logged_in_accs) < 2 or excl:
-        logged_in_accs = ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+    has_unopened_saved = any(
+        not status_all.get(aid, {}).get("browser_open")
+        and _profile_has_saved_chatgpt_login(ACCOUNTS_CONFIG[aid]["profile_dir"])
+        for aid in list(CHATGPT_ACC_IDS)
+        if aid not in excl
+    )
+    if (not logged_in_accs) or has_unopened_saved or excl:
+        opened_accs = ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+        for oaid in opened_accs:
+            if oaid not in logged_in_accs:
+                logged_in_accs.append(oaid)
 
     ready_accs = [
         aid for aid in logged_in_accs
@@ -1572,6 +1638,8 @@ class ChatGPTWebSession:
         acc_id: Optional[str] = None,
         exclude_accs: Optional[set] = None,
         cg_project_url: Optional[str] = None,
+        expected_owner_email: Optional[str] = None,
+        expected_owner_identity: Optional[str] = None,
     ):
         self.project_id = project_id
         self.excluded_accs: set = set(exclude_accs or set())
@@ -1587,6 +1655,8 @@ class ChatGPTWebSession:
         self.project_inaccessible_reason: str = ""
         self.project_invalidated_from_account: str = ""
         self.old_dead_project_url: str = ""
+        self.expected_owner_email: str = str(expected_owner_email or "").strip().lower()
+        self.expected_owner_identity: str = str(expected_owner_identity or "").strip().lower()
         self.on_project_account_switched: Optional[Callable[[str, str, str], Optional[str]]] = None
 
         raw_purl = str(cg_project_url or "").strip() or None
@@ -1605,7 +1675,13 @@ class ChatGPTWebSession:
             self.cg_project_url = raw_purl
             self.cg_project_owner_acc = self.acc_id if raw_purl else None
 
-    def set_project_url(self, cg_project_url: Optional[str], owner_acc: Optional[str] = None) -> None:
+    def set_project_url(
+        self,
+        cg_project_url: Optional[str],
+        owner_acc: Optional[str] = None,
+        owner_email: Optional[str] = None,
+        owner_identity: Optional[str] = None,
+    ) -> None:
         raw_purl = str(cg_project_url or "").strip() or None
         eff_owner = str(owner_acc or "").strip()
         if raw_purl and eff_owner and eff_owner != self.acc_id:
@@ -1616,6 +1692,10 @@ class ChatGPTWebSession:
             return
         self.cg_project_url = raw_purl
         self.cg_project_owner_acc = self.acc_id if raw_purl else None
+        if owner_email is not None:
+            self.expected_owner_email = str(owner_email or "").strip().lower()
+        if owner_identity is not None:
+            self.expected_owner_identity = str(owner_identity or "").strip().lower()
         self.project_inaccessible_detected = False
         self.project_inaccessible_reason = ""
 
@@ -1781,6 +1861,27 @@ class ChatGPTWebSession:
             self.tab_id = None
             self.ws_url = None
             return False
+
+        if self.cg_project_url and (self.expected_owner_email or self.expected_owner_identity):
+            live_ident = scp.extract_status_identity(res_open)
+            if not (live_ident["user_email"] or live_ident["identity_key"]):
+                live_ident = scp.get_account_saved_identity(self.acc_id, ACCOUNTS_CONFIG)
+            same_owner, diff_owner = scp.identities_match(
+                self.expected_owner_email, "", self.expected_owner_identity,
+                live_ident["user_email"], live_ident["user_id"], live_ident["identity_key"],
+            )
+            if not same_owner:
+                log_warn(
+                    f"[{self.project_id}] 🔒 Chặn mở Project cũ của Email khác ({diff_owner}) trên {self.cfg['label']}!",
+                    category="CHROME",
+                )
+                self.old_dead_project_url = self.cg_project_url
+                self.project_invalidated_from_account = self.acc_id
+                self.cg_project_url = None
+                self.cg_project_owner_acc = None
+                self.project_inaccessible_detected = True
+                self.project_inaccessible_reason = f"ACCOUNT_IDENTITY_CHANGED:{diff_owner}"
+                return False
 
         acc_lock = _ACC_TAB_LOCKS.setdefault(self.acc_id, threading.RLock())
         with acc_lock:

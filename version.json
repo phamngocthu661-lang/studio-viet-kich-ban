@@ -1,6 +1,6 @@
 {
-  "version": "V2.7.1-UNIFIED",
-  "build_number": 233,
+  "version": "V2.7.2-UNIFIED",
+  "build_number": 234,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 13:12",
-  "changelog": "Khoa cung cam gan link ChatGPT Project cu (g-p-...) cua Nick da Out/doi Nick sang Nick moi trong ChatGPTWebSession & cg_project_manager; tu dong go Project chet & tao Project moi tren Nick dang song khi viet tiep KB tu Dan y co san; bo sung API /api/projects/check-health (ho tro check sau link 404), /api/projects/cleanup-dead va giao dien Check Song/Chet Project & Dan y tren ca 2 kenh Nhat Drama + PADRE MX."
+  "released_at": "2026-12-06 16:01",
+  "changelog": "Tach biet hoan toan dinh danh Email/User ChatGPT that tren tung slot Chrome (acc_1..acc_5) cho ca Viet KB, Dan y, Project Pool & Tim Tieu De (doi Email moi tren cung acc_1 se tu xoa cooldown cu, khoa Project cu thanh IDENTITY_CHANGED va tao Project moi + nap lai Bang tieu de); sua loi them nick ChatGPT moi khong chay luc dang chay hoac sau khi tat bat lai app (mo rong luong dong +3 tab/nick ngay tuc thi, rai deu 1 Tab/Acc truoc, ha nguong Cookies 12KB & chong ghi de logged_in=False luc dang dang nhap/tai cham)."
 }

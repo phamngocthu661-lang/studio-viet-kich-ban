@@ -640,20 +640,31 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
             )
             st_all: Dict[str, Any] = {}
             try:
-                st_all = cgweb.check_all_web_accounts_status(force_refresh=False).get("accounts", {})
+                st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
             except Exception:
-                st_all = {}
+                try:
+                    st_all = cgweb.check_all_web_accounts_status(force_refresh=False).get("accounts", {})
+                except Exception:
+                    st_all = {}
             allowed_accs_live: Optional[List[str]] = None
             if not preferred_acc_id:
                 try:
-                    live_accs = [
+                    logged_live = [
                         aid for aid, st in st_all.items()
-                        if (st.get("logged_in") or scp.evaluate_project_health(aid, live_accounts_status=st_all, treat_no_profile_as_dead=False)["usable"])
-                        and not (st.get("browser_open") and not st.get("logged_in"))
+                        if st.get("logged_in")
                         and not cgweb.is_account_in_cooldown(aid)[0]
                     ]
-                    if live_accs:
-                        allowed_accs_live = live_accs
+                    if logged_live:
+                        allowed_accs_live = logged_live
+                    else:
+                        live_accs = [
+                            aid for aid, st in st_all.items()
+                            if scp.evaluate_project_health(aid, live_accounts_status=st_all, treat_no_profile_as_dead=False)["usable"]
+                            and not (st.get("browser_open") and not st.get("logged_in"))
+                            and not cgweb.is_account_in_cooldown(aid)[0]
+                        ]
+                        if live_accs:
+                            allowed_accs_live = live_accs
                 except Exception:
                     allowed_accs_live = None
             elif st_all:
@@ -662,19 +673,40 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     # Nếu user để nick ưu tiên nhưng nick đó đã Out -> bỏ preferred để tự chuyển sang nick đang sống
                     preferred_acc_id = None
 
-            # Nếu idea đang trỏ tới Nick/Project cũ đã Out -> gỡ ngay trước khi acquire_project_for_item
+            # Nếu idea đang trỏ tới Nick/Project cũ đã Out hoặc vừa đổi sang Email ChatGPT khác -> gỡ ngay!
             idea_for_bind = dict(idea) if isinstance(idea, dict) else {}
             b_old_acc = str(idea_for_bind.get("bound_acc_id") or "").strip()
             b_old_pid = str(idea_for_bind.get("bound_cg_project_id") or "").strip()
             if b_old_pid and b_old_acc:
-                h_old = scp.evaluate_project_health(b_old_acc, live_accounts_status=st_all, treat_no_profile_as_dead=False)
+                with self.cg_project_manager._lock:
+                    old_p_reg = next(
+                        (p for p in self.cg_project_manager._state.get("projects", []) if p.get("cg_project_id") == b_old_pid),
+                        {},
+                    )
+                    old_p_st = str(old_p_reg.get("status") or "")
+                h_old = scp.evaluate_project_health(
+                    b_old_acc,
+                    project_status=old_p_st,
+                    inaccessible_flag=(old_p_st.lower() == "inaccessible"),
+                    inaccessible_reason=str(old_p_reg.get("dead_reason") or ""),
+                    live_accounts_status=st_all,
+                    treat_no_profile_as_dead=False,
+                    owner_email=str(idea_for_bind.get("bound_owner_email") or old_p_reg.get("owner_email") or ""),
+                    owner_user_id=str(idea_for_bind.get("bound_owner_user_id") or old_p_reg.get("owner_user_id") or ""),
+                    owner_identity=str(idea_for_bind.get("bound_owner_identity") or old_p_reg.get("owner_identity") or ""),
+                )
                 pref_diff = bool(preferred_acc_id and str(preferred_acc_id).strip() != b_old_acc)
-                if (not h_old["usable"]) or pref_diff or cgweb.is_account_in_cooldown(b_old_acc)[0] and pref_diff:
+                if (not h_old["usable"]) or pref_diff or (cgweb.is_account_in_cooldown(b_old_acc)[0] and pref_diff):
+                    dead_st_mx = (
+                        "inaccessible"
+                        if old_p_st.lower() == "inaccessible"
+                        else ("identity_changed" if str(h_old.get("health") or "").upper() == "IDENTITY_CHANGED" else "dead_account")
+                    )
                     self.cg_project_manager.unbind_item_project(
                         ma_id,
                         mark_project_dead=(not h_old["usable"]),
-                        dead_status="dead_account",
-                        dead_reason=h_old.get("reason") or f"Nick {b_old_acc} đã Out",
+                        dead_status=dead_st_mx,
+                        dead_reason=h_old.get("reason") or f"Nick {b_old_acc} đã Out hoặc đổi Email",
                     )
                     self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
                     for _bk in scp.clear_idea_project_binding_fields():
@@ -739,6 +771,8 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                         acc_id=target_acc,
                         cg_project_url=locked_cg_url or None,
                     )
+                session.expected_owner_email = str(binding.get("owner_email") or "")
+                session.expected_owner_identity = str(binding.get("owner_identity") or "")
 
                 def _on_mx_proj_switch(old_acc: str, new_acc: str, dead_url: str) -> Optional[str]:
                     nonlocal target_acc, locked_cg_pid, locked_cg_url, rebalanced_project
@@ -791,6 +825,9 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                             bound_cg_project_url=locked_cg_url,
                             bound_project_name=str(new_b.get("project_name") or locked_cg_pid),
                             bound_tab_index=int(new_b.get("tab_index", 0) or 0),
+                            bound_owner_email=str(new_b.get("owner_email") or ""),
+                            bound_owner_user_id=str(new_b.get("owner_user_id") or ""),
+                            bound_owner_identity=str(new_b.get("owner_identity") or ""),
                         )
                     return locked_cg_url or None
 
@@ -805,6 +842,9 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                         bound_cg_project_url=locked_cg_url,
                         bound_project_name=str(binding.get("project_name") or locked_cg_pid),
                         bound_tab_index=int(binding.get("tab_index", 0) or 0),
+                        bound_owner_email=str(binding.get("owner_email") or ""),
+                        bound_owner_user_id=str(binding.get("owner_user_id") or ""),
+                        bound_owner_identity=str(binding.get("owner_identity") or ""),
                     )
             else:
                 target_acc = preferred_acc_id or (allowed_accs_live[0] if allowed_accs_live else "acc_1")
@@ -1113,57 +1153,108 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                 tabs_per_acc = max(1, int(wf_now.get("tabs_per_account", 3) or 3))
                 if len(ordered_ids) == 1:
                     workers = 1
+                    mx_slot_ctx: Dict[str, Any] = {"limit": 1, "last_ts": 0.0, "init_done": True}
                 elif str(ai_provider).lower() == "gemini_web":
                     workers = min(len(ordered_ids), tabs_per_acc)
+                    mx_slot_ctx = {"limit": workers, "last_ts": 0.0, "init_done": True}
                 else:
-                    if not preferred_acc_id:
+                    total_slots_avail = max(
+                        1,
+                        len(getattr(cgweb, "CHATGPT_ACC_IDS", None) or getattr(cgweb, "ACCOUNTS_CONFIG", None) or ("acc_1",)),
+                    )
+                    workers = min(len(ordered_ids), max(tabs_per_acc, total_slots_avail * tabs_per_acc))
+                    mx_slot_ctx = {"limit": tabs_per_acc, "last_ts": 0.0, "init_done": False}
+
+                mx_slot_lock = threading.Lock()
+                mx_active_slots = {"count": 0}
+
+                def _refresh_mx_limit(force: bool = False) -> int:
+                    now_mx = time.time()
+                    if mx_slot_ctx["init_done"] and not force and (now_mx - float(mx_slot_ctx.get("last_ts") or 0.0)) < 3.5:
+                        return int(mx_slot_ctx["limit"])
+                    with mx_slot_lock:
+                        now_in = time.time()
+                        first_mx = not mx_slot_ctx["init_done"]
+                        if not first_mx and not force and (now_in - float(mx_slot_ctx.get("last_ts") or 0.0)) < 3.5:
+                            return int(mx_slot_ctx["limit"])
+                        if first_mx and not preferred_acc_id:
+                            try:
+                                cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                            except Exception:
+                                pass
+                        logged_n = 1
                         try:
-                            cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                            try:
+                                st_all = cgweb.check_all_web_accounts_status(
+                                    force_refresh=True,
+                                    auto_close_logged_out=bool(first_mx),
+                                ).get("accounts", {})
+                            except TypeError:
+                                st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                            if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
+                                logged_n = 1
+                            else:
+                                if first_mx and preferred_acc_id:
+                                    try:
+                                        cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                    except Exception:
+                                        pass
+                                    try:
+                                        st_all = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
+                                    except TypeError:
+                                        st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
+                                logged_n = max(1, sum(1 for a in st_all.values() if a.get("logged_in")))
+                        except Exception:
+                            logged_n = 1
+                        lim = min(len(ordered_ids), max(tabs_per_acc, logged_n * tabs_per_acc))
+                        try:
+                            perf_now = str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("performance_mode", "full_100")).lower()
+                            if perf_now == "work_70":
+                                lim = min(lim, 3)
                         except Exception:
                             pass
-                    logged_n = 1
+                        mx_slot_ctx["limit"] = max(1, lim)
+                        mx_slot_ctx["last_ts"] = time.time()
+                        mx_slot_ctx["init_done"] = True
+                        return int(mx_slot_ctx["limit"])
+
+                if len(ordered_ids) > 1 and str(ai_provider).lower() != "gemini_web":
+                    _refresh_mx_limit(force=True)
+
+                def _run_mx_with_dynamic_slot(item_id: str):
+                    if len(ordered_ids) > 1 and str(ai_provider).lower() != "gemini_web":
+                        acquired = False
+                        while not self.should_stop:
+                            lim_now = _refresh_mx_limit(force=False)
+                            with mx_slot_lock:
+                                if mx_active_slots["count"] < lim_now:
+                                    mx_active_slots["count"] += 1
+                                    acquired = True
+                                    break
+                            time.sleep(0.75)
+                        if not acquired:
+                            return {"ma_id": item_id, "ok": False, "error": "Stopped"}
                     try:
-                        try:
-                            st_all = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
-                        except TypeError:
-                            st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-                        if preferred_acc_id and preferred_acc_id in st_all and st_all[preferred_acc_id].get("logged_in"):
-                            logged_n = 1
-                        else:
-                            if preferred_acc_id:
-                                cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
-                                try:
-                                    st_all = cgweb.check_all_web_accounts_status(force_refresh=True, auto_close_logged_out=True).get("accounts", {})
-                                except TypeError:
-                                    st_all = cgweb.check_all_web_accounts_status(force_refresh=True).get("accounts", {})
-                            logged_n = max(1, sum(1 for a in st_all.values() if a.get("logged_in")))
-                    except Exception:
-                        logged_n = 1
-                    workers = min(len(ordered_ids), max(tabs_per_acc, logged_n * tabs_per_acc))
-                    try:
-                        perf_now = str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("performance_mode", "full_100")).lower()
-                        if perf_now == "work_70":
-                            workers = min(workers, 3)
-                    except Exception:
-                        pass
+                        return self.run_single_project(
+                            item_id,
+                            only_outline=only_outline,
+                            ai_provider=ai_provider,
+                            preferred_acc_id=preferred_acc_id,
+                            run_qa_override=run_qa_step5,
+                            generate_green_override=generate_green_only,
+                            force_rewrite_script=force_rewrite_script,
+                        )
+                    finally:
+                        if len(ordered_ids) > 1 and str(ai_provider).lower() != "gemini_web":
+                            with mx_slot_lock:
+                                mx_active_slots["count"] = max(0, mx_active_slots["count"] - 1)
 
                 with ThreadPoolExecutor(max_workers=workers) as ex:
                     fut_map: Dict[Any, str] = {}
                     for mid in ordered_ids:
-                        fut_map[
-                            ex.submit(
-                                self.run_single_project,
-                                mid,
-                                only_outline=only_outline,
-                                ai_provider=ai_provider,
-                                preferred_acc_id=preferred_acc_id,
-                                run_qa_override=run_qa_step5,
-                                generate_green_override=generate_green_only,
-                                force_rewrite_script=force_rewrite_script,
-                            )
-                        ] = mid
+                        fut_map[ex.submit(_run_mx_with_dynamic_slot, mid)] = mid
                         if len(ordered_ids) > 1:
-                            time.sleep(0.35)
+                            time.sleep(0.25)
                     for idx, fut in enumerate(as_completed(fut_map), 1):
                         mid = fut_map[fut]
                         try:

@@ -46,12 +46,27 @@
       const data = await api("/api/accounts/status");
       const gpt = (data.chatgpt && data.chatgpt.accounts) || {};
       for (let i = 1; i <= 5; i++) {
+        const aid = `acc_${i}`;
         const dot = $(`dot-gpt-${i}`);
-        const st = gpt[`acc_${i}`];
+        const st = gpt[aid];
         if (!dot || !st) continue;
         dot.classList.remove("on", "limit");
         if (st.cooldown_remaining_sec > 0) dot.classList.add("limit");
         else if (st.logged_in) dot.classList.add("on");
+        const btn = dot.closest("button");
+        const realEm = (st.user_email || (st.logged_in ? st.email : "") || "").trim();
+        if (btn) {
+          btn.title = st.logged_in
+            ? `GPT #${i}: ${realEm || "Đã đăng nhập"}${st.cooldown_remaining_sec > 0 ? ` (Nghỉ limit ${st.cooldown_remaining_sec}s)` : ""}`
+            : `GPT #${i}: ${st.email || "Chưa đăng nhập"} (Bấm để mở Chrome đăng nhập)`;
+        }
+        [$("acc-select"), $("te-cg-acc")].forEach((sel) => {
+          if (!sel) return;
+          const opt = sel.querySelector(`option[value="${aid}"]`);
+          if (!opt) return;
+          const baseLbl = sel.id === "te-cg-acc" ? `Acc #${i}` : `Nick #${i}`;
+          opt.textContent = st.logged_in && realEm ? `${baseLbl} (${realEm})` : baseLbl;
+        });
       }
       const gem = (data.gemini && data.gemini.accounts) || {};
       for (let i = 1; i <= 5; i++) {
@@ -269,11 +284,13 @@
       }
       const seoBadge = it.has_seo ? '<span class="pill pill-green">SEO</span>' : '<span class="pill">Chưa SEO</span>';
       const kbBadge = it.has_script ? `<span class="pill pill-green">${chars.toLocaleString()} chữ</span>` : `<span class="pill">${it.script_parts_done || it.completed_parts_count || 0}/3 Part</span>`;
-      const projDead = it.bound_cg_project_id && (it.bound_project_health === "DEAD_ACCOUNT" || it.bound_project_health === "INACCESSIBLE" || it.bound_project_usable === false);
+      const projDead = it.bound_cg_project_id && (it.bound_project_health === "DEAD_ACCOUNT" || it.bound_project_health === "INACCESSIBLE" || it.bound_project_health === "IDENTITY_CHANGED" || it.bound_project_usable === false);
+      const deadTag = it.bound_project_health === "INACCESSIBLE" ? "404" : (it.bound_project_health === "IDENTITY_CHANGED" ? "Đổi Email" : "Nick Out");
+      const ownerTag = it.bound_owner_email ? ` (${it.bound_owner_email})` : "";
       const projBadge = it.bound_cg_project_id
         ? (projDead
-            ? `<span class="pill pill-red" title="${escapeHtml(it.bound_project_health_reason || "Nick/Project cũ đã Out")}">⚠️ ${escapeHtml(it.bound_acc_id || "")} (${escapeHtml(it.bound_project_health === "INACCESSIBLE" ? "404" : "Nick Out")})</span> <button class="btn btn-sm" onclick="window.StudioProjectHealthUI && window.StudioProjectHealthUI.cleanupSingle('${escapeHtml(mid)}')" title="Gỡ link Project chết khỏi mã này để viết tiếp trên Nick mới" type="button">🧹 Gỡ link</button>`
-            : `<a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill pill-blue" style="text-decoration:none;" title="${escapeHtml(it.bound_project_health_reason || "Project đang sống")}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a>`)
+            ? `<span class="pill pill-red" title="${escapeHtml(it.bound_project_health_reason || "Nick/Project cũ đã Out")}">⚠️ ${escapeHtml(it.bound_acc_id || "")} (${escapeHtml(deadTag)})</span> <button class="btn btn-sm" onclick="window.StudioProjectHealthUI && window.StudioProjectHealthUI.cleanupSingle('${escapeHtml(mid)}')" title="Gỡ link Project cũ khỏi mã này để viết tiếp trên Nick/Email mới" type="button">🧹 Gỡ link</button>`
+            : `<a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill pill-blue" style="text-decoration:none;" title="${escapeHtml((it.bound_project_health_reason || "Project đang sống") + ownerTag)}">📁 ${escapeHtml(it.bound_acc_id || "")}${ownerTag ? ` (${escapeHtml(it.bound_owner_email)})` : ""} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a>`)
         : (it.bound_gemini_acc_id
             ? `<span class="pill pill-green" title="Khóa 1-1 trên Gemini Nick ${escapeHtml(it.bound_gemini_acc_id)}">✨ ${escapeHtml(it.bound_gemini_label || it.bound_gemini_acc_id)}</span>`
             : "");

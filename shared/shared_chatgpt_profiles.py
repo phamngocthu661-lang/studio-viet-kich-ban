@@ -310,6 +310,98 @@ def is_manual_login_grace_active(acc_id: str) -> bool:
     return False
 
 
+_NON_EMAIL_MARKERS = (
+    "chưa mở",
+    "chưa đăng nhập",
+    "đã đăng nhập",
+    "đang ở trang",
+    "đang tải",
+    "đang mở gemini",
+    "không rõ",
+    "hết hạn",
+    "cần đăng nhập",
+)
+
+
+def is_real_email(val: Any) -> bool:
+    """True khi chuỗi là địa chỉ email thực (không phải text trạng thái tiếng Việt)."""
+    s = str(val or "").strip().lower()
+    if not s or "@" not in s or " " in s:
+        return False
+    if any(m in s for m in _NON_EMAIL_MARKERS):
+        return False
+    local, _, domain = s.partition("@")
+    return bool(local and "." in domain and len(domain) >= 3)
+
+
+def build_account_identity_key(user_email: Any = "", user_id: Any = "") -> str:
+    """Chuẩn hóa khóa định danh nick ChatGPT thật (ưu tiên email viết thường, fallback uid)."""
+    em = str(user_email or "").strip().lower()
+    if is_real_email(em):
+        return em
+    uid = str(user_id or "").strip()
+    if uid:
+        return f"uid:{uid}"
+    return ""
+
+
+def extract_status_identity(acc_status: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Rút trích `{user_email, user_id, identity_key}` chuẩn từ dict trạng thái live/saved."""
+    st = acc_status if isinstance(acc_status, dict) else {}
+    raw_em = str(st.get("user_email") or st.get("owner_email") or "").strip()
+    if not is_real_email(raw_em):
+        cand = str(st.get("email") or "").strip()
+        raw_em = cand if is_real_email(cand) else ""
+    em = raw_em.lower() if is_real_email(raw_em) else ""
+    uid = str(st.get("user_id") or st.get("owner_user_id") or "").strip()
+    ident = str(st.get("identity_key") or st.get("owner_identity") or "").strip().lower()
+    if not ident:
+        ident = build_account_identity_key(em, uid)
+    return {"user_email": em, "user_id": uid, "identity_key": ident}
+
+
+def identities_match(
+    stored_email: Any = "",
+    stored_user_id: Any = "",
+    stored_identity: Any = "",
+    live_email: Any = "",
+    live_user_id: Any = "",
+    live_identity: Any = "",
+) -> Tuple[bool, str]:
+    """
+    So sánh định danh nick ChatGPT sở hữu Project vs nick hiện tại trên cùng slot Chrome (`acc_id`).
+    - Nếu Project/dữ liệu legacy chưa từng gắn bất kỳ định danh thật nào -> `(True, "legacy_untagged")`.
+    - Nếu phiên hiện tại chưa lấy được định danh thật -> `(True, "live_unknown")`.
+    - Nếu cả hai đều có định danh thật và KHÁC nhau -> `(False, "emailA -> emailB")`.
+    """
+    s_em = str(stored_email or "").strip().lower()
+    if not is_real_email(s_em):
+        s_em = ""
+    s_uid = str(stored_user_id or "").strip()
+    s_ident = str(stored_identity or "").strip().lower() or build_account_identity_key(s_em, s_uid)
+
+    l_em = str(live_email or "").strip().lower()
+    if not is_real_email(l_em):
+        l_em = ""
+    l_uid = str(live_user_id or "").strip()
+    l_ident = str(live_identity or "").strip().lower() or build_account_identity_key(l_em, l_uid)
+
+    if not (s_em or s_uid or s_ident):
+        return True, "legacy_untagged"
+    if not (l_em or l_uid or l_ident):
+        return True, "live_unknown"
+
+    if s_uid and l_uid and s_uid != l_uid:
+        return False, f"{s_em or s_uid} -> {l_em or l_uid}"
+    if s_em and l_em:
+        if s_em != l_em:
+            return False, f"{s_em} -> {l_em}"
+        return True, ""
+    if s_ident and l_ident and s_ident != l_ident:
+        return False, f"{s_ident} -> {l_ident}"
+    return True, ""
+
+
 def read_profile_saved_login_state(profile_dir: str) -> Dict[str, Any]:
     if not profile_dir:
         return {}
@@ -324,6 +416,29 @@ def read_profile_saved_login_state(profile_dir: str) -> Dict[str, Any]:
         return {}
 
 
+def get_account_saved_identity(
+    acc_id: str,
+    accounts_cfg: Optional[Dict[str, Dict[str, Any]]] = None,
+    live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, str]:
+    """Lấy `{user_email, user_id, identity_key}` hiện hành của slot `acc_id` (ưu tiên live status -> disk)."""
+    aid = str(acc_id or "").strip()
+    if not aid:
+        return {"user_email": "", "user_id": "", "identity_key": ""}
+    if isinstance(live_accounts_status, dict) and aid in live_accounts_status:
+        st_live = live_accounts_status.get(aid) or {}
+        if st_live.get("logged_in") is True:
+            ext = extract_status_identity(st_live)
+            if ext["identity_key"] or ext["user_email"] or ext["user_id"]:
+                return ext
+    cfg = accounts_cfg or build_shared_chatgpt_accounts_config()
+    pdir = str((cfg.get(aid) or {}).get("profile_dir") or "")
+    saved = read_profile_saved_login_state(pdir)
+    if saved.get("logged_in") is True:
+        return extract_status_identity(saved)
+    return {"user_email": "", "user_id": "", "identity_key": ""}
+
+
 def write_profile_saved_login_state(
     profile_dir: str,
     *,
@@ -331,19 +446,51 @@ def write_profile_saved_login_state(
     user_email: str = "",
     plan_type: str = "",
     reason: str = "",
+    user_id: str = "",
+    account_id: str = "",
+    identity_key: str = "",
 ) -> None:
     if not profile_dir:
         return
     info_path = os.path.join(profile_dir, ".studio_account_info.json")
     try:
         os.makedirs(profile_dir, exist_ok=True)
-        payload = {
-            "logged_in": bool(logged_in),
-            "user_email": str(user_email or "") if logged_in else "",
-            "plan_type": str(plan_type or "") if logged_in else "",
-            "reason": str(reason or "") if not logged_in else "",
-            "ts": time.time(),
-        }
+        prev = read_profile_saved_login_state(profile_dir)
+        em_clean = str(user_email or "").strip()
+        uid_clean = str(user_id or "").strip()
+        acc_clean = str(account_id or "").strip()
+        ident_clean = str(identity_key or "").strip().lower() or build_account_identity_key(
+            em_clean if is_real_email(em_clean) else "",
+            uid_clean,
+        )
+        if logged_in:
+            payload = {
+                "logged_in": True,
+                "explicit_logged_out": False,
+                "user_email": em_clean,
+                "user_id": uid_clean,
+                "account_id": acc_clean,
+                "identity_key": ident_clean,
+                "plan_type": str(plan_type or ""),
+                "reason": "",
+                "ts": time.time(),
+            }
+        else:
+            prev_em = str(prev.get("user_email") or prev.get("last_user_email") or "").strip()
+            prev_ident = str(prev.get("identity_key") or prev.get("last_identity_key") or "").strip()
+            payload = {
+                "logged_in": False,
+                "explicit_logged_out": True,
+                "user_email": "",
+                "user_id": "",
+                "account_id": "",
+                "identity_key": "",
+                "last_user_email": prev_em,
+                "last_identity_key": prev_ident,
+                "plan_type": "",
+                "reason": str(reason or ""),
+                "ts": time.time(),
+            }
         tmp = f"{info_path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False)
@@ -355,19 +502,39 @@ def write_profile_saved_login_state(
 def profile_has_saved_chatgpt_login(profile_dir: str) -> bool:
     """
     Kiểm tra trên đĩa xem Profile này còn phiên đăng nhập hợp lệ không:
-    - Nếu `.studio_account_info.json` ĐÃ ghi rõ `logged_in=False`: trả False ngay để KHÔNG mở Chrome rác!
-    - Nếu `.studio_account_info.json` ghi `logged_in=True`: trả True.
-    - Chỉ khi chưa có file `.studio_account_info.json`: fallback kiểm tra file Cookies > 45KB (hồ sơ cũ lần đầu).
+    - Nếu `.studio_account_info.json` ghi `logged_in=True` -> True.
+    - Nếu `.studio_account_info.json` ghi `logged_in=False` -> False, TRỪ KHI file Cookies Chrome
+      mới được ghi đè MUỘN HƠN (> 5s) so với thời điểm lưu logged_out (người dùng vừa mở Chrome đăng nhập lại).
+    - Nếu chưa có `.studio_account_info.json`: kiểm tra `Default/Network/Cookies` >= 12KB (profile mới chỉ ~20KB!).
     """
+    cookie_path = os.path.join(profile_dir, "Default", "Network", "Cookies") if profile_dir else ""
+    cookie_size = 0
+    cookie_mtime = 0.0
+    if cookie_path:
+        try:
+            if os.path.exists(cookie_path):
+                st = os.stat(cookie_path)
+                cookie_size = int(st.st_size)
+                cookie_mtime = float(st.st_mtime)
+        except Exception:
+            cookie_size = 0
+            cookie_mtime = 0.0
+
     data = read_profile_saved_login_state(profile_dir)
     if data:
-        if data.get("logged_in") is False:
-            return False
         if data.get("logged_in") is True:
             return True
+        if data.get("logged_in") is False:
+            saved_ts = float(data.get("ts") or 0.0)
+            if cookie_size >= 12288 and saved_ts > 0.0 and (cookie_mtime - saved_ts) > 5.0:
+                return True
+            return False
+
+    if cookie_size >= 12288:
+        return True
     try:
-        cookie_path = os.path.join(profile_dir, "Default", "Network", "Cookies")
-        if os.path.exists(cookie_path) and os.path.getsize(cookie_path) > 45000:
+        ls_dir = os.path.join(profile_dir, "Default", "Local Storage", "leveldb")
+        if os.path.isdir(ls_dir) and any(os.scandir(ls_dir)) and cookie_size > 0:
             return True
     except Exception:
         pass
@@ -423,11 +590,15 @@ CHATGPT_LIVE_AUTH_JS = r"""
                 const tok = d && d.accessToken ? d.accessToken : '';
                 if (tok) window.__studioAccessToken = tok;
                 const u = d && d.user ? d.user : {};
-                if (tok || u.email) {
+                if (tok || u.email || u.id) {
+                    const em = String(u.email || '').trim().toLowerCase();
                     return {
                         logged_in: true,
                         definitive: true,
-                        user: u.email || u.name || 'Đã đăng nhập ChatGPT',
+                        user: em || u.name || 'Đã đăng nhập ChatGPT',
+                        user_email: em,
+                        user_id: String(u.id || '').trim(),
+                        account_id: String((d.account && d.account.id) || '').trim(),
                         plan: (d.account && d.account.planType) || ''
                     };
                 }
@@ -448,7 +619,14 @@ CHATGPT_LIVE_AUTH_JS = r"""
             }
         } catch (e) {}
         if (profileBtn || email) {
-            return { logged_in: true, definitive: true, user: email || 'Đã đăng nhập ChatGPT' };
+            const em = String(email || '').trim().toLowerCase();
+            return {
+                logged_in: true,
+                definitive: true,
+                user: em || 'Đã đăng nhập ChatGPT',
+                user_email: em,
+                user_id: ''
+            };
         }
         return { logged_in: false, definitive: false, user: 'Đang tải trang...' };
     } catch (err) {
@@ -573,21 +751,36 @@ def get_accounts_saved_health_map(
         pdir = Path(str(info.get("profile_dir") or ""))
         saved = read_profile_saved_login_state(pdir)
         if isinstance(saved, dict) and "logged_in" in saved:
-            if saved.get("logged_in") is False:
+            if saved.get("logged_in") is False and not profile_has_saved_chatgpt_login(str(pdir)):
                 out[acc_id] = {
                     "acc_id": acc_id,
                     "alive": False,
                     "status": "DEAD_AUTH",
                     "reason": str(saved.get("reason") or "Nick đã bị đăng xuất khỏi ChatGPT"),
                     "user_email": str(saved.get("user_email") or ""),
+                    "user_id": str(saved.get("user_id") or ""),
+                    "identity_key": str(saved.get("identity_key") or ""),
                 }
-            else:
+            elif saved.get("logged_in") is True:
+                ext_s = extract_status_identity(saved)
                 out[acc_id] = {
                     "acc_id": acc_id,
                     "alive": True,
                     "status": "ALIVE",
                     "reason": "Đang đăng nhập ChatGPT",
-                    "user_email": str(saved.get("user_email") or ""),
+                    "user_email": ext_s["user_email"],
+                    "user_id": ext_s["user_id"],
+                    "identity_key": ext_s["identity_key"],
+                }
+            else:
+                out[acc_id] = {
+                    "acc_id": acc_id,
+                    "alive": None,
+                    "status": "UNKNOWN",
+                    "reason": "Phát hiện Cookie Chrome vừa cập nhật mới (chưa kiểm tra live)",
+                    "user_email": "",
+                    "user_id": "",
+                    "identity_key": "",
                 }
         elif has_existing_chrome_data(pdir):
             out[acc_id] = {
@@ -596,6 +789,8 @@ def get_accounts_saved_health_map(
                 "status": "UNKNOWN",
                 "reason": "Có dữ liệu Chrome (chưa kiểm tra phiên gần đây)",
                 "user_email": "",
+                "user_id": "",
+                "identity_key": "",
             }
         else:
             out[acc_id] = {
@@ -604,6 +799,8 @@ def get_accounts_saved_health_map(
                 "status": "NO_PROFILE",
                 "reason": "Profile chưa từng đăng nhập ChatGPT",
                 "user_email": "",
+                "user_id": "",
+                "identity_key": "",
             }
     return out
 
@@ -616,9 +813,12 @@ def evaluate_project_health(
     live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
     accounts_cfg: Optional[Dict[str, Dict[str, Any]]] = None,
     treat_no_profile_as_dead: bool = True,
+    owner_email: str = "",
+    owner_user_id: str = "",
+    owner_identity: str = "",
 ) -> Dict[str, Any]:
     """
-    Đánh giá 1 Project hoặc 1 binding Dàn Ý còn dùng được hay đã hỏng (nick out / link 404).
+    Đánh giá 1 Project hoặc 1 binding Dàn Ý còn dùng được hay đã hỏng (nick out / link 404 / đổi Email khác trên cùng slot).
     """
     acc = str(acc_id or "").strip()
     st_up = str(project_status or "").strip().upper()
@@ -629,6 +829,29 @@ def evaluate_project_health(
             "label": "⛔ Link Project lỗi/404",
             "reason": str(inaccessible_reason or "Link Project không truy cập được trên ChatGPT (đã xóa hoặc sai nick)."),
         }
+    if st_up in ("IDENTITY_CHANGED", "OWNER_MISMATCH"):
+        cur_ident_check = extract_status_identity((live_accounts_status or {}).get(acc)) if isinstance(live_accounts_status, dict) else {"user_email": "", "user_id": "", "identity_key": ""}
+        if cur_ident_check["identity_key"] and (owner_email or owner_user_id or owner_identity):
+            matched_back, _ = identities_match(
+                owner_email, owner_user_id, owner_identity,
+                cur_ident_check["user_email"], cur_ident_check["user_id"], cur_ident_check["identity_key"],
+            )
+            if not matched_back:
+                return {
+                    "health": "IDENTITY_CHANGED",
+                    "usable": False,
+                    "identity_mismatch": True,
+                    "label": f"🟠 Đổi Email ({acc})",
+                    "reason": str(inaccessible_reason or f"Nick {acc} đã đổi sang Email khác — tách riêng Project cũ."),
+                }
+        else:
+            return {
+                "health": "IDENTITY_CHANGED",
+                "usable": False,
+                "identity_mismatch": True,
+                "label": f"🟠 Đổi Email ({acc})",
+                "reason": str(inaccessible_reason or f"Project thuộc Email ChatGPT cũ trên {acc} — không dùng lại."),
+            }
     if st_up in ("DEAD_ACCOUNT", "ARCHIVED_DEAD"):
         return {
             "health": "DEAD_ACCOUNT",
@@ -654,11 +877,27 @@ def evaluate_project_health(
                 "reason": str(live.get("status_note") or live.get("reason") or f"Nick {acc} đang mở nhưng đã bị đăng xuất khỏi ChatGPT."),
             }
         if live.get("logged_in") is True:
+            live_ident = extract_status_identity(live)
+            matched, diff_desc = identities_match(
+                owner_email, owner_user_id, owner_identity,
+                live_ident["user_email"], live_ident["user_id"], live_ident["identity_key"],
+            )
+            if not matched:
+                return {
+                    "health": "IDENTITY_CHANGED",
+                    "usable": False,
+                    "identity_mismatch": True,
+                    "label": f"🟠 Đổi Email ({acc})",
+                    "reason": (
+                        f"Nick {acc} đang đăng nhập Email mới ({live_ident['user_email'] or live_ident['identity_key']}), "
+                        f"khác với chủ Project cũ ({diff_desc}) — tuyệt đối không dùng Project cũ!"
+                    ),
+                }
             return {
                 "health": "OK",
                 "usable": True,
                 "label": f"🟢 {acc} còn sống",
-                "reason": "Nick sở hữu Project đang đăng nhập ChatGPT.",
+                "reason": "Nick sở hữu Project đang đăng nhập đúng Email ChatGPT.",
             }
 
     saved = get_accounts_saved_health_map(accounts_cfg).get(acc) or {}
@@ -686,11 +925,27 @@ def evaluate_project_health(
             "reason": str(saved.get("reason") or f"Profile {acc} chưa có phiên đăng nhập ChatGPT."),
         }
     if sv_st == "ALIVE":
+        sv_ident = extract_status_identity(saved)
+        matched_sv, diff_sv = identities_match(
+            owner_email, owner_user_id, owner_identity,
+            sv_ident["user_email"], sv_ident["user_id"], sv_ident["identity_key"],
+        )
+        if not matched_sv:
+            return {
+                "health": "IDENTITY_CHANGED",
+                "usable": False,
+                "identity_mismatch": True,
+                "label": f"🟠 Đổi Email ({acc})",
+                "reason": (
+                    f"Nick {acc} trên ổ cứng đã đổi sang Email mới ({sv_ident['user_email'] or sv_ident['identity_key']}), "
+                    f"khác chủ Project cũ ({diff_sv})."
+                ),
+            }
         return {
             "health": "OK",
             "usable": True,
             "label": f"🟢 {acc} còn sống",
-            "reason": "Tài khoản còn trạng thái đăng nhập đã lưu.",
+            "reason": "Tài khoản còn trạng thái đăng nhập đã lưu đúng Email.",
         }
     return {
         "health": "OK",
@@ -710,6 +965,9 @@ def clear_idea_project_binding_fields() -> Dict[str, Any]:
         "bound_project_name": "",
         "bound_tab_slot": None,
         "bound_tab_index": None,
+        "bound_owner_email": "",
+        "bound_owner_user_id": "",
+        "bound_owner_identity": "",
         "bound_project_health": "",
         "bound_project_health_reason": "",
     }
@@ -720,7 +978,7 @@ def enrich_ideas_with_project_health(
     project_manager: Any,
     live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Gắn trạng thái sức khỏe (còn sống / nick đã Out / link 404) cho từng Dàn Ý đang khóa vào Project."""
+    """Gắn trạng thái sức khỏe (còn sống / nick đã Out / link 404 / đổi Email) cho từng Dàn Ý đang khóa vào Project."""
     state = getattr(project_manager, "_state", {}) or {}
     dead_map = state.get("dead_projects") or {}
     raw_projs = state.get("projects")
@@ -747,6 +1005,9 @@ def enrich_ideas_with_project_health(
                 inaccessible_flag=(st_eff == "INACCESSIBLE"),
                 inaccessible_reason=str(p_ref.get("dead_reason") or dead_rec.get("reason") or ""),
                 live_accounts_status=live_accounts_status,
+                owner_email=str(row.get("bound_owner_email") or p_ref.get("owner_email") or ""),
+                owner_user_id=str(row.get("bound_owner_user_id") or p_ref.get("owner_user_id") or ""),
+                owner_identity=str(row.get("bound_owner_identity") or p_ref.get("owner_identity") or ""),
             )
             row["bound_project_health"] = h_info["health"]
             row["bound_project_usable"] = bool(h_info["usable"])
@@ -800,14 +1061,19 @@ def cleanup_channel_dead_project_bindings(
     else:
         dead_targets = list(summary.get("dead_bound_ideas") or [])
 
-    # Đồng thời đánh dấu các Project trong registry có chủ sở hữu đã Out là DEAD_ACCOUNT
+    # Đồng thời đánh dấu các Project trong registry có chủ sở hữu đã Out hoặc Đổi Email mới
     for p in summary.get("projects") or []:
         if not p.get("project_usable") and p.get("cg_project_id"):
-            st_p = "INACCESSIBLE" if p.get("project_health") == "INACCESSIBLE" else "DEAD_ACCOUNT"
+            ph = str(p.get("project_health") or "").upper()
+            st_p = (
+                "INACCESSIBLE"
+                if ph == "INACCESSIBLE"
+                else ("IDENTITY_CHANGED" if ph == "IDENTITY_CHANGED" else "DEAD_ACCOUNT")
+            )
             pm.mark_project_dead(
                 str(p["cg_project_id"]),
                 dead_status=st_p,
-                reason=str(p.get("project_health_reason") or "Nick đã Out"),
+                reason=str(p.get("project_health_reason") or "Nick đã Out hoặc đổi Email khác"),
             )
 
     cleaned_ids: List[str] = []
@@ -816,19 +1082,21 @@ def cleanup_channel_dead_project_bindings(
         mid = str(d.get("ma_id") or "").strip()
         if not mid:
             continue
-        is_404 = d.get("health") == "INACCESSIBLE"
+        dh = str(d.get("health") or "").upper()
+        is_404 = dh == "INACCESSIBLE"
+        is_ident = dh == "IDENTITY_CHANGED"
         if hasattr(pm, "unbind_idea_project"):
             pm.unbind_idea_project(
                 mid,
                 mark_project_dead=True,
-                dead_status=("INACCESSIBLE" if is_404 else "DEAD_ACCOUNT"),
+                dead_status=("INACCESSIBLE" if is_404 else ("IDENTITY_CHANGED" if is_ident else "DEAD_ACCOUNT")),
                 dead_reason=str(d.get("reason") or ""),
             )
         elif hasattr(pm, "unbind_item_project"):
             pm.unbind_item_project(
                 mid,
                 mark_project_dead=True,
-                dead_status=("inaccessible" if is_404 else "dead_account"),
+                dead_status=("inaccessible" if is_404 else ("identity_changed" if is_ident else "dead_account")),
                 dead_reason=str(d.get("reason") or ""),
             )
         adas._update_idea_record(mid, **reset_fields)
@@ -916,13 +1184,14 @@ def check_channel_projects_health(
                         pass
         summary = pm.list_projects_summary(ideas=adas.load_saved_ideas(), live_accounts_status=live_st)
 
-    # Tự động đánh dấu mọi Project thuộc nick đã Out
+    # Tự động đánh dấu mọi Project thuộc nick đã Out hoặc vừa đổi sang Email mới trên cùng slot
     for p in summary.get("projects") or []:
-        if p.get("project_health") == "DEAD_ACCOUNT" and p.get("cg_project_id"):
+        ph = str(p.get("project_health") or "").upper()
+        if ph in ("DEAD_ACCOUNT", "IDENTITY_CHANGED") and p.get("cg_project_id"):
             pm.mark_project_dead(
                 str(p["cg_project_id"]),
-                dead_status="DEAD_ACCOUNT",
-                reason=str(p.get("project_health_reason") or "Nick đã Out"),
+                dead_status=ph,
+                reason=str(p.get("project_health_reason") or "Nick đã Out hoặc đổi Email"),
             )
 
     clean_res: Optional[Dict[str, Any]] = None
@@ -938,8 +1207,8 @@ def check_channel_projects_health(
     alive_ideas_cnt = int(summary.get("alive_bound_ideas") or 0)
 
     msg = (
-        f"Đã kiểm tra: {alive_p} Project còn sống / {dead_p} Project hỏng (Nick Out hoặc 404) · "
-        f"{alive_ideas_cnt} Dàn Ý chạy được / {dead_ideas_cnt} Dàn Ý dính Nick Out."
+        f"Đã kiểm tra: {alive_p} Project còn sống / {dead_p} Project hỏng (Nick Out, Đổi Email hoặc 404) · "
+        f"{alive_ideas_cnt} Dàn Ý chạy được / {dead_ideas_cnt} Dàn Ý dính Nick Out/Đổi Email."
     )
     if verified_urls_count:
         msg += f" (Đã mở verify trực tiếp {verified_urls_count} link Project)"

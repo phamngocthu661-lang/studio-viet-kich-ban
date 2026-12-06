@@ -257,12 +257,12 @@ class CGProjectManager:
         dead_status: str = "DEAD_ACCOUNT",
         reason: str = "",
     ) -> Optional[Dict[str, Any]]:
-        """Đánh dấu 1 ChatGPT Project đã chết (Nick Out hoặc 404) để không bao giờ gán lại cho bài khác."""
+        """Đánh dấu 1 ChatGPT Project đã chết (Nick Out / Đổi Email / 404) để không bao giờ gán lại cho bài khác."""
         pid = str(cg_project_id or "").strip()
         if not pid:
             return None
         st_norm = str(dead_status or "DEAD_ACCOUNT").strip().upper()
-        if st_norm not in ("DEAD_ACCOUNT", "INACCESSIBLE", "ARCHIVED_MANUAL"):
+        if st_norm not in ("DEAD_ACCOUNT", "INACCESSIBLE", "ARCHIVED_MANUAL", "IDENTITY_CHANGED"):
             st_norm = "DEAD_ACCOUNT"
         with self._lock:
             proj = self._state["projects"].get(pid)
@@ -280,7 +280,7 @@ class CGProjectManager:
             return copy.deepcopy(proj) if proj else {"cg_project_id": pid, "status": st_norm}
 
     def restore_project_if_account_alive(self, cg_project_id: str) -> None:
-        """Khôi phục trạng thái OPEN/FULL nếu nick đã đăng nhập lại & verify Project mở được."""
+        """Khôi phục trạng thái OPEN/FULL nếu nick (đúng Email) đã đăng nhập lại & verify Project mở được."""
         pid = str(cg_project_id or "").strip()
         if not pid:
             return
@@ -289,7 +289,7 @@ class CGProjectManager:
         with self._lock:
             self._state.get("dead_projects", {}).pop(pid, None)
             proj = self._state["projects"].get(pid)
-            if proj and str(proj.get("status") or "").upper() in ("DEAD_ACCOUNT", "INACCESSIBLE"):
+            if proj and str(proj.get("status") or "").upper() in ("DEAD_ACCOUNT", "INACCESSIBLE", "IDENTITY_CHANGED"):
                 proj["status"] = "OPEN"
                 proj.pop("dead_reason", None)
                 proj.pop("dead_at", None)
@@ -356,6 +356,9 @@ class CGProjectManager:
                                 "bound_cg_project_url": purl or f"https://chatgpt.com/g/{pid}/project",
                                 "bound_tab_slot": it.get("bound_tab_slot"),
                                 "bound_project_name": str(it.get("bound_project_name") or ""),
+                                "bound_owner_email": str(it.get("bound_owner_email") or ""),
+                                "bound_owner_user_id": str(it.get("bound_owner_user_id") or ""),
+                                "bound_owner_identity": str(it.get("bound_owner_identity") or ""),
                                 "bound_at": time.time(),
                             }
                             changed = True
@@ -366,6 +369,9 @@ class CGProjectManager:
                                 "acc_id": bacc,
                                 "tab_slot": it.get("bound_tab_slot"),
                                 "name": str(it.get("bound_project_name") or f"Recovered_{pid[-6:]}"),
+                                "owner_email": str(it.get("bound_owner_email") or ""),
+                                "owner_user_id": str(it.get("bound_owner_user_id") or ""),
+                                "owner_identity": str(it.get("bound_owner_identity") or ""),
                                 "memory_mode": "project-only",
                                 "status": "OPEN",
                                 "created_at": time.time(),
@@ -393,6 +399,27 @@ class CGProjectManager:
     # ------------------------------------------------------------------
     # Manual & Auto Registration
     # ------------------------------------------------------------------
+    @staticmethod
+    def _resolve_acc_identity_fields(
+        acc_id: str,
+        *,
+        owner_email: str = "",
+        owner_user_id: str = "",
+        owner_identity: str = "",
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, str]:
+        em = str(owner_email or "").strip().lower()
+        uid = str(owner_user_id or "").strip()
+        ident = str(owner_identity or "").strip().lower()
+        if not (em or uid or ident):
+            saved = scp.get_account_saved_identity(acc_id, live_accounts_status=live_accounts_status)
+            em = saved.get("user_email", "")
+            uid = saved.get("user_id", "")
+            ident = saved.get("identity_key", "")
+        if not ident:
+            ident = scp.build_account_identity_key(em, uid)
+        return {"owner_email": em, "owner_user_id": uid, "owner_identity": ident}
+
     def register_project(
         self,
         acc_id: str,
@@ -400,8 +427,12 @@ class CGProjectManager:
         name: str = "",
         tab_slot: Optional[int] = None,
         memory_mode: str = "project-only",
+        owner_email: str = "",
+        owner_user_id: str = "",
+        owner_identity: str = "",
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Đăng ký hoặc cập nhật một ChatGPT Project (tự động hoặc dán URL thủ công)."""
+        """Đăng ký hoặc cập nhật một ChatGPT Project (tự động hoặc dán URL thủ công), gắn kèm danh tính Email chủ sở hữu."""
         pid, canonical_url = parse_chatgpt_project_url(project_url)
         if not pid:
             raise ValueError(
@@ -413,6 +444,14 @@ class CGProjectManager:
 
         cfg = self.get_workflow_config()
         max_items = int(cfg.get("max_items_per_cg_project", 10))
+        acc_norm = str(acc_id or "acc_1").strip()
+        id_fields = self._resolve_acc_identity_fields(
+            acc_norm,
+            owner_email=owner_email,
+            owner_user_id=owner_user_id,
+            owner_identity=owner_identity,
+            live_accounts_status=live_accounts_status,
+        )
         with self._lock:
             existing = self._state["projects"].get(pid)
             now = time.time()
@@ -423,13 +462,18 @@ class CGProjectManager:
                     existing["acc_id"] = acc_id.strip()
                 if tab_slot is not None:
                     existing["tab_slot"] = int(tab_slot)
+                if id_fields["owner_email"] and not existing.get("owner_email"):
+                    existing["owner_email"] = id_fields["owner_email"]
+                if id_fields["owner_user_id"] and not existing.get("owner_user_id"):
+                    existing["owner_user_id"] = id_fields["owner_user_id"]
+                if id_fields["owner_identity"] and not existing.get("owner_identity"):
+                    existing["owner_identity"] = id_fields["owner_identity"]
                 existing["project_url"] = canonical_url
                 existing["memory_mode"] = "project-only"
                 existing["updated_at"] = now
                 self._recompute_project_status_locked(existing, None, max_items)
                 proj = copy.deepcopy(existing)
             else:
-                acc_norm = str(acc_id or "acc_1").strip()
                 same_acc_count = sum(
                     1 for p in self._state["projects"].values() if p.get("acc_id") == acc_norm
                 )
@@ -442,6 +486,9 @@ class CGProjectManager:
                     "acc_id": acc_norm,
                     "tab_slot": int(tab_slot) if tab_slot is not None else None,
                     "name": auto_name,
+                    "owner_email": id_fields["owner_email"],
+                    "owner_user_id": id_fields["owner_user_id"],
+                    "owner_identity": id_fields["owner_identity"],
                     "memory_mode": "project-only",
                     "status": "OPEN",
                     "created_at": now,
@@ -489,6 +536,12 @@ class CGProjectManager:
                 if proj:
                     res["bound_project_name"] = proj.get("name") or res.get("bound_project_name") or ""
                     res["bound_cg_project_url"] = proj.get("project_url") or res.get("bound_cg_project_url") or ""
+                    if not res.get("bound_owner_email") and proj.get("owner_email"):
+                        res["bound_owner_email"] = proj.get("owner_email") or ""
+                    if not res.get("bound_owner_user_id") and proj.get("owner_user_id"):
+                        res["bound_owner_user_id"] = proj.get("owner_user_id") or ""
+                    if not res.get("bound_owner_identity") and proj.get("owner_identity"):
+                        res["bound_owner_identity"] = proj.get("owner_identity") or ""
                 return res
         if isinstance(idea, dict):
             pid = str(idea.get("bound_cg_project_id") or "").strip()
@@ -503,6 +556,9 @@ class CGProjectManager:
                     "bound_cg_project_url": purl or f"https://chatgpt.com/g/{pid}/project",
                     "bound_tab_slot": idea.get("bound_tab_slot"),
                     "bound_project_name": str(idea.get("bound_project_name") or ""),
+                    "bound_owner_email": str(idea.get("bound_owner_email") or ""),
+                    "bound_owner_user_id": str(idea.get("bound_owner_user_id") or ""),
+                    "bound_owner_identity": str(idea.get("bound_owner_identity") or ""),
                 }
         return None
 
@@ -532,12 +588,29 @@ class CGProjectManager:
             if ma_id in (proj.get("freed_ma_ids") or []):
                 proj["freed_ma_ids"].remove(ma_id)
 
+            b_acc = str(acc_id or proj.get("acc_id") or "acc_1")
+            id_fields = self._resolve_acc_identity_fields(
+                b_acc,
+                owner_email=str(proj.get("owner_email") or ""),
+                owner_user_id=str(proj.get("owner_user_id") or ""),
+                owner_identity=str(proj.get("owner_identity") or ""),
+            )
+            if id_fields["owner_email"] and not proj.get("owner_email"):
+                proj["owner_email"] = id_fields["owner_email"]
+            if id_fields["owner_user_id"] and not proj.get("owner_user_id"):
+                proj["owner_user_id"] = id_fields["owner_user_id"]
+            if id_fields["owner_identity"] and not proj.get("owner_identity"):
+                proj["owner_identity"] = id_fields["owner_identity"]
+
             binding = {
-                "bound_acc_id": str(acc_id or proj.get("acc_id") or "acc_1"),
+                "bound_acc_id": b_acc,
                 "bound_cg_project_id": cg_project_id,
                 "bound_cg_project_url": proj["project_url"],
                 "bound_tab_slot": proj.get("tab_slot"),
                 "bound_project_name": proj.get("name") or cg_project_id,
+                "bound_owner_email": str(proj.get("owner_email") or id_fields["owner_email"] or ""),
+                "bound_owner_user_id": str(proj.get("owner_user_id") or id_fields["owner_user_id"] or ""),
+                "bound_owner_identity": str(proj.get("owner_identity") or id_fields["owner_identity"] or ""),
                 "bound_at": time.time(),
             }
             self._state["idea_bindings"][ma_id] = binding
@@ -620,14 +693,35 @@ class CGProjectManager:
         tab_slot: int,
         max_items: int,
         ideas_map: Optional[Dict[str, Dict[str, Any]]],
+        live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Tìm Project OPEN (< max_items slot sạch) của đúng `acc_id` và KHÔNG đang bị tab khác chiếm giữ."""
+        """Tìm Project OPEN (< max_items slot sạch) của đúng `acc_id` & đúng Email chủ sở hữu và KHÔNG đang bị tab khác chiếm giữ."""
         same_acc_candidates: List[Dict[str, Any]] = []
+        dead_map = self._state.get("dead_projects") or {}
         for proj in self._state["projects"].values():
             if proj.get("acc_id") != acc_id:
                 continue
             pid = proj["cg_project_id"]
-            if pid in self._in_use_projects:
+            if pid in self._in_use_projects or pid in dead_map:
+                continue
+            st_cur = str(proj.get("status") or "").upper()
+            if st_cur in ("DEAD_ACCOUNT", "INACCESSIBLE", "ARCHIVED_MANUAL", "IDENTITY_CHANGED"):
+                continue
+            h_chk = scp.evaluate_project_health(
+                acc_id,
+                project_status=st_cur,
+                inaccessible_flag=(st_cur == "INACCESSIBLE"),
+                inaccessible_reason=str(proj.get("dead_reason") or ""),
+                live_accounts_status=live_accounts_status,
+                treat_no_profile_as_dead=False,
+                owner_email=str(proj.get("owner_email") or ""),
+                owner_user_id=str(proj.get("owner_user_id") or ""),
+                owner_identity=str(proj.get("owner_identity") or ""),
+            )
+            if not h_chk["usable"]:
+                if h_chk.get("health") == "IDENTITY_CHANGED":
+                    proj["status"] = "IDENTITY_CHANGED"
+                    proj["dead_reason"] = str(h_chk.get("reason") or "")
                 continue
             active_cnt = self._recompute_project_status_locked(proj, ideas_map, max_items)
             if proj.get("status") != "OPEN" or active_cnt >= max_items:
@@ -720,7 +814,7 @@ class CGProjectManager:
         acc_id = str(preferred_acc_id or "acc_1").strip()
         slot_idx = int(tab_slot) % max(1, tabs_per_acc)
 
-        # 1. Nếu `ma_id` đã có Project từ trước — kiểm tra trước xem Nick/Project cũ có bị Out hay hỏng không!
+        # 1. Nếu `ma_id` đã có Project từ trước — kiểm tra trước xem Nick/Project cũ có bị Out, hỏng hoặc ĐỔI EMAIL không!
         existing_binding = self.get_bound_project(ma_id, idea=idea)
         if existing_binding and existing_binding.get("bound_cg_project_id"):
             pid = existing_binding["bound_cg_project_id"]
@@ -736,18 +830,26 @@ class CGProjectManager:
                 inaccessible_reason=str(old_p_obj.get("dead_reason") or ""),
                 live_accounts_status=live_accounts_status,
                 treat_no_profile_as_dead=False,
+                owner_email=str(existing_binding.get("bound_owner_email") or old_p_obj.get("owner_email") or ""),
+                owner_user_id=str(existing_binding.get("bound_owner_user_id") or old_p_obj.get("owner_user_id") or ""),
+                owner_identity=str(existing_binding.get("bound_owner_identity") or old_p_obj.get("owner_identity") or ""),
             )
             acc_usable_ok = health_chk["usable"] and (
                 True if not callable(is_acc_usable_fn) else bool(is_acc_usable_fn(b_acc))
             )
             if is_dead_entry or not acc_usable_ok:
-                # Nick/Project cũ đã Out hoặc 404 -> TỰ GỠ link cũ, TUYỆT ĐỐI không gắn link cũ sang nick mới!
-                dead_st = "INACCESSIBLE" if old_st == "INACCESSIBLE" else "DEAD_ACCOUNT"
+                # Nick/Project cũ đã Out / 404 / vừa đổi sang Email mới trên cùng slot -> TỰ GỠ link cũ!
+                ph = str(health_chk.get("health") or "").upper()
+                dead_st = (
+                    "INACCESSIBLE"
+                    if old_st == "INACCESSIBLE"
+                    else ("IDENTITY_CHANGED" if ph == "IDENTITY_CHANGED" else "DEAD_ACCOUNT")
+                )
                 self.unbind_idea_project(
                     ma_id,
                     mark_project_dead=True,
                     dead_status=dead_st,
-                    dead_reason=health_chk.get("reason") or f"Nick {b_acc} đã Out",
+                    dead_reason=health_chk.get("reason") or f"Nick {b_acc} đã Out hoặc đổi Email",
                     ideas_map=ideas_map,
                 )
                 was_rebalanced = True
@@ -838,7 +940,9 @@ class CGProjectManager:
                                 return existing_binding, False
                             return existing_binding, True
 
-                    reusable = self._find_reusable_open_project_locked(acc_id, slot_idx, max_items, ideas_map)
+                    reusable = self._find_reusable_open_project_locked(
+                        acc_id, slot_idx, max_items, ideas_map, live_accounts_status=live_accounts_status
+                    )
                     if reusable is not None:
                         pid = reusable["cg_project_id"]
                         self._in_use_projects[pid] = ma_id
@@ -863,6 +967,10 @@ class CGProjectManager:
                     name=str(created.get("name") or suggested_name),
                     tab_slot=slot_idx,
                     memory_mode=mem_mode,
+                    owner_email=str(created.get("owner_email") or ""),
+                    owner_user_id=str(created.get("owner_user_id") or ""),
+                    owner_identity=str(created.get("owner_identity") or ""),
+                    live_accounts_status=live_accounts_status,
                 )
                 pid = reg_proj["cg_project_id"]
                 if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
@@ -944,6 +1052,9 @@ class CGProjectManager:
                     inaccessible_flag=(st_eff == "INACCESSIBLE"),
                     inaccessible_reason=str(item.get("dead_reason") or dead_rec.get("reason") or ""),
                     live_accounts_status=live_accounts_status,
+                    owner_email=str(item.get("owner_email") or ""),
+                    owner_user_id=str(item.get("owner_user_id") or ""),
+                    owner_identity=str(item.get("owner_identity") or ""),
                 )
                 item["project_health"] = h_info["health"]
                 item["project_usable"] = bool(h_info["usable"])
@@ -979,6 +1090,9 @@ class CGProjectManager:
                         inaccessible_flag=(st_eff == "INACCESSIBLE"),
                         inaccessible_reason=str(p_ref.get("dead_reason") or dead_rec.get("reason") or ""),
                         live_accounts_status=live_accounts_status,
+                        owner_email=str(it.get("bound_owner_email") or p_ref.get("owner_email") or ""),
+                        owner_user_id=str(it.get("bound_owner_user_id") or p_ref.get("owner_user_id") or ""),
+                        owner_identity=str(it.get("bound_owner_identity") or p_ref.get("owner_identity") or ""),
                     )
                     if h_it["usable"]:
                         alive_bound_count += 1

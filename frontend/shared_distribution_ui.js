@@ -674,10 +674,11 @@
                 const cnt = p.active_count ?? p.active_items_count ?? 0;
                 const mx = p.max_items || 10;
                 const pUrl = p.project_url || p.cg_project_url || "#";
+                const emTag = p.owner_email ? ` (${p.owner_email})` : "";
                 return `
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:4px 0; border-bottom:1px solid #1e293b; font-size:12px;">
                     <div style="min-width:0;">
-                      <span class="sd-pill sd-pill-blue">${esc(p.acc_id || "")} · Tab ${tabNum}</span>
+                      <span class="sd-pill sd-pill-blue">${esc((p.acc_id || "") + emTag)} · Tab ${tabNum}</span>
                       <strong style="color:#f1f5f9;">${esc(p.name || p.cg_project_id || "")}</strong>
                       <span class="sd-pill">${cnt}/${mx} bài</span>
                       <span class="sd-pill ${hPillCls}" title="${esc(p.project_health_reason || "")}">${esc(hLbl)}</span>

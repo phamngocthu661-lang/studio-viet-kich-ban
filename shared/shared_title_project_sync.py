@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from shared import shared_chatgpt_profiles as scp
+
 _CG_PROJECT_URL_RE = re.compile(
     r"^https://(?:chatgpt\.com|chat\.openai\.com)/g/(?:g-p-[A-Za-z0-9_-]+(?:/project)?|[A-Za-z0-9_-]+/project)/?$",
     flags=re.IGNORECASE,
@@ -106,6 +108,30 @@ def ensure_title_project_config_fields(
     out["title_project_acc_id"] = owner_acc
     out["title_project_url"] = cur_url
 
+    raw_id_map = out.get("title_project_identities")
+    id_map: Dict[str, Dict[str, str]] = {}
+    if isinstance(raw_id_map, dict):
+        for k, v in raw_id_map.items():
+            kk = str(k or "").strip()
+            if kk and isinstance(v, dict):
+                id_map[kk] = {
+                    "project_url": normalize_project_url(v.get("project_url")),
+                    "owner_email": str(v.get("owner_email") or "").strip().lower(),
+                    "owner_user_id": str(v.get("owner_user_id") or "").strip(),
+                    "owner_identity": str(v.get("owner_identity") or "").strip().lower(),
+                }
+    out["title_project_identities"] = id_map
+
+    raw_by_id = out.get("title_projects_by_identity")
+    by_id_map: Dict[str, str] = {}
+    if isinstance(raw_by_id, dict):
+        for k, v in raw_by_id.items():
+            kk = str(k or "").strip().lower()
+            vv = normalize_project_url(v)
+            if kk and is_valid_cg_project_url(vv):
+                by_id_map[kk] = vv
+    out["title_projects_by_identity"] = by_id_map
+
     raw_synced = out.get("synced_title_projects")
     synced_map: Dict[str, Dict[str, Any]] = {}
     if isinstance(raw_synced, dict):
@@ -117,29 +143,65 @@ def ensure_title_project_config_fields(
     return out
 
 
-def resolve_project_url_for_account(cfg: Dict[str, Any], acc_id: str) -> str:
+def resolve_project_url_for_account(
+    cfg: Dict[str, Any],
+    acc_id: str,
+    *,
+    current_email: str = "",
+    current_user_id: str = "",
+    current_identity: str = "",
+) -> str:
     """
-    Lấy URL Project thuộc đúng `acc_id`. Tuyệt đối không trả URL riêng của tài khoản khác.
+    Lấy URL Project thuộc đúng `acc_id` VÀ đúng Email/Identity hiện tại của tài khoản đó.
+    Nếu cùng slot `acc_id` nhưng đang đăng nhập Email khác với chủ Project cũ -> trả `""` (hoặc URL riêng của Email mới nếu đã từng tạo),
+    tuyệt đối KHÔNG dùng lại URL Project của Email cũ!
     """
     norm_cfg = ensure_title_project_config_fields(cfg)
     target = str(acc_id or norm_cfg.get("chatgpt_acc_id") or "acc_1").strip() or "acc_1"
     proj_map = norm_cfg.get("title_projects_by_acc") or {}
     mapped = normalize_project_url(proj_map.get(target))
-    if is_valid_cg_project_url(mapped):
-        return mapped
     cur_url = normalize_project_url(norm_cfg.get("title_project_url"))
     owner = str(norm_cfg.get("title_project_acc_id") or "").strip()
-    if is_valid_cg_project_url(cur_url) and (not owner or owner == target):
-        return cur_url
-    return ""
+
+    cand = ""
+    if is_valid_cg_project_url(mapped):
+        cand = mapped
+    elif is_valid_cg_project_url(cur_url) and (not owner or owner == target):
+        cand = cur_url
+
+    cur_em = str(current_email or "").strip().lower()
+    cur_uid = str(current_user_id or "").strip()
+    cur_ident = str(current_identity or "").strip().lower() or scp.build_account_identity_key(cur_em, cur_uid)
+    if not (cur_em or cur_uid or cur_ident):
+        saved_id = scp.get_account_saved_identity(target)
+        cur_em = saved_id.get("user_email", "")
+        cur_uid = saved_id.get("user_id", "")
+        cur_ident = saved_id.get("identity_key", "")
+
+    if cur_em or cur_uid or cur_ident:
+        rec = (norm_cfg.get("title_project_identities") or {}).get(target) or {}
+        st_em = str(rec.get("owner_email") or "")
+        st_uid = str(rec.get("owner_user_id") or "")
+        st_ident = str(rec.get("owner_identity") or "")
+        matched, _diff = scp.identities_match(st_em, st_uid, st_ident, cur_em, cur_uid, cur_ident)
+        if not matched:
+            by_id = norm_cfg.get("title_projects_by_identity") or {}
+            alt_url = normalize_project_url(by_id.get(cur_ident) or by_id.get(cur_em) or "")
+            return alt_url if is_valid_cg_project_url(alt_url) else ""
+
+    return cand
 
 
 def bind_project_url_to_account(
     cfg: Dict[str, Any],
     acc_id: str,
     project_url: str,
+    *,
+    owner_email: str = "",
+    owner_user_id: str = "",
+    owner_identity: str = "",
 ) -> Dict[str, Any]:
-    """Gắn chặt URL Project mới vào tài khoản `acc_id` trong config dict."""
+    """Gắn chặt URL Project mới vào tài khoản `acc_id` VÀ danh tính Email/User thật trong config dict."""
     out = ensure_title_project_config_fields(cfg, default_acc=acc_id)
     target = str(acc_id or "acc_1").strip() or "acc_1"
     nurl = normalize_project_url(project_url)
@@ -150,6 +212,30 @@ def bind_project_url_to_account(
         proj_map = dict(out.get("title_projects_by_acc") or {})
         proj_map[target] = nurl
         out["title_projects_by_acc"] = proj_map
+
+        em = str(owner_email or "").strip().lower()
+        uid = str(owner_user_id or "").strip()
+        ident = str(owner_identity or "").strip().lower()
+        if not (em or uid or ident):
+            saved_id = scp.get_account_saved_identity(target)
+            em = saved_id.get("user_email", "")
+            uid = saved_id.get("user_id", "")
+            ident = saved_id.get("identity_key", "")
+        if not ident:
+            ident = scp.build_account_identity_key(em, uid)
+        if em or uid or ident:
+            id_map = dict(out.get("title_project_identities") or {})
+            id_map[target] = {
+                "project_url": nurl,
+                "owner_email": em,
+                "owner_user_id": uid,
+                "owner_identity": ident,
+            }
+            out["title_project_identities"] = id_map
+            if ident:
+                by_id = dict(out.get("title_projects_by_identity") or {})
+                by_id[ident] = nurl
+                out["title_projects_by_identity"] = by_id
     return out
 
 
@@ -1129,6 +1215,15 @@ def ensure_title_project_for_service(
         )
         if picked_acc:
             first_acc = picked_acc
+    if not status_map:
+        check_all_fn_pre = getattr(cgweb_module, "check_all_web_accounts_status", None)
+        if callable(check_all_fn_pre):
+            try:
+                res_pre = check_all_fn_pre(force_refresh=False)
+                if isinstance(res_pre, dict) and isinstance(res_pre.get("accounts"), dict):
+                    status_map = dict(res_pre.get("accounts") or {})
+            except Exception:
+                status_map = {}
 
     candidate_accs: List[str] = []
     if first_acc:
@@ -1152,17 +1247,38 @@ def ensure_title_project_for_service(
             raise RuntimeError("Đã dừng theo yêu cầu người dùng.")
 
         rotated_here = target_acc != requested_acc
-        saved_url = "" if force_new else resolve_project_url_for_account(cfg, target_acc)
+        live_id_now = scp.extract_status_identity(status_map.get(target_acc))
+        if not (live_id_now["user_email"] or live_id_now["identity_key"]):
+            live_id_now = scp.get_account_saved_identity(target_acc)
+        saved_url = (
+            ""
+            if force_new
+            else resolve_project_url_for_account(
+                cfg,
+                target_acc,
+                current_email=live_id_now["user_email"],
+                current_user_id=live_id_now["user_id"],
+                current_identity=live_id_now["identity_key"],
+            )
+        )
 
-        # Kiểm tra nếu nick này đã có Project URL hợp lệ VÀ đã sync xong (trừ khi force_sync_archive)
-        # Vẫn kiểm tra nhanh trạng thái login nếu nick chưa có Project URL hoặc vừa xoay sang
+        # Kiểm tra nếu nick này đã có Project URL hợp lệ CÙNG EMAIL VÀ đã sync xong (trừ khi force_sync_archive)
         if saved_url and is_valid_cg_project_url(saved_url):
             need_sync = (force_sync_archive or (do_sync and not is_project_synced(cfg, saved_url)))
             if not need_sync and not rotated_here:
                 if existing_session is not None:
                     _switch_session_account_inplace(existing_session, cgweb_module, target_acc, saved_url)
                 if rotated_here or target_acc != cfg.get("chatgpt_acc_id"):
-                    service.save_config(bind_project_url_to_account(cfg, target_acc, saved_url))
+                    service.save_config(
+                        bind_project_url_to_account(
+                            cfg,
+                            target_acc,
+                            saved_url,
+                            owner_email=live_id_now["user_email"],
+                            owner_user_id=live_id_now["user_id"],
+                            owner_identity=live_id_now["identity_key"],
+                        )
+                    )
                 return {
                     "ok": True,
                     "created": False,
@@ -1217,6 +1333,7 @@ def ensure_title_project_for_service(
 
             close_chrome_fn = getattr(cgweb_module, "close_account_chrome", None)
             check_all_fn = getattr(cgweb_module, "check_all_web_accounts_status", None)
+            fresh_id_info = live_id_now
             if callable(check_all_fn):
                 st_fresh = (check_all_fn(force_refresh=True) or {}).get("accounts", {})
                 acc_st = st_fresh.get(target_acc)
@@ -1230,6 +1347,29 @@ def ensure_title_project_for_service(
                     raise RuntimeError(
                         f"Tài khoản ChatGPT {lbl} chưa mở hoặc đã hết hạn đăng nhập trên Chrome."
                     )
+                if isinstance(acc_st, dict) and acc_st.get("logged_in") is True:
+                    ext_f = scp.extract_status_identity(acc_st)
+                    if ext_f["user_email"] or ext_f["identity_key"]:
+                        fresh_id_info = ext_f
+                        # Kiểm tra lại saved_url bằng Email live mới phát hiện
+                        if saved_url:
+                            re_resolved = resolve_project_url_for_account(
+                                cfg,
+                                target_acc,
+                                current_email=fresh_id_info["user_email"],
+                                current_user_id=fresh_id_info["user_id"],
+                                current_identity=fresh_id_info["identity_key"],
+                            )
+                            if re_resolved != saved_url:
+                                if hasattr(service, "_set_state"):
+                                    service._set_state(
+                                        message=(
+                                            f"🔄 Phát hiện {target_acc} đã đổi sang Email mới "
+                                            f"({fresh_id_info['user_email'] or fresh_id_info['identity_key']}) "
+                                            "→ Tự tạo Project Tìm Tiêu Đề mới & nạp lại Bảng tiêu đề!"
+                                        )
+                                    )
+                                saved_url = re_resolved
 
             created_now = False
             cg_pid = ""
@@ -1261,8 +1401,15 @@ def ensure_title_project_for_service(
                     raise RuntimeError(f"URL Project ChatGPT tạo ra không hợp lệ: {saved_url}")
                 created_now = True
 
-            # Lưu binding acc_id -> project_url
-            bound_cfg = bind_project_url_to_account(service.get_config(), target_acc, saved_url)
+            # Lưu binding acc_id + Email thật -> project_url
+            bound_cfg = bind_project_url_to_account(
+                service.get_config(),
+                target_acc,
+                saved_url,
+                owner_email=fresh_id_info["user_email"],
+                owner_user_id=fresh_id_info["user_id"],
+                owner_identity=fresh_id_info["identity_key"],
+            )
             bound_cfg["title_project_name"] = proj_name
             service.save_config(bound_cfg)
             if hasattr(sess, "set_project_url"):
