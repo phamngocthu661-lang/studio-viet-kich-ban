@@ -15,7 +15,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 SHARED_CHATGPT_PORT_SLOTS: Tuple[Tuple[str, str, int, str], ...] = (
     ("acc_1", "Acc #1", 9222, "BROWSER_PROFILE"),
@@ -970,6 +970,81 @@ def clear_idea_project_binding_fields() -> Dict[str, Any]:
         "bound_owner_identity": "",
         "bound_project_health": "",
         "bound_project_health_reason": "",
+    }
+
+
+PROJECT_ROTATE_FAIL_THRESHOLD = 2
+
+
+def get_idea_failed_project_ids(idea_obj: Optional[Dict[str, Any]]) -> Set[str]:
+    """Lấy tập ID ChatGPT Project cũ đã từng bị lỗi quá ngưỡng cho phép trên 1 Dàn Ý/Kịch bản."""
+    if not isinstance(idea_obj, dict):
+        return set()
+    out: Set[str] = set()
+    raw_list = idea_obj.get("failed_cg_project_ids")
+    if isinstance(raw_list, (list, tuple, set)):
+        for item in raw_list:
+            s = str(item or "").strip()
+            if s:
+                out.add(s)
+    last_pid = str(idea_obj.get("last_failed_cg_project_id") or "").strip()
+    try:
+        fail_cnt = int(idea_obj.get("project_fail_count") or 0)
+    except Exception:
+        fail_cnt = 0
+    if last_pid and fail_cnt >= PROJECT_ROTATE_FAIL_THRESHOLD:
+        out.add(last_pid)
+    return out
+
+
+def record_project_failure_on_idea(
+    idea_obj: Optional[Dict[str, Any]],
+    failed_project_id: Any = "",
+    *,
+    threshold: int = PROJECT_ROTATE_FAIL_THRESHOLD,
+) -> Tuple[int, bool, Dict[str, Any]]:
+    """
+    Ghi nhận số lần lỗi liên tiếp trên cùng 1 ChatGPT Project cho 1 mã bài.
+    Khi `new_count >= threshold` (mặc định 2 lần), trả về `should_rotate=True`
+    để engine gỡ ngay Project cũ và tạo Project mới hoàn toàn ở lần chạy tiếp theo.
+    """
+    pid = str(failed_project_id or "").strip()
+    if not pid:
+        return 0, False, {}
+    src = idea_obj if isinstance(idea_obj, dict) else {}
+    prev_pid = str(src.get("last_failed_cg_project_id") or "").strip()
+    try:
+        prev_cnt = int(src.get("project_fail_count") or 0)
+    except Exception:
+        prev_cnt = 0
+    new_cnt = (prev_cnt + 1) if prev_pid == pid else 1
+    th = max(1, int(threshold or PROJECT_ROTATE_FAIL_THRESHOLD))
+    should_rotate = new_cnt >= th
+
+    failed_list: List[str] = []
+    raw_list = src.get("failed_cg_project_ids")
+    if isinstance(raw_list, (list, tuple, set)):
+        for item in raw_list:
+            s = str(item or "").strip()
+            if s and s not in failed_list:
+                failed_list.append(s)
+    if should_rotate and pid not in failed_list:
+        failed_list.append(pid)
+
+    updates = {
+        "last_failed_cg_project_id": pid,
+        "project_fail_count": new_cnt,
+        "failed_cg_project_ids": failed_list,
+    }
+    return new_cnt, should_rotate, updates
+
+
+def clear_project_failure_fields() -> Dict[str, Any]:
+    """Đặt lại bộ đếm lỗi Project sau khi kịch bản/dàn ý đã chạy xong hoặc Viết Lại từ đầu."""
+    return {
+        "last_failed_cg_project_id": "",
+        "project_fail_count": 0,
+        "failed_cg_project_ids": [],
     }
 
 

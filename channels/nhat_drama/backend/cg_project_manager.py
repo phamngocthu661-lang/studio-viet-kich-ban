@@ -17,7 +17,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from shared import shared_chatgpt_profiles as scp
 
@@ -694,15 +694,17 @@ class CGProjectManager:
         max_items: int,
         ideas_map: Optional[Dict[str, Dict[str, Any]]],
         live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+        exclude_project_ids: Optional[Iterable[str]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Tìm Project OPEN (< max_items slot sạch) của đúng `acc_id` & đúng Email chủ sở hữu và KHÔNG đang bị tab khác chiếm giữ."""
+        excluded_pids = {str(x).strip() for x in (exclude_project_ids or ()) if str(x).strip()}
         same_acc_candidates: List[Dict[str, Any]] = []
         dead_map = self._state.get("dead_projects") or {}
         for proj in self._state["projects"].values():
             if proj.get("acc_id") != acc_id:
                 continue
             pid = proj["cg_project_id"]
-            if pid in self._in_use_projects or pid in dead_map:
+            if pid in self._in_use_projects or pid in dead_map or pid in excluded_pids:
                 continue
             st_cur = str(proj.get("status") or "").upper()
             if st_cur in ("DEAD_ACCOUNT", "INACCESSIBLE", "ARCHIVED_MANUAL", "IDENTITY_CHANGED"):
@@ -792,11 +794,14 @@ class CGProjectManager:
         preferred_slot_fn: Optional[Callable[[str], int]] = None,
         is_acc_usable_fn: Optional[Callable[[str], bool]] = None,
         live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+        exclude_project_ids: Optional[Iterable[str]] = None,
+        force_new_project: bool = False,
     ) -> Tuple[Dict[str, Any], bool]:
         """
         Cấp phát & khóa độc quyền 1 ChatGPT Project (Project-Only, < 10 bài sạch) để chạy Dàn ý/Kịch bản cho `ma_id`.
         Trả về `(binding_dict, locked_acquired)`:
         - Nếu `ma_id` đã khóa cứng với 1 Project trước đó và Project đó đang RẢNH -> dùng lại đúng Project & Nick đó.
+        - Nếu `force_new_project=True` hoặc Project cũ nằm trong `exclude_project_ids` -> GỠ Project cũ & bắt buộc tạo Project mới hoàn toàn.
         - Nếu Project cũ ĐANG BẬN bởi tab khác và `rebalance_if_busy=True` (Dàn ý đã sẵn sàng viết KB):
           tự động chuyển `ma_id` sang Project rảnh khác ở Tab 2 / Tab 3 (hoặc tạo mới cho Tab còn trống)
           để luôn chạy song song đủ `tabs_per_account` (3 Tab = 3 Project).
@@ -807,14 +812,15 @@ class CGProjectManager:
         elif isinstance(ideas, dict):
             ideas_map = {str(k): v for k, v in ideas.items() if isinstance(v, dict)}
 
-        was_rebalanced = False
+        excluded_pids = {str(x).strip() for x in (exclude_project_ids or ()) if str(x).strip()}
+        was_rebalanced = bool(force_new_project)
         cfg = self.get_workflow_config()
         max_items = int(cfg.get("max_items_per_cg_project", 10))
         tabs_per_acc = int(cfg.get("tabs_per_account", 3))
         acc_id = str(preferred_acc_id or "acc_1").strip()
         slot_idx = int(tab_slot) % max(1, tabs_per_acc)
 
-        # 1. Nếu `ma_id` đã có Project từ trước — kiểm tra trước xem Nick/Project cũ có bị Out, hỏng hoặc ĐỔI EMAIL không!
+        # 1. Nếu `ma_id` đã có Project từ trước — kiểm tra trước xem Nick/Project cũ có bị Out, hỏng, ĐỔI EMAIL hoặc bị yêu cầu xoay Project mới không!
         existing_binding = self.get_bound_project(ma_id, idea=idea)
         if existing_binding and existing_binding.get("bound_cg_project_id"):
             pid = existing_binding["bound_cg_project_id"]
@@ -837,19 +843,25 @@ class CGProjectManager:
             acc_usable_ok = health_chk["usable"] and (
                 True if not callable(is_acc_usable_fn) else bool(is_acc_usable_fn(b_acc))
             )
-            if is_dead_entry or not acc_usable_ok:
-                # Nick/Project cũ đã Out / 404 / vừa đổi sang Email mới trên cùng slot -> TỰ GỠ link cũ!
+            dead_or_unusable = bool(is_dead_entry or not acc_usable_ok)
+            rotate_forced = bool(force_new_project or pid in excluded_pids)
+            if dead_or_unusable or rotate_forced:
+                # Nick/Project cũ đã Out / 404 / đổi Email HOẶC quá ngưỡng lỗi -> TỰ GỠ link cũ!
                 ph = str(health_chk.get("health") or "").upper()
                 dead_st = (
                     "INACCESSIBLE"
                     if old_st == "INACCESSIBLE"
                     else ("IDENTITY_CHANGED" if ph == "IDENTITY_CHANGED" else "DEAD_ACCOUNT")
                 )
+                excluded_pids.add(pid)
                 self.unbind_idea_project(
                     ma_id,
-                    mark_project_dead=True,
+                    mark_project_dead=dead_or_unusable,
                     dead_status=dead_st,
-                    dead_reason=health_chk.get("reason") or f"Nick {b_acc} đã Out hoặc đổi Email",
+                    dead_reason=(
+                        health_chk.get("reason")
+                        or (f"Project cũ {pid} đã lỗi quá ngưỡng -> xoay sang Project mới" if rotate_forced else f"Nick {b_acc} đã Out hoặc đổi Email")
+                    ),
                     ideas_map=ideas_map,
                 )
                 was_rebalanced = True
@@ -929,20 +941,28 @@ class CGProjectManager:
             with create_lk:
                 with self._lock:
                     # Double check nếu ma_id vừa được bind trong lúc đợi lock
-                    existing_binding = self.get_bound_project(ma_id, idea=idea)
+                    existing_binding = None if force_new_project else self.get_bound_project(ma_id, idea=idea)
                     if existing_binding and existing_binding.get("bound_cg_project_id"):
                         pid = existing_binding["bound_cg_project_id"]
-                        if self.acquire_bound_project_lock_nonblocking(ma_id, pid):
-                            existing_binding["rebalanced"] = was_rebalanced
-                            return existing_binding, True
-                        if not rebalance_if_busy:
-                            if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
-                                return existing_binding, False
-                            return existing_binding, True
+                        if pid not in excluded_pids:
+                            if self.acquire_bound_project_lock_nonblocking(ma_id, pid):
+                                existing_binding["rebalanced"] = was_rebalanced
+                                return existing_binding, True
+                            if not rebalance_if_busy:
+                                if not self.acquire_bound_project_lock(ma_id, pid, should_stop_cb=should_stop_cb):
+                                    return existing_binding, False
+                                return existing_binding, True
 
-                    reusable = self._find_reusable_open_project_locked(
-                        acc_id, slot_idx, max_items, ideas_map, live_accounts_status=live_accounts_status
-                    )
+                    reusable = None
+                    if (not force_new_project) or (create_project_fn is None):
+                        reusable = self._find_reusable_open_project_locked(
+                            acc_id,
+                            slot_idx,
+                            max_items,
+                            ideas_map,
+                            live_accounts_status=live_accounts_status,
+                            exclude_project_ids=excluded_pids,
+                        )
                     if reusable is not None:
                         pid = reusable["cg_project_id"]
                         self._in_use_projects[pid] = ma_id

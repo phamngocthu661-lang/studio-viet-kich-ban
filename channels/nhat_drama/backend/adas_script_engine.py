@@ -8,7 +8,7 @@ import shutil
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Callable, Tuple, Set
+from typing import Dict, Any, List, Optional, Callable, Tuple, Set, Iterable
 
 import importlib
 from . import voice_service as _voice_service_mod
@@ -5341,6 +5341,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         ai_provider: str = "chatgpt_web",
         exclude_accs: Optional[set] = None,
         only_outline: bool = False,
+        exclude_project_ids: Optional[Iterable[str]] = None,
+        force_new_project: bool = False,
     ) -> Dict[str, Any]:
         """
         Chạy quy trình cho 1 Mã ý tưởng:
@@ -5637,9 +5639,16 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 can_rebalance_project = bool(force_rewrite_script) or (
                     not pa_precheck.exists() or pa_precheck.stat().st_size < 200
                 )
+                excluded_proj_set = {
+                    str(x).strip()
+                    for x in (exclude_project_ids or ())
+                    if str(x).strip()
+                }
+                excluded_proj_set.update(scp.get_idea_failed_project_ids(idea))
                 existing_binding = self.cg_project_manager.get_bound_project(ma_id, idea=idea)
                 existing_acquired = False
                 rebound_from_dead = False
+                must_rotate_new_project = bool(force_new_project)
                 idea_for_bind = dict(idea) if isinstance(idea, dict) else {}
                 if existing_binding and existing_binding.get("bound_cg_project_id"):
                     b_acc_chk = str(existing_binding.get("bound_acc_id") or "").strip()
@@ -5671,25 +5680,36 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         and (not h_old["usable"] or is_account_in_cooldown(b_acc_chk)[0])
                     )
                     excluded_old = bool(exclude_accs and b_acc_chk in exclude_accs)
-                    if p_dead_reg or (not h_old["usable"]) or pref_switched_away or excluded_old:
+                    rotate_failed_old = bool(must_rotate_new_project or b_pid_chk in excluded_proj_set)
+                    dead_or_unusable_old = bool(p_dead_reg or (not h_old["usable"]))
+                    if dead_or_unusable_old or pref_switched_away or excluded_old or rotate_failed_old:
                         ph_old = str(h_old.get("health") or "").upper()
                         dead_st = (
                             "INACCESSIBLE"
                             if p_st_up == "INACCESSIBLE"
                             else ("IDENTITY_CHANGED" if ph_old == "IDENTITY_CHANGED" else "DEAD_ACCOUNT")
                         )
+                        excluded_proj_set.add(b_pid_chk)
+                        must_rotate_new_project = must_rotate_new_project or rotate_failed_old
                         self.cg_project_manager.unbind_idea_project(
                             ma_id,
-                            mark_project_dead=bool(p_dead_reg or not h_old["usable"]),
+                            mark_project_dead=dead_or_unusable_old,
                             dead_status=dead_st,
-                            dead_reason=h_old.get("reason") or f"Nick {b_acc_chk} không khả dụng",
+                            dead_reason=(
+                                h_old.get("reason")
+                                or (f"Project cũ {b_pid_chk} đã lỗi quá ngưỡng -> xoay sang Project mới" if rotate_failed_old else f"Nick {b_acc_chk} không khả dụng")
+                            ),
                         )
                         self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
                         for _bk in scp.clear_idea_project_binding_fields():
                             idea_for_bind.pop(_bk, None)
                         log_info(
                             "SCRIPT",
-                            f"[{ma_id}] 🧹 Nick/Project cũ ({b_acc_chk} · {b_pid_chk}) đã Out/hỏng/đổi Email -> gỡ link cũ, tự chuyển sang Nick/Project mới!",
+                            (
+                                f"[{ma_id}] 🔀 Project cũ ({b_acc_chk} · {b_pid_chk}) đã lỗi liên tiếp -> Gỡ link cũ & chuyển sang tạo ChatGPT Project MỚI!"
+                                if rotate_failed_old
+                                else f"[{ma_id}] 🧹 Nick/Project cũ ({b_acc_chk} · {b_pid_chk}) đã Out/hỏng/đổi Email -> gỡ link cũ, tự chuyển sang Nick/Project mới!"
+                            ),
                             project_id=ma_id,
                         )
                         existing_binding = None
@@ -5818,6 +5838,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         should_stop_cb=lambda: self.should_stop,
                         rebalance_if_busy=(can_rebalance_project or rebound_from_dead),
                         preferred_slot_fn=_reselect_acc_tab_slot,
+                        exclude_project_ids=excluded_proj_set,
+                        force_new_project=must_rotate_new_project,
                     )
                     if not lock_acquired:
                         raise RuntimeError("Đã dừng khi chờ cấp phát ChatGPT Project-Only.")
@@ -5861,6 +5883,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         nonlocal bound_acc_locked, bound_cg_project_id, bound_cg_project_url, bound_project_name, allocated_tab_slot, allocated_slot_acc, provider_label
                         old_p = bound_cg_project_id
                         if old_p:
+                            excluded_proj_set.add(old_p)
                             self.cg_project_manager.release_project_lock(old_p, ma_id)
                             self.cg_project_manager.unbind_idea_project(
                                 ma_id,
@@ -5897,6 +5920,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             idea={},
                             should_stop_cb=lambda: self.should_stop,
                             rebalance_if_busy=True,
+                            exclude_project_ids=excluded_proj_set,
+                            force_new_project=True,
                         )
                         if ok_sw and new_b.get("bound_cg_project_url"):
                             bound_acc_locked = str(new_b["bound_acc_id"])
@@ -5959,6 +5984,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         or ("Project cũ 404/không mở được" if is_404 else f"Nick {old_b_acc} vừa bị đăng xuất")
                     )
                     if old_b_pid:
+                        excluded_proj_set.add(old_b_pid)
                         self.cg_project_manager.release_project_lock(old_b_pid, ma_id)
                         self.cg_project_manager.unbind_idea_project(
                             ma_id,
@@ -6013,6 +6039,8 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         should_stop_cb=lambda: self.should_stop,
                         rebalance_if_busy=True,
                         preferred_slot_fn=_reselect_live_slot,
+                        exclude_project_ids=excluded_proj_set,
+                        force_new_project=True,
                     )
                     if not ok_lk:
                         raise RuntimeError("Đã dừng khi khôi phục sang Project mới.")
@@ -6244,6 +6272,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 use_gemini=use_gemini_for_script,
             )
             if only_outline:
+                self._update_idea_record(ma_id, **scp.clear_project_failure_fields())
                 req_manual_out = bool(
                     idea.get("needs_manual_approval")
                     or self.cg_project_manager.get_workflow_config().get("require_manual_outline_approval", False)
@@ -6959,6 +6988,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     message=f"[{ma_id}] 🎉 Hoàn tất Kịch bản ({total_pure:,} chữ) + SEO Pack + {len(thumbnail_paths)}/1 Thumbnail tại {renders_dir}!",
                 )
             completed_ok = True
+            self._update_idea_record(ma_id, **scp.clear_project_failure_fields())
             return {
                 "success": True,
                 "ma_id": ma_id,
@@ -6975,8 +7005,13 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         except Exception as e:
             completed_ok = False
             failed_acc = getattr(session, "acc_id", None) or (gemini_acc_locked if use_gemini_for_script else bound_acc_locked)
+            failed_pid = bound_cg_project_id or ""
             try:
                 setattr(e, "failed_acc_id", failed_acc)
+                if failed_pid:
+                    setattr(e, "failed_cg_project_id", failed_pid)
+                if getattr(session, "project_inaccessible_detected", False):
+                    setattr(e, "project_inaccessible_detected", True)
             except Exception:
                 pass
             # Nếu kịch bản đã kịp viết xong đủ 3 Part trước khi lỗi, giữ trạng thái SCRIPT_DONE thay vì ERROR
@@ -7601,11 +7636,28 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                 force_rw_item = bool(opts_item.get("force_rewrite_script"))
                 target_min_item = opts_item.get("target_part_min") or target_part_min
                 try:
-                    # Tổng số lần chạy = 1 lần chạy chính + tối đa `max_retries` (tối thiểu 4 lượt để xoay vòng đủ các nick + chờ nếu cần)
+                    # Tổng số lần chạy = 1 lần chạy chính + tối đa `max_retries` (tối thiểu 4 lượt để xoay vòng đủ nick + chuyển Project mới)
                     total_attempts = 1 + max(4, int(max_retries))
                     failed_accs_for_mid: set = set()
-                    # Khi đổi nick sẽ VIẾT TIẾP từ phần đã lưu (STEP 2/3, Part A/B/C đã xong),
-                    # không xóa làm lại từ đầu như trước -> không mất hàng giờ đã viết.
+                    acc_fail_counts: Dict[str, int] = {}
+                    idea_init = self._get_idea_by_id(mid_item) or {}
+                    failed_project_ids: set = set(scp.get_idea_failed_project_ids(idea_init))
+                    proj_fail_counts: Dict[str, int] = {}
+                    last_fpid_init = str(idea_init.get("last_failed_cg_project_id") or "").strip()
+                    if last_fpid_init:
+                        try:
+                            proj_fail_counts[last_fpid_init] = int(idea_init.get("project_fail_count") or 0)
+                        except Exception:
+                            proj_fail_counts[last_fpid_init] = 0
+                    init_bound_pid = str(idea_init.get("bound_cg_project_id") or "").strip()
+                    force_new_proj_next = bool(
+                        not use_gemini_for_script_global
+                        and init_bound_pid
+                        and init_bound_pid in failed_project_ids
+                    )
+                    gemini_fail_counts: Dict[str, int] = {}
+                    # Khi đổi nick/Project sẽ VIẾT TIẾP từ phần đã lưu (STEP 2/3, Part A/B/C đã xong),
+                    # không xóa làm lại từ đầu -> không mất công sức đã viết.
                     switched_to_other_acc = False
 
                     for attempt_idx in range(total_attempts):
@@ -7615,11 +7667,22 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         # Chỉ xóa viết lại khi người dùng bấm "Viết Lại" (và chỉ ở lần chạy đầu tiên)
                         use_force_rw = bool(force_rw_item and is_first_try)
                         idea_now = self._get_idea_by_id(mid_item)
-                        locked_binding = self._get_locked_account_info(
-                            mid_item,
-                            use_gemini=use_gemini_for_script_global,
-                            idea=idea_now,
+                        locked_binding = (
+                            None
+                            if force_new_proj_next
+                            else self._get_locked_account_info(
+                                mid_item,
+                                use_gemini=use_gemini_for_script_global,
+                                idea=idea_now,
+                            )
                         )
+                        if (
+                            locked_binding
+                            and not use_gemini_for_script_global
+                            and str(locked_binding.get("bound_cg_project_id") or "").strip() in failed_project_ids
+                        ):
+                            locked_binding = None
+                            force_new_proj_next = True
                         pa_started = bool(
                             not use_force_rw
                             and (self.projects_dir / mid_item / "part_a.txt").exists()
@@ -7632,37 +7695,50 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             excl_now = set()
                             switched_to_other_acc = False
                         else:
-                            try_acc = acc_item if is_first_try else None
+                            try_acc = acc_item if (is_first_try and not force_new_proj_next) else None
                             if attempt_idx > 0 and provider_norm in ("gemini_4_pro", "gemini_3_8_high", "hybrid_gemini_chatgpt") and len(active_accs) > 1:
                                 try_acc = active_accs[attempt_idx % len(active_accs)]
-                            excl_now = set(failed_accs_for_mid)
+                            excl_now = (
+                                set(failed_accs_for_mid)
+                                if any(a not in failed_accs_for_mid for a in active_accs)
+                                else set()
+                            )
                         # Đọc chế độ Render "sống" (có thể đã được nâng cấp khi người dùng bấm Chạy Tiếp ở chế độ Viết + Render)
                         auto_vid_item = _item_auto(mid_item)
                         vs_item = _opts(mid_item).get("video_settings") or video_settings
                         try:
                             if attempt_idx > 0:
-                                retry_msg = (
-                                    f"🔄 [{mid_item}] 🔒 Giữ đúng Project trên Nick {try_acc} để viết tiếp (Lần {attempt_idx}/{total_attempts - 1})..."
-                                    if (locked_binding and locked_binding.get("bound_acc_id"))
-                                    else (
-                                        f"🔄 [{mid_item}] Đẩy kịch bản sang nick khác VIẾT TIẾP từ phần đã lưu (Lần {attempt_idx}/{total_attempts - 1} — Tránh nick lỗi: {sorted(failed_accs_for_mid)})..."
-                                        if (switched_to_other_acc and len(active_accs) > 1)
-                                        else f"🔄 [{mid_item}] Tự động thử lại trên {try_acc} (Lần {attempt_idx}/{total_attempts - 1})..."
+                                locked_acc_lbl = (locked_binding or {}).get("bound_acc_id") or ""
+                                acc_disp = try_acc or locked_acc_lbl or "tự chọn"
+                                if force_new_proj_next:
+                                    retry_msg = (
+                                        f"🔄 [{mid_item}] 🆕 Chuyển sang TẠO PROJECT MỚI viết tiếp từ phần đã lưu "
+                                        f"(Lần {attempt_idx}/{total_attempts - 1} — Tránh Project lỗi: {sorted(failed_project_ids)})..."
                                     )
-                                )
+                                    step_retry_lbl = f"🆕 Tạo Project MỚI viết tiếp ({attempt_idx}/{total_attempts - 1})..."
+                                elif locked_binding and locked_binding.get("bound_acc_id"):
+                                    retry_msg = (
+                                        f"🔄 [{mid_item}] 🔒 Giữ đúng Project trên Nick {acc_disp} để viết tiếp "
+                                        f"(Lần {attempt_idx}/{total_attempts - 1})..."
+                                    )
+                                    step_retry_lbl = f"🔒 Chạy tiếp đúng Project Nick {acc_disp} ({attempt_idx}/{total_attempts - 1})..."
+                                elif switched_to_other_acc and len(active_accs) > 1:
+                                    retry_msg = (
+                                        f"🔄 [{mid_item}] Đẩy kịch bản sang nick khác VIẾT TIẾP từ phần đã lưu "
+                                        f"(Lần {attempt_idx}/{total_attempts - 1} — Tránh nick lỗi: {sorted(failed_accs_for_mid)})..."
+                                    )
+                                    step_retry_lbl = f"🔄 Đang chuyển sang nick khác viết tiếp ({attempt_idx}/{total_attempts - 1})..."
+                                else:
+                                    retry_msg = (
+                                        f"🔄 [{mid_item}] Tự động thử lại trên {acc_disp} (Lần {attempt_idx}/{total_attempts - 1})..."
+                                    )
+                                    step_retry_lbl = f"🔄 Tự động thử lại trên {acc_disp} ({attempt_idx}/{total_attempts - 1})..."
+
                                 self._update_idea_record(
                                     mid_item,
                                     status="RUNNING",
                                     retry_count=attempt_idx,
-                                    current_step=(
-                                        f"🔒 Chạy tiếp đúng Project Nick {try_acc} ({attempt_idx}/{total_attempts - 1})..."
-                                        if (locked_binding and locked_binding.get("bound_acc_id"))
-                                        else (
-                                            f"🔄 Đang chuyển sang nick khác viết tiếp ({attempt_idx}/{total_attempts - 1})..."
-                                            if (switched_to_other_acc and len(active_accs) > 1)
-                                            else f"🔄 Tự động thử lại trên {try_acc} ({attempt_idx}/{total_attempts - 1})..."
-                                        )
-                                    ),
+                                    current_step=step_retry_lbl,
                                 )
                                 self._emit(
                                     status="running",
@@ -7679,10 +7755,12 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 vs_item,
                                 target_min_item,
                                 not auto_vid_item,              # defer_video_handoff=False khi bật Render
-                                use_force_rw,                   # Chỉ True khi người dùng bấm "Viết Lại" (lần đầu); đổi nick thì viết tiếp
+                                use_force_rw,                   # Chỉ True khi người dùng bấm "Viết Lại" (lần đầu); đổi nick/Project thì viết tiếp
                                 ai_provider,
                                 exclude_accs=excl_now,
                                 only_outline=bool(_opts(mid_item).get("only_outline")),
+                                exclude_project_ids=set(failed_project_ids),
+                                force_new_project=bool(force_new_proj_next),
                             )
                             if _opts(mid_item).get("only_outline"):
                                 s3_f = self.projects_dir / mid_item / "step3_architecture.txt"
@@ -7727,12 +7805,34 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 except Exception:
                                     pass
                                 raise
-                            failed_acc = getattr(exc_try, "failed_acc_id", None) or try_acc
+                            locked_info_err = self._get_locked_account_info(
+                                mid_item,
+                                use_gemini=use_gemini_for_script_global,
+                                idea=self._get_idea_by_id(mid_item),
+                            )
+                            failed_acc = (
+                                getattr(exc_try, "failed_acc_id", None)
+                                or try_acc
+                                or (locked_info_err or {}).get("bound_acc_id")
+                            )
+                            failed_pid = str(
+                                getattr(exc_try, "failed_cg_project_id", "")
+                                or (locked_info_err or {}).get("bound_cg_project_id")
+                                or ""
+                            ).strip()
                             if failed_acc:
-                                failed_accs_for_mid.add(failed_acc)
+                                acc_fail_counts[failed_acc] = acc_fail_counts.get(failed_acc, 0) + 1
+                                if use_gemini_for_script_global:
+                                    gemini_fail_counts[failed_acc] = gemini_fail_counts.get(failed_acc, 0) + 1
+                                # Chỉ loại acc ngay nếu chính acc đó hỏng/limit hoặc đã lỗi >= 2 lần trên acc đó
+                                if err_kind in ("account", "rate_limit") or acc_fail_counts[failed_acc] >= scp.PROJECT_ROTATE_FAIL_THRESHOLD:
+                                    failed_accs_for_mid.add(failed_acc)
+
                             log_warn(
                                 "SCRIPT",
-                                f"[{mid_item}] Lỗi loại '{err_kind}' trên nick '{failed_acc or '?'}': {str(exc_try)[:160]}",
+                                f"[{mid_item}] Lỗi loại '{err_kind}' trên nick '{failed_acc or '?'}'"
+                                + (f" (Project {failed_pid})" if failed_pid else "")
+                                + f": {str(exc_try)[:160]}",
                                 project_id=mid_item,
                             )
 
@@ -7748,11 +7848,61 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                     )
                                 return
 
+                            # Nếu Project cũ đã lỗi >= 2 lần (hoặc báo 404/đổi Email) -> GỠ Project cũ & bắt buộc TẠO PROJECT MỚI ở lượt sau!
+                            rotated_away_from_old_proj = False
+                            if not use_gemini_for_script_global and failed_pid:
+                                proj_fail_counts[failed_pid] = proj_fail_counts.get(failed_pid, 0) + 1
+                                pers_cnt, pers_rotate, fail_fields = scp.record_project_failure_on_idea(
+                                    self._get_idea_by_id(mid_item),
+                                    failed_pid,
+                                    threshold=scp.PROJECT_ROTATE_FAIL_THRESHOLD,
+                                )
+                                eff_proj_fails = max(proj_fail_counts[failed_pid], pers_cnt)
+                                proj_broken_flag = bool(
+                                    getattr(exc_try, "project_inaccessible_detected", False)
+                                    or "PROJECT_INACCESSIBLE" in str(exc_try)
+                                    or "ACCOUNT_IDENTITY_CHANGED" in str(exc_try)
+                                )
+                                if eff_proj_fails >= scp.PROJECT_ROTATE_FAIL_THRESHOLD or pers_rotate or proj_broken_flag:
+                                    failed_project_ids.add(failed_pid)
+                                    force_new_proj_next = True
+                                    rotated_away_from_old_proj = True
+                                    switched_to_other_acc = True
+                                    try:
+                                        self.cg_project_manager.unbind_idea_project(
+                                            mid_item,
+                                            mark_project_dead=proj_broken_flag,
+                                            dead_status="INACCESSIBLE",
+                                            dead_reason=f"Project {failed_pid} lỗi {eff_proj_fails} lần liên tiếp -> chuyển Project mới",
+                                        )
+                                    except Exception:
+                                        pass
+                                    upd_after_rot = {
+                                        **scp.clear_idea_project_binding_fields(),
+                                        **fail_fields,
+                                    }
+                                    self._update_idea_record(mid_item, **upd_after_rot)
+                                    log_warn(
+                                        "SCRIPT",
+                                        f"[{mid_item}] 🔀 Project cũ ({failed_pid}) đã lỗi {eff_proj_fails} lần -> TỰ GỠ Project cũ & sẽ TẠO PROJECT MỚI viết tiếp (giữ nguyên Dàn ý/Part đã lưu)!",
+                                        project_id=mid_item,
+                                    )
+                                elif fail_fields:
+                                    self._update_idea_record(mid_item, **fail_fields)
+                            elif use_gemini_for_script_global and failed_acc and gemini_fail_counts.get(failed_acc, 0) >= scp.PROJECT_ROTATE_FAIL_THRESHOLD:
+                                self._update_idea_record(mid_item, bound_gemini_acc_id="", bound_gemini_label="")
+                                rotated_away_from_old_proj = True
+                                switched_to_other_acc = True
+
                             # Kịch bản chưa xong: kiểm tra khóa 1-1 trước khi quyết định chuyển nick hay chờ hồi nick gốc
-                            locked_after_err = self._get_locked_account_info(
-                                mid_item,
-                                use_gemini=use_gemini_for_script_global,
-                                idea=self._get_idea_by_id(mid_item),
+                            locked_after_err = (
+                                None
+                                if (rotated_away_from_old_proj or force_new_proj_next)
+                                else self._get_locked_account_info(
+                                    mid_item,
+                                    use_gemini=use_gemini_for_script_global,
+                                    idea=self._get_idea_by_id(mid_item),
+                                )
                             )
                             if locked_after_err and locked_after_err.get("bound_acc_id"):
                                 switched_to_other_acc = False
@@ -7806,7 +7956,7 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                     raise
                                 continue
 
-                            # Chưa khóa Project -> Đẩy sang nick khác VIẾT TIẾP (giữ nguyên STEP 2/3 và các Part đã xong)
+                            # Chưa khóa Project hoặc vừa gỡ Project cũ để tạo Project mới -> Chọn nick rảnh / tạo Project mới viết tiếp!
                             switched_to_other_acc = True
 
                             if attempt_idx < total_attempts - 1:
@@ -7823,26 +7973,31 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                                 ]
                                 if free_accs_now:
                                     wait_s = 3.0
-                                    log_warn(
-                                        "SCRIPT",
-                                        f"[{mid_item}] 🚫 Nick '{failed_acc}' gặp lỗi ({err_kind}) -> Đẩy '{mid_item}' sang nick khác ({free_accs_now[0]}) viết tiếp sau {wait_s:.0f}s!",
-                                        project_id=mid_item,
+                                    msg_push = (
+                                        f"[{mid_item}] 🆕 Project cũ ({failed_pid}) lỗi liên tiếp -> Chuẩn bị tạo Project MỚI trên {free_accs_now[0]} sau {wait_s:.0f}s!"
+                                        if rotated_away_from_old_proj
+                                        else f"[{mid_item}] 🚫 Nick '{failed_acc}' gặp lỗi ({err_kind}) -> Đẩy '{mid_item}' sang nick khác ({free_accs_now[0]}) viết tiếp sau {wait_s:.0f}s!"
                                     )
+                                    step_push = (
+                                        f"🆕 Project cũ lỗi -> Tạo Project MỚI trên {free_accs_now[0]}..."
+                                        if rotated_away_from_old_proj
+                                        else f"🔄 Nick {failed_acc} lỗi -> Đang đẩy sang {free_accs_now[0]} viết tiếp..."
+                                    )
+                                    log_warn("SCRIPT", msg_push, project_id=mid_item)
                                     self._update_idea_record(
                                         mid_item,
                                         status="RUNNING",
                                         retry_count=attempt_idx + 1,
-                                        current_step=f"🔄 Nick {failed_acc} lỗi -> Đang đẩy sang {free_accs_now[0]} viết tiếp...",
+                                        current_step=step_push,
                                     )
                                     time.sleep(wait_s)
                                 else:
-                                    # Không còn nick rảnh trong active_accs: nếu nick đang cooldown thì chờ tới lúc mở lại;
-                                    # nếu chỉ là lỗi tạm thời trên tài khoản duy nhất thì chờ ngắn 5s rồi thử lại trên chính active_accs.
+                                    # Không còn nick rảnh khác trong active_accs: nếu vừa gỡ sang Project mới thì vẫn cho tạo Project mới ngay (nếu nick không cooldown)!
                                     if use_gemini_for_script_global:
                                         rem_cooldown = int(get_earliest_gemini_cooldown_remaining_sec(active_accs) or 0)
                                     else:
                                         rem_cooldown = int(get_earliest_cooldown_remaining_sec(active_accs) or 0)
-                                    wait_s = max(10, rem_cooldown) if rem_cooldown > 0 else (5 if len(active_accs) <= 1 else 20)
+                                    wait_s = max(10, rem_cooldown) if rem_cooldown > 0 else (3 if rotated_away_from_old_proj else (5 if len(active_accs) <= 1 else 20))
                                     log_warn(
                                         "SCRIPT",
                                         f"[{mid_item}] ⏳ Tài khoản hoạt động ({active_accs}) vừa gặp lỗi tạm thời/cooldown -> Chờ {wait_s // 60}p{wait_s % 60:02d}s rồi tự động viết tiếp '{mid_item}'!",

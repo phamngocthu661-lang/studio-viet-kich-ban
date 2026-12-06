@@ -4636,6 +4636,295 @@ def test_newly_logged_account_activates_mid_batch_after_restart_and_spreads_both
         assert "acc_2" in set(used_accs_map.values())
 
 
+@pytest.mark.parametrize("ch", ["nhat_drama", "padre_mx"])
+def test_failed_script_rotates_to_brand_new_project_after_two_errors_both_channels(isolated_writer_env, monkeypatch, ch):
+    """Lỗi 2 lần trên Project cũ -> tự gỡ Project cũ, tạo Project MỚI TINH (không bốc lại pool cũ) và viết tiếp từ Part đã lưu."""
+    import time
+    from shared import shared_chatgpt_profiles as scp
+    from channels.nhat_drama.backend import adas_script_engine as jp_eng_mod
+    from channels.nhat_drama.backend import chatgpt_web_client as jp_cgw
+    from channels.padre_mx.backend import adas_script_engine as mx_eng_mod
+
+    app, _client, _tmp = isolated_writer_env
+    ctx = app.state.contexts[ch]
+    adas = ctx["adas_engine"]
+    pm = adas.cg_project_manager
+    pm.save_workflow_config({"use_project_only_workflow": True, "tabs_per_account": 2, "max_items_per_cg_project": 10})
+    is_mx = (ch == "padre_mx")
+
+    with pm._lock:
+        if is_mx:
+            pm._state["projects"] = [
+                {
+                    "cg_project_id": "g-p-old-broken-01",
+                    "project_url": "https://chatgpt.com/g/g-p-old-broken-01/project",
+                    "name": "Old_Broken_MX",
+                    "acc_id": "acc_1",
+                    "tab_index": 0,
+                    "owner_email": "rot@live.com",
+                    "owner_identity": "rot@live.com",
+                    "memory_mode": "project_only",
+                    "max_items": 10,
+                    "active_items": ["ROT_01"],
+                    "status": "active",
+                },
+                {
+                    "cg_project_id": "g-p-unused-pool-99",
+                    "project_url": "https://chatgpt.com/g/g-p-unused-pool-99/project",
+                    "name": "Unused_Pool_MX",
+                    "acc_id": "acc_1",
+                    "tab_index": 1,
+                    "owner_email": "rot@live.com",
+                    "owner_identity": "rot@live.com",
+                    "memory_mode": "project_only",
+                    "max_items": 10,
+                    "active_items": [],
+                    "status": "active",
+                },
+            ]
+            pm._state["item_bindings"] = {
+                "ROT_01": {
+                    "acc_id": "acc_1",
+                    "cg_project_id": "g-p-old-broken-01",
+                    "cg_project_url": "https://chatgpt.com/g/g-p-old-broken-01/project",
+                    "project_name": "Old_Broken_MX",
+                    "tab_index": 0,
+                    "owner_email": "rot@live.com",
+                    "owner_identity": "rot@live.com",
+                }
+            }
+        else:
+            pm._state["projects"] = {
+                "g-p-old-broken-01": {
+                    "cg_project_id": "g-p-old-broken-01",
+                    "project_url": "https://chatgpt.com/g/g-p-old-broken-01/project",
+                    "name": "Old_Broken_JP",
+                    "acc_id": "acc_1",
+                    "tab_slot": 0,
+                    "owner_email": "rot@live.com",
+                    "owner_identity": "rot@live.com",
+                    "memory_mode": "project-only",
+                    "status": "OPEN",
+                    "assigned_ma_ids": ["ROT_01"],
+                    "freed_ma_ids": [],
+                },
+                "g-p-unused-pool-99": {
+                    "cg_project_id": "g-p-unused-pool-99",
+                    "project_url": "https://chatgpt.com/g/g-p-unused-pool-99/project",
+                    "name": "Unused_Pool_JP",
+                    "acc_id": "acc_1",
+                    "tab_slot": 1,
+                    "owner_email": "rot@live.com",
+                    "owner_identity": "rot@live.com",
+                    "memory_mode": "project-only",
+                    "status": "OPEN",
+                    "assigned_ma_ids": [],
+                    "freed_ma_ids": [],
+                },
+            }
+            pm._state["idea_bindings"] = {
+                "ROT_01": {
+                    "bound_acc_id": "acc_1",
+                    "bound_cg_project_id": "g-p-old-broken-01",
+                    "bound_cg_project_url": "https://chatgpt.com/g/g-p-old-broken-01/project",
+                    "bound_tab_slot": 0,
+                    "bound_project_name": "Old_Broken_JP",
+                    "bound_owner_email": "rot@live.com",
+                    "bound_owner_identity": "rot@live.com",
+                }
+            }
+        pm._in_use_projects.clear()
+        pm._save_registry_locked()
+
+    d = adas.projects_dir / "ROT_01"
+    d.mkdir(parents=True, exist_ok=True)
+    if is_mx:
+        (d / "step3_architecture.txt").write_text("[PART 1] CANON_TABLE PAYOFF_LEDGER\n" + ("Esquema rot. " * 40), encoding="utf-8")
+        (d / "part_a.txt").write_text("[PART 1]\n" + ("Parte uno salva. " * 900) + "\n[PART 2]\n" + ("Parte dos salva. " * 900), encoding="utf-8")
+    else:
+        (d / "step3_architecture.txt").write_text("STORY BIBLE ROT\n" + ("詳細設計テスト。" * 60), encoding="utf-8")
+        (d / "part_a.txt").write_text("保存済みのパートA本文。" * 1250, encoding="utf-8")
+        monkeypatch.setattr(adas, "skip_thumbnail_generation", True)
+
+    adas.save_ideas_list([{
+        "ma_id": "ROT_01",
+        "locked_title": "Titulo Rotacion ROT_01" if is_mx else "ローテーションテスト",
+        "title_es" if is_mx else "title_ja": "Titulo Rotacion ROT_01" if is_mx else "ローテーションテスト",
+        "has_outline": True,
+        "approved_for_script": True,
+        "bound_acc_id": "acc_1",
+        "bound_cg_project_id": "g-p-old-broken-01",
+        "bound_cg_project_url": "https://chatgpt.com/g/g-p-old-broken-01/project",
+        "bound_owner_email": "rot@live.com",
+        "bound_owner_identity": "rot@live.com",
+    }])
+
+    prof_dir = _tmp / f"test_prof_rot_{ch}"
+    prof_dir.mkdir(parents=True, exist_ok=True)
+    scp.write_profile_saved_login_state(str(prof_dir), logged_in=True, user_email="rot@live.com")
+
+    class _FakeRotCGW:
+        ACCOUNTS_CONFIG = {"acc_1": {"label": "Acc #1", "port": 9222, "profile_dir": str(prof_dir)}}
+        CHATGPT_ACC_IDS = ("acc_1",)
+
+        @staticmethod
+        def ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            return ["acc_1"]
+
+        @staticmethod
+        def check_all_web_accounts_status(force_refresh=False, auto_close_logged_out=False):
+            return {
+                "success": True,
+                "accounts": {
+                    "acc_1": {
+                        "acc_id": "acc_1", "label": "Acc #1", "port": 9222,
+                        "browser_open": True, "logged_in": True,
+                        "user_email": "rot@live.com", "identity_key": "rot@live.com",
+                    }
+                },
+            }
+
+        @staticmethod
+        def is_account_in_cooldown(aid):
+            return (False, 0, "")
+
+        @staticmethod
+        def sweep_completed_and_idle_tabs_across_all_accounts():
+            return {"ok": True}
+
+    if not is_mx:
+        monkeypatch.setattr(jp_cgw, "ACCOUNTS_CONFIG", _FakeRotCGW.ACCOUNTS_CONFIG)
+        monkeypatch.setattr(jp_cgw, "CHATGPT_ACC_IDS", ("acc_1",))
+        monkeypatch.setattr(jp_cgw, "ensure_all_saved_chatgpt_accounts_open", _FakeRotCGW.ensure_all_saved_chatgpt_accounts_open)
+        monkeypatch.setattr(jp_cgw, "check_all_web_accounts_status", _FakeRotCGW.check_all_web_accounts_status)
+        monkeypatch.setattr(jp_cgw, "is_account_in_cooldown", _FakeRotCGW.is_account_in_cooldown)
+        monkeypatch.setattr(jp_cgw, "sweep_completed_and_idle_tabs_across_all_accounts", _FakeRotCGW.sweep_completed_and_idle_tabs_across_all_accounts)
+        monkeypatch.setattr(jp_eng_mod, "is_account_in_cooldown", _FakeRotCGW.is_account_in_cooldown)
+    else:
+        monkeypatch.setattr(mx_eng_mod, "cgweb", _FakeRotCGW)
+
+    seen_project_urls = []
+    seen_labels = []
+
+    class _FakeRotSession:
+        SUPPORTS_DONE_RE = True
+
+        def __init__(self, project_id, acc_id=None, exclude_accs=None, cg_project_url=None, **kw):
+            self.project_id = project_id
+            self.acc_id = acc_id or "acc_1"
+            self.cfg = _FakeRotCGW.ACCOUNTS_CONFIG["acc_1"]
+            self.port = 9222
+            self.cg_project_url = cg_project_url
+            self.tab_id = f"tab_{len(seen_project_urls)}"
+            self.ws_url = "ws://127.0.0.1:9222/tab"
+
+        def set_project_url(self, u, **kw):
+            self.cg_project_url = u
+
+        def open_session_tab(self, **kw):
+            return True
+
+        def close_session_tab(self, keep_open=False):
+            return True
+
+        def start_fresh_chat(self, *a, **kw):
+            return True
+
+        def ensure_project_only(self, *a, **kw):
+            return True
+
+        def create_project_only_on_chatgpt(self, project_name, should_stop_cb=None):
+            return {
+                "cg_project_id": "g-p-brand-new-777",
+                "project_url": "https://chatgpt.com/g/g-p-brand-new-777/project",
+                "name": project_name,
+                "memory_mode": "project-only",
+            }
+
+        def send_prompt_and_wait(self, prompt, **kw):
+            seen_project_urls.append(self.cg_project_url)
+            lbl = str(kw.get("step_label") or "")
+            seen_labels.append(lbl)
+            # Hai lượt trên Project cũ đều thất bại!
+            if "g-p-old-broken-01" in str(self.cg_project_url or ""):
+                raise RuntimeError("Project cũ bị treo không trả lời")
+            # Chỉ khi chuyển sang đúng Project MỚI TINH mới thành công (không phải pool cũ g-p-unused-pool-99!)
+            assert "g-p-brand-new-777" in str(self.cg_project_url or ""), f"Phải tạo Project MỚI thay vì {self.cg_project_url}"
+            if is_mx:
+                if lbl.startswith("STAGE_B"):
+                    return "[PART 3]\n" + ("Parte tres nueva. " * 900) + "\n[PART 4]\n" + ("Parte cuatro nueva. " * 900) + "\n[PART 5]\n" + ("Parte cinco nueva. " * 900)
+                if lbl.startswith("STAGE_C"):
+                    return "[PART 6]\n" + ("Parte seis nueva. " * 900) + "\n[PART 7]\n" + ("Parte siete nueva. " * 900)
+                return "TITULO: Nuevo\nDESCRIPCION: SEO completo " + ("detalle " * 40)
+            if "PART_B" in lbl or "PART_C" in lbl:
+                return "新しいプロジェクトで続きを書きました。" * 850
+            return "TITLE: New\nDESCRIPTION: SEO JP " + ("詳細" * 120)
+
+    orig_sleep = time.sleep
+    if not is_mx:
+        monkeypatch.setattr(jp_cgw, "ChatGPTWebSession", _FakeRotSession)
+        monkeypatch.setattr(jp_eng_mod, "ChatGPTWebSession", _FakeRotSession)
+        monkeypatch.setattr(jp_cgw, "select_best_available_account", lambda *a, **k: "acc_1")
+        monkeypatch.setattr(jp_eng_mod, "select_best_available_account", lambda *a, **k: "acc_1")
+        monkeypatch.setattr(jp_eng_mod.time, "sleep", lambda *_: orig_sleep(0.005))
+        adas.start_run_ideas_async(["ROT_01"], auto_produce_video=False, only_outline=False, max_retries=4)
+    else:
+        monkeypatch.setattr(_FakeRotCGW, "ChatGPTWebSession", _FakeRotSession, raising=False)
+        monkeypatch.setattr(mx_eng_mod.time, "sleep", lambda *_: orig_sleep(0.005))
+        adas.start_run_ideas_async(ma_ids=["ROT_01"], only_outline=False, run_qa_step5=False, generate_green_only=False, max_retries=4)
+
+    deadline = time.time() + 15.0
+    while time.time() < deadline:
+        st = adas.get_state() if is_mx else adas.state
+        running_now = st.get("running") if is_mx else (st.get("status") == "running" or adas.is_running)
+        if not running_now:
+            break
+        orig_sleep(0.05)
+
+    # 1) 2 lần lỗi trên Project cũ -> sau đó phải sang đúng Project mới g-p-brand-new-777 (không dùng lại g-p-old-broken-01 hay g-p-unused-pool-99)
+    assert any("g-p-old-broken-01" in str(u or "") for u in seen_project_urls)
+    assert any("g-p-brand-new-777" in str(u or "") for u in seen_project_urls)
+    assert not any("g-p-unused-pool-99" in str(u or "") for u in seen_project_urls)
+    # 2) Giữ nguyên Part A trên đĩa -> không viết lại Part A
+    assert not any(("PART_A" in l or "STAGE_A" in l) for l in seen_labels)
+    # 3) Hoàn tất và xóa sạch bộ đếm lỗi cũ
+    row_final = next(it for it in adas.load_saved_ideas() if it.get("ma_id") == "ROT_01")
+    assert row_final.get("bound_cg_project_id") == "g-p-brand-new-777"
+    assert int(row_final.get("project_fail_count") or 0) == 0
+
+
+def test_ota_safe_copy_readonly_and_delete_resilience(tmp_path):
+    """Đảm bảo apply_install_plan xử lý được file đích Read-Only và dọn file thừa không văng PermissionError."""
+    from shared import shared_ota
+
+    root_dir = tmp_path / "app"
+    src_dir = tmp_path / "src"
+    (root_dir / "backend").mkdir(parents=True)
+    (src_dir / "backend").mkdir(parents=True)
+
+    ro_dst = root_dir / "backend" / "server.py"
+    ro_dst.write_text("old_readonly", encoding="utf-8")
+    os.chmod(ro_dst, 0o444)
+
+    ro_obsolete = root_dir / "backend" / "old_unused.py"
+    ro_obsolete.write_text("obsolete", encoding="utf-8")
+    os.chmod(ro_obsolete, 0o444)
+
+    src_file = src_dir / "backend" / "server.py"
+    src_file.write_text("new_updated_content", encoding="utf-8")
+
+    plan = {
+        "copy_items": [(src_file, ro_dst, "backend/server.py")],
+        "delete_items": [ro_obsolete],
+    }
+    stats = shared_ota.apply_install_plan(plan, root_dir)
+    assert stats["copied"] == 1
+    assert stats["deleted"] == 1
+    assert ro_dst.read_text(encoding="utf-8") == "new_updated_content"
+    assert not ro_obsolete.exists()
+
+
+
 
 
 

@@ -338,9 +338,15 @@
       btn.disabled = true;
       lbl.textContent = "⏳ Đang cập nhật...";
       const applyRes = await fetch("/api/update/apply?restart=true", { method: "POST" });
-      const applyData = await applyRes.json();
+      const rawText = await applyRes.text();
+      let applyData = {};
+      try {
+        applyData = rawText ? JSON.parse(rawText) : {};
+      } catch (_) {
+        applyData = { success: false, error: rawText ? rawText.slice(0, 180) : `HTTP ${applyRes.status}` };
+      }
       if (!applyRes.ok || !applyData.success) {
-        alert(`❌ Cập nhật thất bại: ${(applyData && applyData.error) || "Lỗi không xác định"}`);
+        alert(`❌ Cập nhật thất bại: ${(applyData && applyData.error) || `HTTP ${applyRes.status}`}`);
         hostUpdateBusy = false;
         btn.disabled = false;
         lbl.textContent = curVer;
@@ -365,6 +371,11 @@
         }, 800);
       }, 2000);
     } catch (e) {
+      hostUpdateBusy = false;
+      if (btn) btn.disabled = false;
+      if (lbl && lbl.textContent && lbl.textContent.includes("Đang cập nhật")) {
+        lbl.textContent = "Cập nhật";
+      }
       if (isManual) alert("❌ Lỗi cập nhật OTA: " + (e && e.message ? e.message : e));
     } finally {
       if (!hostUpdateBusy && btn) btn.disabled = false;

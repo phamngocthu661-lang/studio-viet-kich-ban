@@ -41,23 +41,30 @@ if exist "%ORIG_DIR%\..\STUDIO_VIET_KICH_BAN\Chay_Viet_Kich_Ban_Tong_Hop.bat" (
 if exist "D:\STUDIO_VIET_KICH_BAN\Chay_Viet_Kich_Ban_Tong_Hop.bat" set "APP1_DIR=D:\STUDIO_VIET_KICH_BAN"
 
 :FIND_PY
-set "PY_EXE=python"
-if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" (
-    set "PY_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
-    goto :INIT_STAGE
-)
-if exist "C:\Program Files\Python311\python.exe" (
-    set "PY_EXE=C:\Program Files\Python311\python.exe"
-    goto :INIT_STAGE
-)
+set "PY_EXE="
 if exist "%ORIG_DIR%\python_path.txt" (
     set /p CUSTOM_PY=<"%ORIG_DIR%\python_path.txt"
-    goto :CHECK_CUSTOM_PY
+    call set "CUSTOM_PY=%%CUSTOM_PY:"=%%"
+    if defined CUSTOM_PY if exist "%CUSTOM_PY%" set "PY_EXE=%CUSTOM_PY%"
 )
-goto :INIT_STAGE
-
-:CHECK_CUSTOM_PY
-if exist "%CUSTOM_PY%" set "PY_EXE=%CUSTOM_PY%"
+if not defined PY_EXE if exist "%ORIG_DIR%\.venv\Scripts\python.exe" set "PY_EXE=%ORIG_DIR%\.venv\Scripts\python.exe"
+if not defined PY_EXE if exist "%ORIG_DIR%\venv\Scripts\python.exe" set "PY_EXE=%ORIG_DIR%\venv\Scripts\python.exe"
+if not defined PY_EXE if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" set "PY_EXE=%LOCALAPPDATA%\Programs\Python\Python311\python.exe"
+if not defined PY_EXE if exist "C:\Program Files\Python311\python.exe" set "PY_EXE=C:\Program Files\Python311\python.exe"
+if not defined PY_EXE if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY_EXE=%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+if not defined PY_EXE if exist "C:\Program Files\Python312\python.exe" set "PY_EXE=C:\Program Files\Python312\python.exe"
+if not defined PY_EXE (
+    for /f "delims=" %%P in ('py -3.11 -c "import sys; print(sys.executable)" 2^>nul') do (
+        if not defined PY_EXE if exist "%%P" set "PY_EXE=%%P"
+    )
+)
+if not defined PY_EXE (
+    for /f "delims=" %%P in ('where python 2^>nul') do (
+        echo "%%P" | find /i "WindowsApps" >nul
+        if errorlevel 1 if not defined PY_EXE if exist "%%P" set "PY_EXE=%%P"
+    )
+)
+if not defined PY_EXE set "PY_EXE=python"
 
 :INIT_STAGE
 set "STAGE_DIR=%TEMP%\studio_ota_pkg_%RANDOM%"
@@ -77,22 +84,28 @@ set "SRC2="
 if not defined APP1_DIR goto :VERIFY_APP2
 echo [1/4] Dang tai va xac thuc chu ky Ed25519 cho Studio Viet Kich Ban...
 curl.exe -fSL --noproxy * --connect-timeout 20 --max-time 300 -o "%STAGE_DIR%\app1.zip" "https://codeload.github.com/phamngocthu661-lang/studio-viet-kich-ban/zip/refs/heads/main"
-if errorlevel 1 goto :ERR_DOWNLOAD
-"%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app1.zip" --dest "%STAGE_DIR%\ext1" > "%STAGE_DIR%\src1.txt"
+if errorlevel 1 (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://codeload.github.com/phamngocthu661-lang/studio-viet-kich-ban/zip/refs/heads/main' -OutFile '%STAGE_DIR%\app1.zip'"
+    if errorlevel 1 goto :ERR_DOWNLOAD
+)
+"%PY_EXE%" -B "%APP1_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app1.zip" --dest "%STAGE_DIR%\ext1" > "%STAGE_DIR%\src1.txt"
 if errorlevel 1 goto :ERR_VERIFY
 set /p SRC1=<"%STAGE_DIR%\src1.txt"
-"%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" verify --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
+"%PY_EXE%" -B "%APP1_DIR%\shared\shared_ota.py" verify --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
 if errorlevel 1 goto :ERR_VERIFY
 
 :VERIFY_APP2
 if not defined APP2_DIR goto :STOP_APPS
 echo [1/4] Dang tai va xac thuc chu ky Ed25519 cho Studio Render GPU...
 curl.exe -fSL --noproxy * --connect-timeout 20 --max-time 300 -o "%STAGE_DIR%\app2.zip" "https://codeload.github.com/phamngocthu661-lang/studio-render-tong-hop/zip/refs/heads/main"
-if errorlevel 1 goto :ERR_DOWNLOAD
-"%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app2.zip" --dest "%STAGE_DIR%\ext2" > "%STAGE_DIR%\src2.txt"
+if errorlevel 1 (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri 'https://codeload.github.com/phamngocthu661-lang/studio-render-tong-hop/zip/refs/heads/main' -OutFile '%STAGE_DIR%\app2.zip'"
+    if errorlevel 1 goto :ERR_DOWNLOAD
+)
+"%PY_EXE%" -B "%APP2_DIR%\shared\shared_ota.py" extract --zip "%STAGE_DIR%\app2.zip" --dest "%STAGE_DIR%\ext2" > "%STAGE_DIR%\src2.txt"
 if errorlevel 1 goto :ERR_VERIFY
 set /p SRC2=<"%STAGE_DIR%\src2.txt"
-"%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" verify --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
+"%PY_EXE%" -B "%APP2_DIR%\shared\shared_ota.py" verify --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
 if errorlevel 1 goto :ERR_VERIFY
 
 :STOP_APPS
@@ -100,16 +113,16 @@ echo.
 echo [2/4] Chu ky hop le 100%%! Dang tat sach cac ung dung dang chay...
 powershell -NoProfile -Command "foreach ($p in @(8900,8899)) { Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue } }; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { ($_.Name -in @('python.exe','pythonw.exe') -and ($_.CommandLine -like '*STUDIO_VIET_KICH_BAN*main.py*' -or $_.CommandLine -like '*STUDIO_RENDER_TONG_HOP*main.py*' -or ($_.CommandLine -like '*main.py*' -and ($_.CommandLine -like '*--port 8900*' -or $_.CommandLine -like '*--port 8899*')))) -or ($_.Name -in @('chrome.exe','msedge.exe') -and ($_.CommandLine -like '*--app=http://127.0.0.1:8900*' -or $_.CommandLine -like '*--app=http://127.0.0.1:8899*' -or $_.CommandLine -like '*Studio_Viet_Kich_Ban_Tong_Hop_UI*' -or $_.CommandLine -like '*Studio_Render_Tong_Hop_UI*')) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
 for %%I in (run.exe ffmpeg.exe ffprobe.exe yt-dlp.exe) do taskkill /F /IM %%I /T >nul 2>&1
-ping -n 3 127.0.0.1 >nul
+ping -n 4 127.0.0.1 >nul
 
 echo [3/4] Dang cai dat ma nguon moi (giu nguyen 100%% du lieu va cau hinh)...
 if not defined APP1_DIR goto :INSTALL_APP2
-"%PY_EXE%" -B -I "%APP1_DIR%\shared\shared_ota.py" install --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
+"%PY_EXE%" -B "%APP1_DIR%\shared\shared_ota.py" install --package "%SRC1%" --root "%APP1_DIR%" --repo "phamngocthu661-lang/studio-viet-kich-ban"
 if errorlevel 1 goto :ERR_INSTALL
 
 :INSTALL_APP2
 if not defined APP2_DIR goto :CLEAN_AND_RELAUNCH
-"%PY_EXE%" -B -I "%APP2_DIR%\shared\shared_ota.py" install --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
+"%PY_EXE%" -B "%APP2_DIR%\shared\shared_ota.py" install --package "%SRC2%" --root "%APP2_DIR%" --repo "phamngocthu661-lang/studio-render-tong-hop"
 if errorlevel 1 goto :ERR_INSTALL
 
 :CLEAN_AND_RELAUNCH

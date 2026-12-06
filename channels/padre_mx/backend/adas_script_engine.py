@@ -26,7 +26,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 _STUDIO_ROOT = Path(__file__).resolve().parents[3]
 if str(_STUDIO_ROOT) not in sys.path:
@@ -48,6 +48,32 @@ from .cluster_classifier import (
 )
 from .logger_service import log_error, log_info, log_warn
 from .project_cleanup import cleanup_after_script
+
+
+def _classify_mx_script_error(err: BaseException) -> str:
+    """Phân loại lỗi khi viết kịch bản PADRE MX để quyết định Retry / chuyển Project mới."""
+    msg = str(err or "")
+    low = msg.lower()
+    if "đã dừng theo yêu cầu" in low or "stopped" == low.strip():
+        return "fatal"
+    if isinstance(err, ValueError) and "không tìm thấy" in low:
+        return "fatal"
+    if hasattr(cgweb, "is_real_rate_limit_error") and cgweb.is_real_rate_limit_error(err):
+        return "rate_limit"
+    if "rate limit" in low or "limit 30" in low or "giới hạn" in low:
+        return "rate_limit"
+    if any(
+        k in msg
+        for k in (
+            "Không mở được khung chat",
+            "Không thể kết nối tới khung chat",
+            "đăng nhập ChatGPT",
+            "đăng nhập tài khoản Google",
+            "chưa đăng nhập Google Gemini",
+        )
+    ):
+        return "account"
+    return "transient"
 
 
 def _load_skill_doc(root_dir: Path, folder: str, extra_files: Tuple[str, ...] = ()) -> str:
@@ -605,11 +631,22 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         run_qa_override: Optional[bool] = None,
         generate_green_override: Optional[bool] = None,
         force_rewrite_script: bool = False,
+        exclude_accs: Optional[Set[str]] = None,
+        exclude_project_ids: Optional[Iterable[str]] = None,
+        force_new_project: bool = False,
     ) -> Dict[str, Any]:
         proj_dir = self.projects_dir / ma_id
         proj_dir.mkdir(parents=True, exist_ok=True)
         ideas = self.load_saved_ideas()
         idea = next((it for it in ideas if str(it.get("ma_id")) == ma_id), {"ma_id": ma_id, "locked_title": ma_id})
+        if force_rewrite_script:
+            for old_fn in ("step3_architecture.txt", "part_a.txt", "part_b.txt", "part_c.txt", "script_clean.txt"):
+                old_p = proj_dir / old_fn
+                if old_p.exists():
+                    try:
+                        old_p.unlink()
+                    except Exception:
+                        pass
         title_es = str(idea.get("locked_title") or idea.get("draft_title_ja") or idea.get("title_es") or ma_id).strip()
         cand_v52 = idea.get("candidate_v52") or {}
         if not cand_v52 and (proj_dir / "candidate_v52.json").exists():
@@ -633,6 +670,11 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
         locked_cg_pid: Optional[str] = None
         rebalanced_project = False
         session: Any = None
+        target_acc: str = str(preferred_acc_id or "")
+        excluded_acc_set: Set[str] = {str(x).strip() for x in (exclude_accs or ()) if str(x).strip()}
+        excluded_proj_set: Set[str] = {str(x).strip() for x in (exclude_project_ids or ()) if str(x).strip()}
+        excluded_proj_set.update(scp.get_idea_failed_project_ids(idea))
+        must_rotate_new_project = bool(force_new_project)
         if str(ai_provider).lower() != "gemini_web":
             part_a_pre = proj_dir / "part_a.txt"
             rebalance_ok = bool(force_rewrite_script) or (
@@ -647,13 +689,22 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                 except Exception:
                     st_all = {}
             allowed_accs_live: Optional[List[str]] = None
+            if preferred_acc_id and str(preferred_acc_id).strip() in excluded_acc_set:
+                preferred_acc_id = None
             if not preferred_acc_id:
                 try:
                     logged_live = [
                         aid for aid, st in st_all.items()
                         if st.get("logged_in")
+                        and aid not in excluded_acc_set
                         and not cgweb.is_account_in_cooldown(aid)[0]
                     ]
+                    if not logged_live:
+                        logged_live = [
+                            aid for aid, st in st_all.items()
+                            if st.get("logged_in")
+                            and not cgweb.is_account_in_cooldown(aid)[0]
+                        ]
                     if logged_live:
                         allowed_accs_live = logged_live
                     else:
@@ -673,7 +724,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     # Nếu user để nick ưu tiên nhưng nick đó đã Out -> bỏ preferred để tự chuyển sang nick đang sống
                     preferred_acc_id = None
 
-            # Nếu idea đang trỏ tới Nick/Project cũ đã Out hoặc vừa đổi sang Email ChatGPT khác -> gỡ ngay!
+            # Nếu idea đang trỏ tới Nick/Project cũ đã Out, đổi Email, bị exclude hoặc lỗi liên tiếp -> gỡ ngay!
             idea_for_bind = dict(idea) if isinstance(idea, dict) else {}
             b_old_acc = str(idea_for_bind.get("bound_acc_id") or "").strip()
             b_old_pid = str(idea_for_bind.get("bound_cg_project_id") or "").strip()
@@ -696,17 +747,24 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     owner_identity=str(idea_for_bind.get("bound_owner_identity") or old_p_reg.get("owner_identity") or ""),
                 )
                 pref_diff = bool(preferred_acc_id and str(preferred_acc_id).strip() != b_old_acc)
-                if (not h_old["usable"]) or pref_diff or (cgweb.is_account_in_cooldown(b_old_acc)[0] and pref_diff):
+                rotate_old = bool(must_rotate_new_project or b_old_pid in excluded_proj_set or b_old_acc in excluded_acc_set)
+                dead_or_unusable = bool(not h_old["usable"])
+                if dead_or_unusable or pref_diff or (cgweb.is_account_in_cooldown(b_old_acc)[0] and pref_diff) or rotate_old:
                     dead_st_mx = (
                         "inaccessible"
                         if old_p_st.lower() == "inaccessible"
                         else ("identity_changed" if str(h_old.get("health") or "").upper() == "IDENTITY_CHANGED" else "dead_account")
                     )
+                    excluded_proj_set.add(b_old_pid)
+                    must_rotate_new_project = must_rotate_new_project or (b_old_pid in excluded_proj_set and not dead_or_unusable and not pref_diff)
                     self.cg_project_manager.unbind_item_project(
                         ma_id,
-                        mark_project_dead=(not h_old["usable"]),
+                        mark_project_dead=dead_or_unusable,
                         dead_status=dead_st_mx,
-                        dead_reason=h_old.get("reason") or f"Nick {b_old_acc} đã Out hoặc đổi Email",
+                        dead_reason=(
+                            h_old.get("reason")
+                            or (f"Project cũ {b_old_pid} đã lỗi liên tiếp -> tạo Project mới" if rotate_old else f"Nick {b_old_acc} đã Out hoặc đổi Email")
+                        ),
                     )
                     self._update_idea_record(ma_id, **scp.clear_idea_project_binding_fields())
                     for _bk in scp.clear_idea_project_binding_fields():
@@ -750,6 +808,8 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     rebalance_if_busy=rebalance_ok,
                     should_stop_cb=lambda: self.should_stop,
                     live_accounts_status=st_all,
+                    exclude_project_ids=excluded_proj_set,
+                    force_new_project=must_rotate_new_project,
                 )
                 target_acc = str(binding.get("acc_id") or preferred_acc_id or "acc_1")
                 locked_cg_pid = str(binding.get("cg_project_id") or "").strip() or None
@@ -778,6 +838,7 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                     nonlocal target_acc, locked_cg_pid, locked_cg_url, rebalanced_project
                     old_p = locked_cg_pid
                     if old_p:
+                        excluded_proj_set.add(old_p)
                         self.cg_project_manager.release_project_in_use(old_p, ma_id)
                         self.cg_project_manager.unbind_item_project(
                             ma_id,
@@ -812,6 +873,8 @@ REGLAS OBLIGATORIAS PARA PANTALLA VERDE (THUMBNAIL-NENXANH.png):
                         idea_obj={},
                         rebalance_if_busy=True,
                         should_stop_cb=lambda: self.should_stop,
+                        exclude_project_ids=excluded_proj_set,
+                        force_new_project=True,
                     )
                     target_acc = str(new_b.get("acc_id") or new_acc)
                     locked_cg_pid = str(new_b.get("cg_project_id") or "").strip() or None
@@ -905,6 +968,7 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
             )
 
             if only_outline:
+                self._update_idea_record(ma_id, **scp.clear_project_failure_fields())
                 return {"ma_id": ma_id, "ok": True, "mode": "OUTLINE_ONLY", "outline_chars": len(outline_txt)}
 
             # Kiểm tra SHA dàn ý trước khi viết 3 Stage
@@ -922,44 +986,64 @@ YÊU CẦU: Lập COMPLETE OUTLINE (7 PART, `PART_LOCK`, `CANON_TABLE`, `PAYOFF_
                 v52_stage_b = v52.build_stage_b_v52_prompt_block(self.root_dir, cand_v52, outline_sha256=act_sha)
                 outline_cut = outline_txt[:24000]
 
+                pa_path = proj_dir / "part_a.txt"
+                pb_path = proj_dir / "part_b.txt"
+                pc_path = proj_dir / "part_c.txt"
+                need_a = force_rewrite_script or not (pa_path.exists() and pure_char_count(pa_path.read_text(encoding="utf-8-sig", errors="ignore")) >= 14000)
+                need_b = force_rewrite_script or not (pb_path.exists() and pure_char_count(pb_path.read_text(encoding="utf-8-sig", errors="ignore")) >= 20000)
+                need_c = force_rewrite_script or not (pc_path.exists() and pure_char_count(pc_path.read_text(encoding="utf-8-sig", errors="ignore")) >= 14000)
+
                 # Stage A: [PART 1] - [PART 2] (20,000 - 24,000 chars)
-                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage A ({ma_id})", message=f"[{ma_id}] Đang viết Stage A ([PART 1] - [PART 2], 20k-24k)...")
-                p_a = f"""{skill_03}
+                if not need_a:
+                    stage_a = pa_path.read_text(encoding="utf-8-sig", errors="ignore")
+                    self._set_state(current_ma_id=ma_id, current_step=f"Khôi phục Stage A ({ma_id})", message=f"[{ma_id}] ♻️ Giữ nguyên Stage A đã lưu trên ổ cứng -> viết tiếp!")
+                else:
+                    self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage A ({ma_id})", message=f"[{ma_id}] Đang viết Stage A ([PART 1] - [PART 2], 20k-24k)...")
+                    p_a = f"""{skill_03}
 
 ========== DÀN Ý ĐÃ KHÓA ({ma_id})
 {outline_cut}
 
 NHIỆM VỤ STAGE A: Viết trọn vẹn `[PART 1]` và `[PART 2]` bằng tiếng Tây Ban Nha Mexico (es-MX) thu âm trực tiếp, tổng độ dài 20.000-24.000 ký tự thuần (không tính dòng tiêu đề). P2 >= 10.000 ký tự. Không ghi chú bàn giao."""
-                stage_a = self._ask_writer_ai(
-                    ma_id=ma_id,
-                    prompt=p_a,
-                    step_label=f"STAGE_A_{ma_id}",
-                    ai_provider=ai_provider,
-                    preferred_acc_id=target_acc,
-                    session=session,
-                    force_new_chat=bool(rebalanced_project),
-                )
-                (proj_dir / "part_a.txt").write_text(stage_a, encoding="utf-8")
+                    stage_a = self._ask_writer_ai(
+                        ma_id=ma_id,
+                        prompt=p_a,
+                        step_label=f"STAGE_A_{ma_id}",
+                        ai_provider=ai_provider,
+                        preferred_acc_id=target_acc,
+                        session=session,
+                        force_new_chat=bool(rebalanced_project or must_rotate_new_project or outline_freshly_written),
+                    )
+                    pa_path.write_text(stage_a, encoding="utf-8")
 
                 # Stage B: [PART 3] - [PART 5] (30,000 - 35,000 chars) + RULES_APP_B_SCENE_VARIATION
-                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage B ({ma_id})", message=f"[{ma_id}] Đang viết Stage B ([PART 3] - [PART 5], 30k-35k)...")
-                p_b = f"""{v52_stage_b}
+                if not need_b:
+                    stage_b = pb_path.read_text(encoding="utf-8-sig", errors="ignore")
+                    self._set_state(current_ma_id=ma_id, current_step=f"Khôi phục Stage B ({ma_id})", message=f"[{ma_id}] ♻️ Giữ nguyên Stage B đã lưu trên ổ cứng -> viết tiếp!")
+                else:
+                    self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage B ({ma_id})", message=f"[{ma_id}] Đang viết Stage B ([PART 3] - [PART 5], 30k-35k)...")
+                    outline_ctx_b = f"\n========== DÀN Ý ĐÃ KHÓA ({ma_id})\n{outline_cut[:14000]}\n" if not need_a else ""
+                    p_b = f"""{v52_stage_b}{outline_ctx_b}
 
 ========== ĐOẠN CUỐI STAGE A (viết nối tiếp liên mạch, không lặp lại)
 ...{stage_a[-1800:]}
 
 NHIỆM VỤ STAGE B: Viết trọn vẹn `[PART 3]`, `[PART 4]`, `[PART 5]` bằng tiếng Tây Ban Nha Mexico (es-MX), tổng độ dài 30.000-35.000 ký tự thuần (không tính tiêu đề). Tuân thủ chặt RULES_APP_B_SCENE_VARIATION & liên tục từ Stage A."""
-                stage_b = self._ask_writer_ai(ma_id=ma_id, prompt=p_b, step_label=f"STAGE_B_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
-                (proj_dir / "part_b.txt").write_text(stage_b, encoding="utf-8")
+                    stage_b = self._ask_writer_ai(ma_id=ma_id, prompt=p_b, step_label=f"STAGE_B_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=bool(not need_a))
+                    pb_path.write_text(stage_b, encoding="utf-8")
 
                 # Stage C: [PART 6] - [PART 7] (20,000 - 25,000 chars)
-                self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage C ({ma_id})", message=f"[{ma_id}] Đang viết Stage C ([PART 6] - [PART 7], 20k-25k)...")
-                p_c = f"""========== ĐOẠN CUỐI STAGE B (viết nối tiếp liên mạch)
+                if not need_c:
+                    stage_c = pc_path.read_text(encoding="utf-8-sig", errors="ignore")
+                else:
+                    self._set_state(current_ma_id=ma_id, current_step=f"Viết Stage C ({ma_id})", message=f"[{ma_id}] Đang viết Stage C ([PART 6] - [PART 7], 20k-25k)...")
+                    outline_ctx_c = f"========== DÀN Ý ĐÃ KHÓA ({ma_id})\n{outline_cut[:12000]}\n\n" if not need_b else ""
+                    p_c = f"""{outline_ctx_c}========== ĐOẠN CUỐI STAGE B (viết nối tiếp liên mạch)
 ...{stage_b[-1800:]}
 
 NHIỆM VỤ STAGE C: Viết trọn vẹn `[PART 6]` và `[PART 7]` bằng es-MX (P6 <= 12.000, P7 >= 10.000, tổng Stage C 20.000-25.000 ký tự thuần). Trả đầy đủ nợ nhân quả của `PAYOFF_LEDGER` và `MOTIF` tiêu đề."""
-                stage_c = self._ask_writer_ai(ma_id=ma_id, prompt=p_c, step_label=f"STAGE_C_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=False)
-                (proj_dir / "part_c.txt").write_text(stage_c, encoding="utf-8")
+                    stage_c = self._ask_writer_ai(ma_id=ma_id, prompt=p_c, step_label=f"STAGE_C_{ma_id}", ai_provider=ai_provider, preferred_acc_id=target_acc, session=session, force_new_chat=bool(not need_b))
+                    pc_path.write_text(stage_c, encoding="utf-8")
 
                 full_script = sqg.assemble_stages({"A": stage_a, "B": stage_b, "C": stage_c})
                 script_path.write_text(full_script, encoding="utf-8")
@@ -1072,6 +1156,7 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                 status="DONE",
                 pure_chars=pure_char_count(full_script),
                 current_step="✅ Đã xong KB + SEO + THUMBNAIL-NENXANH.png",
+                **scp.clear_project_failure_fields(),
             )
             return {
                 "ma_id": ma_id,
@@ -1081,6 +1166,17 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                 "green_plate": str(green_path) if (green_path and green_path.exists()) else "",
                 "cleanup": cln_res,
             }
+        except Exception as exc_proj:
+            try:
+                setattr(exc_proj, "failed_acc_id", getattr(session, "acc_id", None) or target_acc or None)
+                if locked_cg_pid:
+                    setattr(exc_proj, "failed_cg_project_id", locked_cg_pid)
+                if getattr(session, "project_inaccessible_detected", False):
+                    setattr(exc_proj, "project_inaccessible_detected", True)
+                setattr(exc_proj, "script_err_kind", _classify_mx_script_error(exc_proj))
+            except Exception:
+                pass
+            raise
         finally:
             if locked_cg_pid:
                 try:
@@ -1235,15 +1331,118 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                         if not acquired:
                             return {"ma_id": item_id, "ok": False, "error": "Stopped"}
                     try:
-                        return self.run_single_project(
-                            item_id,
-                            only_outline=only_outline,
-                            ai_provider=ai_provider,
-                            preferred_acc_id=preferred_acc_id,
-                            run_qa_override=run_qa_step5,
-                            generate_green_override=generate_green_only,
-                            force_rewrite_script=force_rewrite_script,
-                        )
+                        use_gemini_mx = str(ai_provider).lower() == "gemini_web"
+                        total_attempts = 1 + max(4, int(max_retries))
+                        failed_accs_mx: Set[str] = set()
+                        acc_fail_counts_mx: Dict[str, int] = {}
+                        idea_init_mx = next((it for it in self.load_saved_ideas() if str(it.get("ma_id")) == item_id), {}) or {}
+                        failed_pids_mx: Set[str] = set(scp.get_idea_failed_project_ids(idea_init_mx))
+                        proj_fail_counts_mx: Dict[str, int] = {}
+                        last_fp_mx = str(idea_init_mx.get("last_failed_cg_project_id") or "").strip()
+                        if last_fp_mx:
+                            try:
+                                proj_fail_counts_mx[last_fp_mx] = int(idea_init_mx.get("project_fail_count") or 0)
+                            except Exception:
+                                proj_fail_counts_mx[last_fp_mx] = 0
+                        init_bpid_mx = str(idea_init_mx.get("bound_cg_project_id") or "").strip()
+                        force_new_proj_mx = bool((not use_gemini_mx) and init_bpid_mx and init_bpid_mx in failed_pids_mx)
+
+                        for attempt_idx in range(total_attempts):
+                            if self.should_stop:
+                                return {"ma_id": item_id, "ok": False, "error": "Stopped"}
+                            is_first = (attempt_idx == 0)
+                            use_force_rw = bool(force_rewrite_script and is_first)
+                            pref_now = None if force_new_proj_mx else preferred_acc_id
+                            if attempt_idx > 0 and pref_now and pref_now in failed_accs_mx:
+                                pref_now = None
+                            try:
+                                if attempt_idx > 0:
+                                    step_r = (
+                                        f"🆕 Tạo Project MỚI viết tiếp ({attempt_idx}/{total_attempts - 1})..."
+                                        if force_new_proj_mx
+                                        else f"🔄 Tự động thử lại ({attempt_idx}/{total_attempts - 1})..."
+                                    )
+                                    self._update_idea_record(
+                                        item_id,
+                                        status="RUNNING",
+                                        retry_count=attempt_idx,
+                                        current_step=step_r,
+                                    )
+                                    self._set_state(
+                                        current_ma_id=item_id,
+                                        current_step=step_r,
+                                        message=(
+                                            f"[{item_id}] 🆕 Chuyển sang TẠO PROJECT MỚI viết tiếp (Lần {attempt_idx}/{total_attempts - 1})..."
+                                            if force_new_proj_mx
+                                            else f"[{item_id}] 🔄 Thử lại viết kịch bản PADRE MX (Lần {attempt_idx}/{total_attempts - 1})..."
+                                        ),
+                                    )
+                                return self.run_single_project(
+                                    item_id,
+                                    only_outline=only_outline,
+                                    ai_provider=ai_provider,
+                                    preferred_acc_id=pref_now,
+                                    run_qa_override=run_qa_step5,
+                                    generate_green_override=generate_green_only,
+                                    force_rewrite_script=use_force_rw,
+                                    exclude_accs=set(failed_accs_mx),
+                                    exclude_project_ids=set(failed_pids_mx),
+                                    force_new_project=bool(force_new_proj_mx),
+                                )
+                            except Exception as exc_mx:
+                                if self.should_stop or "đã dừng theo yêu cầu" in str(exc_mx).lower():
+                                    raise
+                                err_kind = getattr(exc_mx, "script_err_kind", None) or _classify_mx_script_error(exc_mx)
+                                if err_kind == "fatal" or attempt_idx >= total_attempts - 1:
+                                    raise
+                                cur_idea_mx = next((it for it in self.load_saved_ideas() if str(it.get("ma_id")) == item_id), {}) or {}
+                                f_acc = str(getattr(exc_mx, "failed_acc_id", None) or cur_idea_mx.get("bound_acc_id") or pref_now or "").strip()
+                                f_pid = str(getattr(exc_mx, "failed_cg_project_id", None) or cur_idea_mx.get("bound_cg_project_id") or "").strip()
+                                if f_acc:
+                                    acc_fail_counts_mx[f_acc] = acc_fail_counts_mx.get(f_acc, 0) + 1
+                                    if err_kind in ("account", "rate_limit") or acc_fail_counts_mx[f_acc] >= scp.PROJECT_ROTATE_FAIL_THRESHOLD:
+                                        failed_accs_mx.add(f_acc)
+                                rotated_mx = False
+                                if (not use_gemini_mx) and f_pid:
+                                    proj_fail_counts_mx[f_pid] = proj_fail_counts_mx.get(f_pid, 0) + 1
+                                    p_cnt, p_rot, f_fields = scp.record_project_failure_on_idea(
+                                        cur_idea_mx, f_pid, threshold=scp.PROJECT_ROTATE_FAIL_THRESHOLD
+                                    )
+                                    eff_fails = max(proj_fail_counts_mx[f_pid], p_cnt)
+                                    broken_mx = bool(
+                                        getattr(exc_mx, "project_inaccessible_detected", False)
+                                        or "PROJECT_INACCESSIBLE" in str(exc_mx)
+                                        or "ACCOUNT_IDENTITY_CHANGED" in str(exc_mx)
+                                    )
+                                    if eff_fails >= scp.PROJECT_ROTATE_FAIL_THRESHOLD or p_rot or broken_mx:
+                                        failed_pids_mx.add(f_pid)
+                                        force_new_proj_mx = True
+                                        rotated_mx = True
+                                        try:
+                                            self.cg_project_manager.unbind_item_project(
+                                                item_id,
+                                                mark_project_dead=broken_mx,
+                                                dead_status="inaccessible",
+                                                dead_reason=f"Project {f_pid} lỗi {eff_fails} lần liên tiếp -> chuyển Project mới",
+                                            )
+                                        except Exception:
+                                            pass
+                                        self._update_idea_record(
+                                            item_id,
+                                            **scp.clear_idea_project_binding_fields(),
+                                            **f_fields,
+                                        )
+                                        log_warn(
+                                            "SCRIPT",
+                                            f"[{item_id}] 🔀 Project cũ ({f_pid}) đã lỗi {eff_fails} lần -> TỰ GỠ & sẽ TẠO PROJECT MỚI viết tiếp (giữ nguyên Dàn ý/Stage đã lưu)!",
+                                        )
+                                    elif f_fields:
+                                        self._update_idea_record(item_id, **f_fields)
+                                else:
+                                    log_warn("SCRIPT", f"[{item_id}] Lỗi '{err_kind}' trên '{f_acc or '?'}': {str(exc_mx)[:150]}")
+                                if not rotated_mx and not force_new_proj_mx:
+                                    force_new_proj_mx = False
+                                time.sleep(2.0 if not self.should_stop else 0.0)
                     finally:
                         if len(ordered_ids) > 1 and str(ai_provider).lower() != "gemini_web":
                             with mx_slot_lock:

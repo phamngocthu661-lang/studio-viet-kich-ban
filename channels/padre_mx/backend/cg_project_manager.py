@@ -18,7 +18,7 @@ import threading
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from shared import shared_chatgpt_profiles as scp
 
@@ -463,9 +463,12 @@ class CGProjectManager:
         rebalance_if_busy: bool = False,
         should_stop_cb: Optional[Callable[[], bool]] = None,
         live_accounts_status: Optional[Dict[str, Dict[str, Any]]] = None,
+        exclude_project_ids: Optional[Iterable[str]] = None,
+        force_new_project: bool = False,
     ) -> Dict[str, Any]:
         """
         Cấp phát & khóa độc quyền 1 ChatGPT Project-Only theo nguyên tắc 3 Tab = 3 Project riêng biệt trên mỗi tài khoản.
+        Nếu `force_new_project=True` hoặc Project cũ thuộc `exclude_project_ids`: gỡ Project cũ và bắt buộc tạo Project mới hoàn toàn.
         Nếu `ma_id` trước đó trót gắn chung vào 1 Project đang bị luồng khác chiếm (`_in_use_projects`)
         và `rebalance_if_busy=True` (VD: đã có sẵn Dàn ý chuẩn备 sang viết Kịch bản), tự động chuyển sang Project rảnh ở Tab 2/Tab 3
         hoặc tạo Project mới cho Tab trống để luôn mở đủ 3 Tab song song.
@@ -473,7 +476,8 @@ class CGProjectManager:
         cfg = self.get_workflow_config()
         tabs_max = int(cfg["tabs_per_account"])
         max_items = int(cfg["max_items_per_cg_project"])
-        was_rebalanced = False
+        excluded_pids = {str(x).strip() for x in (exclude_project_ids or ()) if str(x).strip()}
+        was_rebalanced = bool(force_new_project)
 
         with self._lock:
             binding = copy.deepcopy((self._state.get("item_bindings") or {}).get(ma_id))
@@ -514,19 +518,31 @@ class CGProjectManager:
                 )
                 acc_not_in_allowed = bool(allowed_accs is not None and b_acc not in allowed_accs)
                 user_switched_pref = bool(preferred_acc_id and str(preferred_acc_id).strip() != b_acc)
-                if is_dead_entry or old_st_low in ("archived", "dead_account", "inaccessible", "identity_changed") or (not h_chk["usable"]) or acc_not_in_allowed or user_switched_pref:
-                    # Nick/Project cũ đã Out, 404 hoặc đổi sang Email mới trên cùng slot -> TỰ GỠ link cũ!
+                dead_or_unusable = bool(
+                    is_dead_entry
+                    or old_st_low in ("archived", "dead_account", "inaccessible", "identity_changed")
+                    or (not h_chk["usable"])
+                    or acc_not_in_allowed
+                    or user_switched_pref
+                )
+                rotate_forced = bool(force_new_project or target_pid in excluded_pids)
+                if dead_or_unusable or rotate_forced:
+                    # Nick/Project cũ đã Out, 404, đổi Email HOẶC quá ngưỡng lỗi -> TỰ GỠ link cũ!
                     ph = str(h_chk.get("health") or "").upper()
                     dead_st = (
                         "inaccessible"
                         if old_st_low == "inaccessible"
                         else ("identity_changed" if ph == "IDENTITY_CHANGED" else "dead_account")
                     )
+                    excluded_pids.add(target_pid)
                     self.unbind_item_project(
                         ma_id,
                         mark_project_dead=bool(not h_chk["usable"] or old_st_low in ("dead_account", "inaccessible", "identity_changed") or is_dead_entry),
                         dead_status=dead_st,
-                        dead_reason=h_chk.get("reason") or f"Nick {b_acc} đã Out hoặc đổi Email",
+                        dead_reason=(
+                            h_chk.get("reason")
+                            or (f"Project cũ {target_pid} lỗi quá ngưỡng -> xoay sang Project mới" if rotate_forced else f"Nick {b_acc} đã Out hoặc đổi Email")
+                        ),
                     )
                     binding = None
                     was_rebalanced = True
@@ -578,7 +594,8 @@ class CGProjectManager:
             dead_map_p = self._state.get("dead_projects") or {}
             open_projects: List[Dict[str, Any]] = []
             for p in self._state["projects"]:
-                if p.get("acc_id") not in acc_candidates or p.get("cg_project_id") in dead_map_p:
+                p_cid = str(p.get("cg_project_id") or "").strip()
+                if p.get("acc_id") not in acc_candidates or p_cid in dead_map_p or p_cid in excluded_pids:
                     continue
                 p_st_l = str(p.get("status") or "").lower()
                 if p_st_l in ("archived", "full", "dead_account", "inaccessible", "identity_changed"):
@@ -647,7 +664,9 @@ class CGProjectManager:
                 p for p in free_projects
                 if (int(p.get("tab_index", 0)) % max(1, tabs_max)) not in used_tabs_by_acc.get(str(p.get("acc_id") or ""), set())
             ]
-            if free_diff_slot and (missing_slot_choice is None or create_fn is None):
+            # Nếu bật force_new_project=True (do Project cũ lỗi liên tiếp) & có create_fn: bỏ qua dùng lại Project cũ, tạo Project MỚI TINH!
+            allow_reuse = (not force_new_project) or (create_fn is None)
+            if allow_reuse and free_diff_slot and (missing_slot_choice is None or create_fn is None):
                 free_diff_slot.sort(
                     key=lambda p: (
                         len(used_tabs_by_acc.get(str(p.get("acc_id") or ""), set())),
@@ -656,7 +675,7 @@ class CGProjectManager:
                     )
                 )
                 selected_proj = free_diff_slot[0]
-            elif free_projects and missing_slot_choice is None and create_fn is None:
+            elif allow_reuse and free_projects and missing_slot_choice is None and create_fn is None:
                 free_projects.sort(key=lambda p: (len(used_tabs_by_acc.get(str(p.get("acc_id") or ""), set())), len(p.get("active_items") or []), int(p.get("tab_index", 0))))
                 selected_proj = free_projects[0]
             else:
@@ -673,7 +692,7 @@ class CGProjectManager:
                                 and int(p.get("tab_index", 0)) % max(1, tabs_max) == ti
                                 for p in self._state["projects"]
                             )
-                            if has_open and ti in busy_tabs:
+                            if allow_reuse and has_open and ti in busy_tabs:
                                 continue
                             sc = (1 if ti in busy_tabs else 0, len(busy_tabs), ti)
                             if sc < best_score:
@@ -681,7 +700,7 @@ class CGProjectManager:
                                 chosen_acc = acc
                                 chosen_tab = ti
 
-                has_any_active_on_slot = (missing_slot_choice is None) and any(
+                has_any_active_on_slot = allow_reuse and (missing_slot_choice is None) and any(
                     p.get("acc_id") == chosen_acc
                     and p.get("cg_project_id") in usable_open_pids
                     and int(p.get("tab_index", 0)) % max(1, tabs_max) == chosen_tab
@@ -698,6 +717,8 @@ class CGProjectManager:
                             and p.get("status") == "active"
                             and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
                             and p.get("cg_project_id") not in self._in_use_projects
+                            and p.get("cg_project_id") not in dead_map_p
+                            and p.get("cg_project_id") not in excluded_pids
                         ]
                         if avail:
                             selected_proj = avail[0]
@@ -721,14 +742,20 @@ class CGProjectManager:
                         try:
                             with slot_lk:
                                 with self._lock:
-                                    re_avail = [
-                                        p for p in self._state["projects"]
-                                        if p.get("acc_id") == chosen_acc
-                                        and int(p.get("tab_index", 0)) % max(1, tabs_max) == chosen_tab
-                                        and p.get("status") == "active"
-                                        and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
-                                        and p.get("cg_project_id") not in self._in_use_projects
-                                    ]
+                                    re_avail = (
+                                        [
+                                            p for p in self._state["projects"]
+                                            if p.get("acc_id") == chosen_acc
+                                            and int(p.get("tab_index", 0)) % max(1, tabs_max) == chosen_tab
+                                            and p.get("status") == "active"
+                                            and len(p.get("active_items") or []) < int(p.get("max_items") or max_items)
+                                            and p.get("cg_project_id") not in self._in_use_projects
+                                            and p.get("cg_project_id") not in dead_map_p
+                                            and p.get("cg_project_id") not in excluded_pids
+                                        ]
+                                        if allow_reuse
+                                        else []
+                                    )
                                     if re_avail:
                                         selected_proj = re_avail[0]
                                     else:

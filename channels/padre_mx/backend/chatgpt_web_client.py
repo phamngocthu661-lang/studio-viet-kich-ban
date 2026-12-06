@@ -2024,6 +2024,7 @@ class ChatGPTWebSession:
         composer_sel = COMPOSER_SELECTOR
         pid_tok_js = json.dumps(pid_tok)
         target_home_url = self._get_target_home_url()
+        last_seen_st: Dict[str, Any] = {}
         for tick in range(50):
             _install_chatgpt_tab_protection_js(self.ws_url)
             st = _cdp_eval_js(
@@ -2072,6 +2073,7 @@ class ChatGPTWebSession:
                 timeout=3.0,
             )
             if isinstance(st, dict):
+                last_seen_st = st
                 if st.get("login_req"):
                     self.logged_out_detected = True
                     scp.write_profile_saved_login_state(
@@ -2116,6 +2118,9 @@ class ChatGPTWebSession:
                 if (st.get("blank") or st.get("wrong_proj")) and tick in (0, 3, 8, 16, 28):
                     _cdp_navigate(self.ws_url, target_home_url, timeout=2.5)
             time.sleep(0.5)
+        if pid_tok and last_seen_st and (last_seen_st.get("wrong_proj") or (last_seen_st.get("doc_ready") and not last_seen_st.get("box_hydrated"))):
+            self.project_inaccessible_detected = True
+            self.project_inaccessible_reason = "PROJECT_UNREACHABLE_OR_STUCK"
         return False
 
     def ensure_thinking_effort_medium(self, target_effort: str = "medium") -> Dict[str, Any]:

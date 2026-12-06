@@ -1,6 +1,6 @@
 {
-  "version": "V2.7.2-UNIFIED",
-  "build_number": 234,
+  "version": "V2.7.3-UNIFIED",
+  "build_number": 235,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 16:01",
-  "changelog": "Tach biet hoan toan dinh danh Email/User ChatGPT that tren tung slot Chrome (acc_1..acc_5) cho ca Viet KB, Dan y, Project Pool & Tim Tieu De (doi Email moi tren cung acc_1 se tu xoa cooldown cu, khoa Project cu thanh IDENTITY_CHANGED va tao Project moi + nap lai Bang tieu de); sua loi them nick ChatGPT moi khong chay luc dang chay hoac sau khi tat bat lai app (mo rong luong dong +3 tab/nick ngay tuc thi, rai deu 1 Tab/Acc truoc, ha nguong Cookies 12KB & chong ghi de logged_in=False luc dang dang nhap/tai cham)."
+  "released_at": "2026-12-06 17:27",
+  "changelog": "Tu dong chuyen sang tao ChatGPT Project MOI TINH khi viet dan y/kich ban bi loi 2 lan lien tiep tren Project cu (ca Nhat Drama & PADRE MX, khong co mo lai Project cu, giu nguyen cac Part/Dan y da luu tren o cung de viet tiep); va triet de he thong cap nhat OTA (sua apply_install_plan dung _safe_copy_file/_safe_remove_file chong khoa file Windows, sua _schedule_app_restart kiem tra WMI & fallback DETACHED_PROCESS, sua ket nut Cap nhat UI shell.js, va chuan hoa tim Python/.venv/bo co -I trong Cap_Nhat_Nhanh.bat & Cap_Nhat_Ca_2_App.bat)."
 }

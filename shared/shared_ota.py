@@ -370,26 +370,62 @@ def verify_manifest_signature(
 
 
 def _safe_copy_file(src_file: Path, dst_file: Path) -> bool:
-    """Sao chép file an toàn trên Windows, hỗ trợ đổi tên file đang bị khóa sang .old_locked."""
-    try:
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-        if dst_file.exists():
+    """Sao chép file an toàn trên Windows, hỗ trợ mở khóa chmod & đổi tên file đang bị khóa sang .old_locked."""
+    for attempt in range(2):
+        try:
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
+            if dst_file.exists():
+                try:
+                    os.chmod(dst_file, 0o666)
+                except OSError:
+                    pass
+            shutil.copy2(src_file, dst_file)
+            return True
+        except PermissionError:
             try:
-                os.chmod(dst_file, 0o666)
+                old_locked = dst_file.with_suffix(dst_file.suffix + ".old_locked")
+                if old_locked.exists():
+                    try:
+                        os.chmod(old_locked, 0o666)
+                        old_locked.unlink()
+                    except OSError:
+                        old_locked = dst_file.with_suffix(
+                            f"{dst_file.suffix}.old_locked_{int(time.time() * 1000) % 100000}"
+                        )
+                dst_file.rename(old_locked)
+                shutil.copy2(src_file, dst_file)
+                return True
             except OSError:
-                pass
-        shutil.copy2(src_file, dst_file)
+                if attempt == 0:
+                    time.sleep(0.15)
+                    continue
+                return False
+        except OSError:
+            if attempt == 0:
+                time.sleep(0.1)
+                continue
+            return False
+    return False
+
+
+def _safe_remove_file(target_file: Path, trash_dir: Optional[Path] = None) -> bool:
+    """Xóa file an toàn trên Windows (gỡ read-only, đổi tên sang thư mục rác nếu đang bị khóa nhẹ)."""
+    if not target_file.exists() or not target_file.is_file():
+        return True
+    try:
+        os.chmod(target_file, 0o666)
+    except OSError:
+        pass
+    try:
+        target_file.unlink()
         return True
     except PermissionError:
         try:
-            old_locked = dst_file.with_suffix(dst_file.suffix + ".old_locked")
-            if old_locked.exists():
-                try:
-                    old_locked.unlink()
-                except OSError:
-                    pass
-            dst_file.rename(old_locked)
-            shutil.copy2(src_file, dst_file)
+            if trash_dir is not None:
+                trash_dir.mkdir(parents=True, exist_ok=True)
+                target_file.rename(trash_dir / f"{target_file.name}.{int(time.time() * 1000) % 100000}.old_locked")
+            else:
+                target_file.rename(target_file.with_suffix(f"{target_file.suffix}.old_locked_{int(time.time() * 1000) % 100000}"))
             return True
         except OSError:
             return False
@@ -665,17 +701,12 @@ def build_install_plan(
 
 def _restore_backups(backup_root: Path, root_dir: Path, backed_up_relpaths: Sequence[str], newly_created: Sequence[Path]) -> None:
     for p in reversed(newly_created):
-        try:
-            if p.exists() and p.is_file():
-                p.unlink()
-        except OSError:
-            pass
+        _safe_remove_file(p)
     for rel in backed_up_relpaths:
         src = backup_root / rel
         dst = root_dir / rel
         if src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            _safe_copy_file(src, dst)
 
 
 def apply_install_plan(
@@ -690,7 +721,7 @@ def apply_install_plan(
     root_dir = Path(root_dir)
     copy_items: List[Tuple[Path, Path, str]] = plan.get("copy_items", [])
     delete_items: List[Path] = plan.get("delete_items", [])
-    do_copy = copy_func or shutil.copy2
+    do_copy = copy_func or _safe_copy_file
 
     backup_root = root_dir / f".tmp_update/_ota_backup_{int(time.time())}"
     backup_root.mkdir(parents=True, exist_ok=True)
@@ -721,7 +752,8 @@ def apply_install_plan(
                 bkp_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(del_file, bkp_file)
                 backed_up_relpaths.append(rel)
-                del_file.unlink()
+                if not _safe_remove_file(del_file, root_dir / ".tmp_update/_old_deleted"):
+                    raise OSError(f"Không thể xóa file thừa đang bị khóa: {del_file}")
                 deleted += 1
     except Exception as e:
         _restore_backups(backup_root, root_dir, backed_up_relpaths, newly_created)
@@ -950,7 +982,7 @@ def _schedule_app_restart(root_dir: Path, port: int, ui_profile_name: str) -> No
     py_exe = sys.executable
 
     helper_code = f'''# -*- coding: utf-8 -*-
-import os, subprocess, sys, time, urllib.request
+import os, socket, subprocess, sys, time
 from pathlib import Path
 
 ROOT_DIR = r"{str(root_dir)}"
@@ -959,7 +991,7 @@ OLD_PID = {int(curr_pid)}
 PY_EXE = r"{py_exe}"
 UI_PROF = r"{ui_profile_name}"
 
-for _ in range(25):
+for _ in range(30):
     try:
         r = subprocess.run(
             ["tasklist", "/FI", f"PID eq {{OLD_PID}}", "/NH"],
@@ -972,9 +1004,17 @@ for _ in range(25):
     time.sleep(0.25)
 
 try:
-    subprocess.run(["taskkill", "/F", "/PID", str(OLD_PID), "/T"], capture_output=True, timeout=3, creationflags=0x08000000)
+    subprocess.run(["taskkill", "/F", "/PID", str(OLD_PID)], capture_output=True, timeout=3, creationflags=0x08000000)
 except Exception:
     pass
+
+# Chờ cổng cũ giải phóng hoàn toàn trước khi mở main.py mới
+for _ in range(20):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        if s.connect_ex(("127.0.0.1", PORT)) != 0:
+            break
+    time.sleep(0.25)
 
 ps_kill_ui = (
     "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {{ "
@@ -992,25 +1032,37 @@ main_py = str(Path(ROOT_DIR) / "main.py")
 subprocess.Popen(
     [PY_EXE, main_py, "--port", str(PORT)],
     cwd=ROOT_DIR,
-    creationflags=0x08000000 | 0x00000200,
+    creationflags=0x08000000 | 0x00000200 | 0x00000008,
     close_fds=True,
 )
 '''
     helper_path.write_text(helper_code, encoding="utf-8")
 
+    wmi_ok = False
     try:
         cmd_line = f'"{py_exe}" "{helper_path}"'
         ps_wmi = (
-            f"Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
-            f"-Arguments @{{ CommandLine = '{cmd_line.replace(chr(39), chr(39) * 2)}'; CurrentDirectory = '{str(root_dir).replace(chr(39), chr(39) * 2)}' }} | Out-Null"
+            f"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+            f"-Arguments @{{ CommandLine = '{cmd_line.replace(chr(39), chr(39) * 2)}'; CurrentDirectory = '{str(root_dir).replace(chr(39), chr(39) * 2)}' }}; "
+            f"Write-Output ('WMI_RET=' + [string]$r.ReturnValue)"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_wmi], capture_output=True, timeout=4, creationflags=0x08000000)
+        r_wmi = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_wmi],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=0x08000000,
+        )
+        wmi_ok = (r_wmi.returncode == 0) and ("WMI_RET=0" in (r_wmi.stdout or ""))
     except Exception:
+        wmi_ok = False
+
+    if not wmi_ok:
         try:
             subprocess.Popen(
                 [py_exe, str(helper_path)],
                 cwd=str(root_dir),
-                creationflags=0x08000000 | 0x00000200,
+                creationflags=0x08000000 | 0x00000200 | 0x00000008,
                 close_fds=True,
             )
         except Exception:
@@ -1089,7 +1141,8 @@ def apply_github_update(
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
         _update_check_cache.clear()
-        _hot_reload_backend_modules()
+        if not restart_app:
+            _hot_reload_backend_modules()
 
         if restart_app:
             _schedule_app_restart(root, int(defaults["port"]), str(defaults["ui_profile"]))
