@@ -4924,6 +4924,246 @@ def test_ota_safe_copy_readonly_and_delete_resilience(tmp_path):
     assert not ro_obsolete.exists()
 
 
+@pytest.mark.parametrize("ch", ["nhat_drama", "padre_mx"])
+def test_on_demand_chrome_and_immediate_idle_error_tab_cleanup_both_channels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ch: str):
+    """
+    Kiểm chứng triệt để cho CẢ 2 kênh:
+    1) Chỉ bật đúng số Chrome cần theo cụm 3 tab (1..3 việc -> 1 Chrome, >3 việc -> mở thêm từng Chrome; không bật Chrome dư).
+    2) Đóng NGAY tab rảnh & tab lỗi (không giữ bể 3 tab mở song song với tab đang chạy).
+    3) sweep_completed_and_idle_tabs_across_all_accounts + idle watcher 30s (test nhanh với env 0.25s) tự tắt Chrome rảnh,
+       đồng thời tôn trọng manual_login_grace.
+    """
+    import time
+
+    monkeypatch.setenv("STUDIO_SHARED_CHATGPT_DIR", str(tmp_path / f"SHARED_{ch}"))
+    monkeypatch.setenv("STUDIO_LICENSE_DIR", str(tmp_path / f"LIC_{ch}"))
+    monkeypatch.setenv("STUDIO_IDLE_CHROME_CLOSE_SEC", "0.6")
+    monkeypatch.setenv("STUDIO_ENABLE_IDLE_WATCHER_IN_TESTS", "1")
+
+    from shared import shared_chatgpt_profiles as scp
+    if ch == "nhat_drama":
+        from channels.nhat_drama.backend import chatgpt_web_client as cgw
+        from channels.nhat_drama.backend import gemini_web_client as gemw
+    else:
+        from channels.padre_mx.backend import chatgpt_web_client as cgw
+        from channels.padre_mx.backend import gemini_web_client as gemw
+
+    new_cfg = {
+        "acc_1": {"acc_id": "acc_1", "label": "Acc #1", "port": 9522 if ch == "nhat_drama" else 9622, "profile_dir": str(tmp_path / ch / "P1")},
+        "acc_2": {"acc_id": "acc_2", "label": "Acc #2", "port": 9523 if ch == "nhat_drama" else 9623, "profile_dir": str(tmp_path / ch / "P2")},
+        "acc_3": {"acc_id": "acc_3", "label": "Acc #3", "port": 9524 if ch == "nhat_drama" else 9624, "profile_dir": str(tmp_path / ch / "P3")},
+    }
+    for info in new_cfg.values():
+        pdir = Path(info["profile_dir"])
+        pdir.mkdir(parents=True, exist_ok=True)
+        scp.write_profile_saved_login_state(str(pdir), logged_in=True, user_email=f"{info['acc_id']}@ok.com")
+
+    monkeypatch.setattr(cgw, "ACCOUNTS_CONFIG", new_cfg)
+    monkeypatch.setattr(cgw, "CHATGPT_ACC_IDS", ("acc_1", "acc_2", "acc_3"))
+    monkeypatch.setattr(cgw, "_ACTIVE_JOBS_BY_ACC", {aid: {} for aid in new_cfg})
+    monkeypatch.setattr(cgw, "_PENDING_PROJECTS_BY_ACC", {aid: set() for aid in new_cfg})
+    monkeypatch.setattr(cgw, "_LAST_ACTIVITY_TS_BY_ACC", {aid: 0.0 for aid in new_cfg})
+    monkeypatch.setattr(cgw, "_UNTRACKED_TAB_FIRST_SEEN", {})
+    monkeypatch.setattr(cgw, "_ACCOUNT_COOLDOWN_UNTIL", {aid: 0.0 for aid in new_cfg})
+    monkeypatch.setattr(cgw, "_LAST_VERIFIED_LOGIN_BY_PORT", {})
+    cgw._STATUS_CACHE["data"] = None
+    cgw._STATUS_CACHE["ts"] = 0.0
+    for aid in new_cfg:
+        scp.clear_manual_login_grace(aid)
+
+    open_ports: set = set()
+    tabs_by_port: Dict[int, List[Dict[str, Any]]] = {}
+    closed_tab_ids: List[str] = []
+    closed_browsers: List[str] = []
+    port_to_acc = {v["port"]: k for k, v in new_cfg.items()}
+    tab_seq = {"n": 0}
+
+    def _fake_cdp_get_tabs(port: int, timeout: float = 1.5):
+        p = int(port)
+        if p not in open_ports:
+            return None
+        return list(tabs_by_port.get(p, []))
+
+    def _fake_popen(args, **kwargs):
+        for a in args:
+            if str(a).startswith("--remote-debugging-port="):
+                p = int(str(a).split("=")[1])
+                open_ports.add(p)
+                tab_seq["n"] += 1
+                tid = f"tab_{p}_{tab_seq['n']}"
+                tabs_by_port[p] = [
+                    {"id": tid, "type": "page", "url": "https://chatgpt.com/?studio_login_guard=1#studio_login_guard", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p}/{tid}"}
+                ]
+        class _Proc:
+            pid = 88881
+        return _Proc()
+
+    def _fake_close_tab(port: int, tab_id: str) -> bool:
+        p = int(port)
+        closed_tab_ids.append(str(tab_id))
+        tabs_by_port[p] = [t for t in tabs_by_port.get(p, []) if t.get("id") != tab_id]
+        return True
+
+    def _fake_close_browser(port, profile_dir, **kwargs):
+        p = int(port)
+        aid = port_to_acc.get(p)
+        if aid:
+            closed_browsers.append(aid)
+        open_ports.discard(p)
+        tabs_by_port.pop(p, None)
+        return {"ok": True, "port": p, "closed_gracefully": True, "killed_pids": []}
+
+    class _FakeResp:
+        def __init__(self, status_code=200, payload=None):
+            self.status_code = status_code
+            self._payload = payload or {}
+        def json(self):
+            return self._payload
+
+    def _fake_req_put(url: str, timeout: float = 5.0):
+        # http://127.0.0.1:{port}/json/new?{target_url}
+        parts = str(url).split("/json/new?")
+        port = int(parts[0].rsplit(":", 1)[1])
+        target_u = parts[1] if len(parts) > 1 else "https://chatgpt.com/"
+        tab_seq["n"] += 1
+        tid = f"tab_{port}_{tab_seq['n']}"
+        obj = {"id": tid, "type": "page", "url": target_u, "webSocketDebuggerUrl": f"ws://127.0.0.1:{port}/{tid}"}
+        tabs_by_port.setdefault(port, []).append(obj)
+        return _FakeResp(200, obj)
+
+    def _fake_req_get(url: str, timeout: float = 1.5):
+        if "/json/close/" in str(url):
+            base, tid = str(url).split("/json/close/", 1)
+            port = int(base.rsplit(":", 1)[1])
+            _fake_close_tab(port, tid)
+        return _FakeResp(200, {})
+
+    fail_project_flag = {"redirect_err": False}
+
+    def _fake_eval_js(ws_url, expr, await_promise=False, timeout=4.0):
+        if "window.onbeforeunload" in str(expr):
+            return True
+        if "login_req" in str(expr):
+            if fail_project_flag["redirect_err"]:
+                return {"blank": False, "wrong_proj": False, "ready": False, "login_req": False, "doc_ready": True, "box_hydrated": True, "path": "/", "body_head": ""}
+            return {"blank": False, "wrong_proj": False, "ready": True, "login_req": False, "doc_ready": True, "box_hydrated": True, "path": "/g/g-p-ok/project", "body_head": ""}
+        if "CHATGPT_LIVE_AUTH_JS" in str(expr) or "/api/auth/session" in str(expr):
+            p = int(str(ws_url).split(":")[2].split("/")[0])
+            aid = port_to_acc.get(p, "acc_1")
+            return {"logged_in": True, "definitive": True, "user": f"{aid}@ok.com", "user_email": f"{aid}@ok.com", "plan": "plus"}
+        return True
+
+    monkeypatch.setattr(cgw, "_cdp_get_tabs", _fake_cdp_get_tabs)
+    monkeypatch.setattr(cgw, "_cdp_eval_js", _fake_eval_js)
+    monkeypatch.setattr(cgw, "_cdp_navigate", lambda ws, u, timeout=2.5: True)
+    monkeypatch.setattr(cgw, "_close_cdp_tab", _fake_close_tab)
+    monkeypatch.setattr(cgw, "_install_chatgpt_tab_protection_js", lambda *_a, **_kw: None)
+    monkeypatch.setattr(cgw, "_set_single_port_cdp_window_bounds", lambda *_a, **_kw: 1)
+    monkeypatch.setattr(cgw, "_get_pids_using_profile", lambda *_a, **_kw: [])
+    monkeypatch.setattr(cgw, "_move_chrome_windows_for_pids", lambda *_a, **_kw: 0)
+    monkeypatch.setattr(cgw, "find_chrome_executable", lambda: "chrome.exe")
+    monkeypatch.setattr(cgw.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(cgw.requests, "put", _fake_req_put)
+    monkeypatch.setattr(cgw.requests, "get", _fake_req_get)
+    monkeypatch.setattr(scp, "close_chrome_browser_instance", _fake_close_browser)
+
+    monkeypatch.setattr(cgw, "_CHATGPT_IDLE_WATCHER_STARTED", False)
+    try:
+        # 1) Bật theo cụm 3 tab: 2 bài chỉ bật ĐÚNG 1 Chrome (acc_1), KHÔNG bật acc_2 & acc_3!
+        opened_2 = cgw.ensure_all_saved_chatgpt_accounts_open(run_hidden=False, needed_jobs=2)
+        assert opened_2 == ["acc_1"]
+        assert open_ports == {new_cfg["acc_1"]["port"]}
+
+        # Bài 1 & Bài 2 dùng acc_1 (< 3 việc) -> select_best_available_account KHÔNG bật thêm acc_2/acc_3
+        assert cgw.select_best_available_account(project_id="J1") == "acc_1"
+        assert cgw.select_best_available_account(project_id="J2") == "acc_1"
+        assert open_ports == {new_cfg["acc_1"]["port"]}
+
+        # Khi acc_1 đã đạt 3/3 tải -> Bài J4 mới tự bật thêm ĐÚNG 1 Chrome là acc_2 (vẫn không bật acc_3!)
+        cgw._ACTIVE_JOBS_BY_ACC["acc_1"]["t_a1"] = "J1"
+        cgw._ACTIVE_JOBS_BY_ACC["acc_1"]["t_a2"] = "J2"
+        cgw._ACTIVE_JOBS_BY_ACC["acc_1"]["t_a3"] = "J3"
+        p1 = new_cfg["acc_1"]["port"]
+        tabs_by_port[p1] = [
+            {"id": "t_a1", "type": "page", "url": "https://chatgpt.com/c/1", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p1}/t_a1"},
+            {"id": "t_a2", "type": "page", "url": "https://chatgpt.com/c/2", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p1}/t_a2"},
+            {"id": "t_a3", "type": "page", "url": "https://chatgpt.com/c/3", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p1}/t_a3"},
+        ]
+        picked_4 = cgw.select_best_available_account(project_id="J4")
+        assert picked_4 == "acc_2"
+        assert open_ports == {new_cfg["acc_1"]["port"], new_cfg["acc_2"]["port"]}
+
+        # 2) Đóng tab xong việc ngay lập tức khi có tab khác mở (không giữ bể 3 tab rảnh!)
+        sess_t2 = cgw.ChatGPTWebSession(project_id="J2", acc_id="acc_1")
+        sess_t2.tab_id = "t_a2"
+        sess_t2.ws_url = f"ws://127.0.0.1:{p1}/t_a2"
+        sess_t2.close_session_tab(keep_open=False)
+        assert "t_a2" in closed_tab_ids
+        assert all(t["id"] != "t_a2" for t in tabs_by_port[p1])
+
+        # 3) Tab lỗi khi open_session_tab (PROJECT_REDIRECTED_HOME) phải bị đóng NGAY và xóa khỏi _ACTIVE_JOBS_BY_ACC!
+        fail_project_flag["redirect_err"] = True
+        sess_err = cgw.ChatGPTWebSession(project_id="J_BAD", acc_id="acc_1", cg_project_url="https://chatgpt.com/g/g-p-dead/project")
+        ok_err = sess_err.open_session_tab(force_new_chat=True, lock_thinking_medium=False)
+        assert ok_err is False
+        assert sess_err.tab_id is None
+        assert "J_BAD" not in cgw._ACTIVE_JOBS_BY_ACC["acc_1"].values()
+        assert [t["id"] for t in tabs_by_port[p1]] == ["t_a1", "t_a3"]
+        fail_project_flag["redirect_err"] = False
+
+        # 4) sweep_completed_and_idle_tabs_across_all_accounts: đóng tab thừa trên acc đang bận & TẮT HẲN Chrome rảnh (acc_2)
+        tabs_by_port[p1].append({"id": "t_zombie_guard", "type": "page", "url": "https://chatgpt.com/?studio_login_guard=1#studio_login_guard", "webSocketDebuggerUrl": f"ws://127.0.0.1:{p1}/t_zombie_guard"})
+        cgw._PENDING_PROJECTS_BY_ACC["acc_2"].clear()
+        sw_res = cgw.sweep_completed_and_idle_tabs_across_all_accounts()
+        assert sw_res["success"] is True
+        assert "t_zombie_guard" in closed_tab_ids
+        assert [t["id"] for t in tabs_by_port[p1]] == ["t_a1", "t_a3"]
+        assert new_cfg["acc_1"]["port"] in open_ports
+        assert new_cfg["acc_2"]["port"] not in open_ports and "acc_2" in closed_browsers
+
+        # 5) Manual login grace giữ acc_1 mở khi rảnh; hết grace -> Idle Watcher (0.6s) tự tắt luôn acc_1!
+        cgw._ACTIVE_JOBS_BY_ACC["acc_1"].clear()
+        cgw._PENDING_PROJECTS_BY_ACC["acc_1"].clear()
+        scp.mark_manual_login_opened("acc_1", ttl_sec=60.0)
+        time.sleep(0.8)
+        assert new_cfg["acc_1"]["port"] in open_ports
+        scp.clear_manual_login_grace("acc_1")
+        deadline_idle = time.time() + 3.0
+        while time.time() < deadline_idle and (new_cfg["acc_1"]["port"] in open_ports):
+            time.sleep(0.08)
+        assert new_cfg["acc_1"]["port"] not in open_ports, f"[{ch}] Idle Watcher phải tự tắt Chrome acc_1 sau timeout rảnh!"
+
+        # 6) Kiểm tra Gemini cũng đóng tab rảnh/lỗi ngay khi > 1 tab và đủ alias server
+        gem_closed = []
+        monkeypatch.setattr(gemw, "_cdp_get_tabs", lambda port, timeout=1.5: [
+            {"id": "gt1", "type": "page", "url": "https://gemini.google.com/app", "webSocketDebuggerUrl": "ws://g/1"},
+            {"id": "gt2", "type": "page", "url": "https://gemini.google.com/app", "webSocketDebuggerUrl": "ws://g/2"},
+        ])
+        if hasattr(gemw, "_close_cdp_tab"):
+            monkeypatch.setattr(gemw, "_close_cdp_tab", lambda p, tid: gem_closed.append(tid) or True)
+        if hasattr(gemw, "_cdp_close_tab"):
+            monkeypatch.setattr(gemw, "_cdp_close_tab", lambda p, tid: gem_closed.append(tid) or None)
+        gs = object.__new__(gemw.GeminiWebSession)
+        gs.acc_id = "gemini_1" if ch == "padre_mx" else "acc_1"
+        gs.project_id = "G_TEST"
+        gs.port = 9242 if ch == "padre_mx" else 9225
+        gs.tab_id = "gt2"
+        gs.ws_url = "ws://g/2"
+        gs.close_session_tab(keep_open=False)
+        assert "gt2" in gem_closed
+
+        assert callable(getattr(cgw, "cleanup_stale_tabs", None))
+        assert callable(getattr(gemw, "cleanup_stale_gemini_tabs", None))
+        if ch == "padre_mx":
+            assert callable(getattr(cgw, "set_all_chrome_visibility", None))
+            assert callable(getattr(gemw, "set_all_gemini_chrome_visibility", None))
+            assert callable(getattr(gemw, "ensure_chrome_debug_browser_open_gemini", None))
+    finally:
+        monkeypatch.delenv("STUDIO_ENABLE_IDLE_WATCHER_IN_TESTS", raising=False)
+        time.sleep(0.35)
+
+
+
 
 
 

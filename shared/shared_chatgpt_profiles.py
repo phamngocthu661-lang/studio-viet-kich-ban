@@ -9,7 +9,9 @@ thống nhất 5 cổng CDP [9222, 9223, 9224, 9228, 9229] tại D:\STUDIO_CHATG
 và đồng bộ danh sách tab đang bận giữa mọi tiến trình để không dọn nhầm tab của app kia.
 """
 
+import inspect
 import json
+import math
 import os
 import subprocess
 import threading
@@ -1298,6 +1300,179 @@ def check_channel_projects_health(
         "cleaned": clean_res,
         "message": msg,
     }
+
+
+IDLE_CHROME_CLOSE_SEC_DEFAULT = 30.0
+
+
+def get_idle_chrome_close_sec() -> float:
+    """Thời gian chờ (giây) trước khi tự tắt cửa sổ Chrome không sử dụng (mặc định 30s)."""
+    raw = (os.environ.get("STUDIO_IDLE_CHROME_CLOSE_SEC") or "").strip()
+    if raw:
+        try:
+            return max(0.15, float(raw))
+        except Exception:
+            pass
+    return IDLE_CHROME_CLOSE_SEC_DEFAULT
+
+
+def compute_needed_chrome_accounts(
+    job_count: Optional[int],
+    *,
+    tabs_per_account: int = 3,
+    preferred_acc_id: Optional[str] = None,
+    max_accounts: Optional[int] = None,
+) -> Optional[int]:
+    """
+    Tính số cửa sổ Chrome tối thiểu cần mở theo từng cụm `tabs_per_account` (mặc định 3 tab/Chrome):
+    - 1..3 bài -> tối đa 1 Chrome; 4..6 bài -> 2 Chrome...
+    - Nếu chỉ định `preferred_acc_id` -> tối đa 1 Chrome.
+    """
+    if str(preferred_acc_id or "").strip():
+        return 1
+    if max_accounts is not None:
+        return max(1, int(max_accounts))
+    if job_count is not None:
+        cap = max(1, int(tabs_per_account or 3))
+        n = max(1, int(job_count))
+        return max(1, math.ceil(n / cap))
+    return None
+
+
+def ordered_account_candidates(
+    acc_ids: Tuple[str, ...],
+    *,
+    preferred_acc_id: Optional[str] = None,
+    exclude_accs: Optional[Set[str]] = None,
+) -> List[str]:
+    """Trả về danh sách tài khoản theo thứ tự ưu tiên, loại trừ `exclude_accs`."""
+    excl = {str(x).strip() for x in (exclude_accs or set()) if str(x).strip()}
+    pref = str(preferred_acc_id or "").strip()
+    out: List[str] = []
+    if pref and pref in acc_ids and pref not in excl:
+        out.append(pref)
+    for aid in acc_ids:
+        if aid not in excl and aid not in out:
+            out.append(aid)
+    return out
+
+
+def call_ensure_chatgpt_accounts_for_jobs(
+    cgweb_mod: Any,
+    *,
+    needed_jobs: Optional[int] = None,
+    max_accounts: Optional[int] = None,
+    preferred_acc_id: Optional[str] = None,
+    exclude_accs: Optional[Set[str]] = None,
+    run_hidden: bool = False,
+) -> List[str]:
+    """Gọi `ensure_all_saved_chatgpt_accounts_open` theo đúng nhu cầu cụm tab, tương thích ngược mock cũ."""
+    fn = getattr(cgweb_mod, "ensure_all_saved_chatgpt_accounts_open", None)
+    if not callable(fn):
+        return []
+    kw: Dict[str, Any] = {"run_hidden": run_hidden}
+    extra = {
+        "needed_jobs": needed_jobs,
+        "max_accounts": max_accounts,
+        "preferred_acc_id": preferred_acc_id,
+        "exclude_accs": exclude_accs,
+    }
+    try:
+        sig = inspect.signature(fn)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        for k, v in extra.items():
+            if v is not None and (has_var_kw or k in sig.parameters):
+                kw[k] = v
+    except Exception:
+        pass
+    try:
+        return list(fn(**kw) or [])
+    except TypeError:
+        return list(fn(run_hidden=run_hidden) or [])
+
+
+def cleanup_inactive_tabs_for_port(
+    port: int,
+    tabs: List[Dict[str, Any]],
+    protected_ids: Set[str],
+    *,
+    cdp_eval_js_fn: Optional[Callable[..., Any]] = None,
+    close_tab_fn: Optional[Callable[[int, str], Any]] = None,
+    first_seen_map: Optional[Dict[str, float]] = None,
+    min_idle_sec_for_untracked: float = 0.0,
+    keep_one_if_idle: bool = True,
+) -> int:
+    """
+    Đóng ngay toàn bộ tab không nằm trong `protected_ids` (tab rảnh, tab lỗi, tab dư).
+    - Khi đã có ít nhất 1 tab đang chạy trong `protected_ids`: đóng 100% mọi tab khác (0 giữ tab chờ).
+    - Khi không có tab nào chạy (`protected_ids` rỗng): chỉ giữ tối đa 1 tab nếu `keep_one_if_idle=True`.
+    """
+    if not tabs:
+        if first_seen_map is not None:
+            first_seen_map.clear()
+        return 0
+
+    now = time.time()
+    existing_ids = {t.get("id") for t in tabs if t.get("id")}
+    if first_seen_map is not None:
+        for old_k in list(first_seen_map.keys()):
+            if old_k not in existing_ids:
+                first_seen_map.pop(old_k, None)
+
+    eff_protected = {tid for tid in protected_ids if tid and tid in existing_ids}
+    if not eff_protected and keep_one_if_idle:
+        preferred = next(
+            (
+                t.get("id")
+                for t in tabs
+                if t.get("id")
+                and (
+                    "chatgpt.com" in (t.get("url") or "")
+                    or "gemini.google.com" in (t.get("url") or "")
+                )
+                and not is_chatgpt_login_page_url(t.get("url") or "")
+            ),
+            None,
+        )
+        fallback_tid = preferred or next((t.get("id") for t in tabs if t.get("id")), None)
+        if fallback_tid:
+            eff_protected.add(fallback_tid)
+
+    closed_count = 0
+    for t in tabs:
+        tid = t.get("id")
+        if not tid or tid in eff_protected:
+            if tid and first_seen_map is not None:
+                first_seen_map.pop(tid, None)
+            continue
+        if min_idle_sec_for_untracked > 0.0 and first_seen_map is not None:
+            seen_ts = first_seen_map.get(tid)
+            if seen_ts is None:
+                first_seen_map[tid] = now
+                continue
+            if (now - seen_ts) < min_idle_sec_for_untracked:
+                continue
+        ws = t.get("webSocketDebuggerUrl")
+        if callable(cdp_eval_js_fn) and ws:
+            try:
+                cdp_eval_js_fn(
+                    ws,
+                    "window.onbeforeunload = null; true;",
+                    await_promise=False,
+                    timeout=0.6,
+                )
+            except Exception:
+                pass
+        if callable(close_tab_fn):
+            try:
+                close_tab_fn(int(port), str(tid))
+                closed_count += 1
+                if first_seen_map is not None:
+                    first_seen_map.pop(tid, None)
+            except Exception:
+                pass
+    return closed_count
+
 
 
 

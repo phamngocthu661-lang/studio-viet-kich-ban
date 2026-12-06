@@ -1273,9 +1273,20 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                         first_mx = not mx_slot_ctx["init_done"]
                         if not first_mx and not force and (now_in - float(mx_slot_ctx.get("last_ts") or 0.0)) < 3.5:
                             return int(mx_slot_ctx["limit"])
+                        pending_mx_now = max(1, len(ordered_ids))
+                        try:
+                            perf_pre = str(json.loads(self.config_file.read_text(encoding="utf-8-sig")).get("performance_mode", "full_100")).lower()
+                            if perf_pre == "work_70":
+                                pending_mx_now = min(pending_mx_now, tabs_per_acc)
+                        except Exception:
+                            pass
                         if first_mx and not preferred_acc_id:
                             try:
-                                cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                scp.call_ensure_chatgpt_accounts_for_jobs(
+                                    cgweb,
+                                    needed_jobs=pending_mx_now,
+                                    run_hidden=False,
+                                )
                             except Exception:
                                 pass
                         logged_n = 1
@@ -1292,7 +1303,12 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                             else:
                                 if first_mx and preferred_acc_id:
                                     try:
-                                        cgweb.ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                        scp.call_ensure_chatgpt_accounts_for_jobs(
+                                            cgweb,
+                                            needed_jobs=pending_mx_now,
+                                            preferred_acc_id=preferred_acc_id,
+                                            run_hidden=False,
+                                        )
                                     except Exception:
                                         pass
                                     try:
@@ -1478,6 +1494,18 @@ NHIỆM VỤ: Tạo bộ SEO YouTube đầy đủ bằng es-MX (Tiêu đề khó
                 log_error("SCRIPT", f"Batch ADAS lỗi: {exc}", exc=exc)
                 self._set_state(running=False, current_step="Lỗi", message=f"❌ Lỗi: {exc}", results=results)
             finally:
+                try:
+                    sweep_fn = getattr(cgweb, "sweep_completed_and_idle_tabs_across_all_accounts", None)
+                    if callable(sweep_fn):
+                        sweep_fn()
+                except Exception:
+                    pass
+                try:
+                    gem_sweep = getattr(gemweb, "sweep_all_gemini_idle_tabs", None)
+                    if callable(gem_sweep):
+                        gem_sweep()
+                except Exception:
+                    pass
                 try:
                     self._last_disk_sync_ts = 0.0
                     self._sync_projects_disk_state()

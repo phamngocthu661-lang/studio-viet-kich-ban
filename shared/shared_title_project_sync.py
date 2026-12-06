@@ -533,12 +533,17 @@ def find_next_logged_in_account(
         ]
         if logged_in_cands:
             return logged_in_cands[0], status_map
-        # Nếu Chrome đang đóng hết (browser_running=False) nhưng còn nick chưa bị logged_in=False do browser_open=True:
-        # thử gọi ensure_all_saved_chatgpt_accounts_open nếu có để đánh thức nick đã lưu trên đĩa
-        ensure_open_fn = getattr(cgweb_module, "ensure_all_saved_chatgpt_accounts_open", None)
-        if callable(ensure_open_fn):
+        # Nếu Chrome đang đóng hết: chỉ bật tối đa 1 nick dự phòng cho Title Engine (không mở hàng loạt Chrome)
+        if hasattr(cgweb_module, "ensure_all_saved_chatgpt_accounts_open"):
             try:
-                opened = list(ensure_open_fn(run_hidden=False) or [])
+                opened = list(
+                    scp.call_ensure_chatgpt_accounts_for_jobs(
+                        cgweb_module,
+                        max_accounts=1,
+                        run_hidden=False,
+                    )
+                    or []
+                )
                 for aid in candidates:
                     if aid in opened:
                         return aid, status_map

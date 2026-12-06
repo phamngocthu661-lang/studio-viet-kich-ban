@@ -836,15 +836,16 @@ class ClusterClassifierService:
         eff_core = max(20.0, min(95.0, float(core_lock_pct if core_lock_pct is not None else cfg.get("core_lock_pct", df.DEFAULT_CORE_LOCK_PCT))))
         return use_nine_router, eff_mode, eff_top_k, eff_batch, eff_core, cfg
 
-    def _ensure_ai_provider_ready(self, use_nine_router: bool) -> None:
+    def _ensure_ai_provider_ready(self, use_nine_router: bool, needed_jobs: int = 1) -> None:
         if use_nine_router:
             nr.validate_nine_router_ready(self.root_dir)
             return
-        from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
+        from shared import shared_chatgpt_profiles as scp
+        from . import chatgpt_web_client as _cgw_mod
 
-        if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+        if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=max(1, int(needed_jobs or 1)), run_hidden=False):
             time.sleep(5)
-            if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=max(1, int(needed_jobs or 1)), run_hidden=False):
                 raise RuntimeError(
                     "Chưa có cửa sổ Chrome ChatGPT Web nào đăng nhập sẵn. Hãy mở/đăng nhập 5 nick ChatGPT ở Tab 1 hoặc chuyển lại sang 9router."
                 )
@@ -1157,9 +1158,9 @@ class ClusterClassifierService:
         verbatim_hits: Dict[Tuple[str, str], float] = {}
 
         if not reclassify_only:
-            need_fp = force_rescore_all or any(not it["has_fingerprint"] for it in items)
-            if need_fp:
-                self._ensure_ai_provider_ready(use_nr)
+            todo_fp_cnt = sum(1 for it in items if force_rescore_all or not it["has_fingerprint"])
+            if todo_fp_cnt > 0:
+                self._ensure_ai_provider_ready(use_nr, needed_jobs=todo_fp_cnt)
             fps = self._ensure_fingerprints(items, force_rescore_all=force_rescore_all, use_nine_router=use_nr)
             missing_pairs = self._select_candidate_pairs(
                 items,
@@ -1181,7 +1182,7 @@ class ClusterClassifierService:
                     progress=30,
                 )
             if missing_pairs:
-                self._ensure_ai_provider_ready(use_nr)
+                self._ensure_ai_provider_ready(use_nr, needed_jobs=max(1, len(missing_pairs) // max(1, eff_batch)))
                 self._score_missing_pairs(
                     items,
                     fps,
@@ -1734,9 +1735,9 @@ Tiêu đề tham khảo: {title_ja}
         cache = self.load_outline_cache()
         prefilter_stats: Dict[str, Any] = {}
         if not reclassify_only:
-            need_any_fp = force_rescore_all or any(not it["has_fingerprint"] for it in items)
-            if need_any_fp:
-                self._ensure_ai_provider_ready(use_nr)
+            todo_ol_cnt = sum(1 for it in items if force_rescore_all or not it["has_fingerprint"])
+            if todo_ol_cnt > 0:
+                self._ensure_ai_provider_ready(use_nr, needed_jobs=todo_ol_cnt)
             fps = self._ensure_outline_and_ref_fingerprints(items, force_rescore_all=force_rescore_all, use_nine_router=use_nr)
             missing_pairs, prefilter_stats = df.select_candidate_pairs(
                 query_items=new_outlines,
@@ -1757,7 +1758,7 @@ Tiêu đề tham khảo: {title_ja}
                     progress=32,
                 )
             if missing_pairs:
-                self._ensure_ai_provider_ready(use_nr)
+                self._ensure_ai_provider_ready(use_nr, needed_jobs=max(1, len(missing_pairs) // max(1, eff_batch)))
                 self._score_missing_pairs(
                     items,
                     fps,

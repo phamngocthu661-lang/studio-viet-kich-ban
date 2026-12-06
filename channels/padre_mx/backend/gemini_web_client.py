@@ -32,6 +32,7 @@ import requests
 from websockets.sync.client import connect as ws_connect
 
 from .logger_service import log_info, log_warn
+from shared import shared_chatgpt_profiles as scp
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if ROOT_DIR.name.lower() == "app":
@@ -62,8 +63,9 @@ GEMINI_FALLBACK_STEP_MIN_CHARS = {
     "STEP_5_ROUND_2": 3000,
 }
 GEMINI_TAB_OPEN_COOLDOWN_SEC = 120  # 2 phút khi lỗi tải trang tạm thời
-GEMINI_IDLE_CLOSE_SEC = 45.0
+GEMINI_IDLE_CLOSE_SEC = 30.0
 GEMINI_MANUAL_LOGIN_GRACE_SEC = 300.0
+_GEMINI_UNTRACKED_FIRST_SEEN: Dict[int, Dict[str, float]] = {}
 
 
 def _is_temp_or_test_path(p: Path) -> bool:
@@ -1176,36 +1178,73 @@ def check_all_gemini_accounts_status(force_refresh: bool = False) -> Dict[str, A
 
 def _start_gemini_idle_browser_watcher() -> None:
     global _GEMINI_IDLE_WATCHER_STARTED
+    if ("pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("STUDIO_ENABLE_IDLE_WATCHER_IN_TESTS") != "1":
+        return
     if _GEMINI_IDLE_WATCHER_STARTED:
         return
     _GEMINI_IDLE_WATCHER_STARTED = True
 
     def _watcher():
+        global _GEMINI_IDLE_WATCHER_STARTED
         while True:
-            time.sleep(10.0)
+            if ("pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("STUDIO_ENABLE_IDLE_WATCHER_IN_TESTS") != "1":
+                _GEMINI_IDLE_WATCHER_STARTED = False
+                return
+            idle_limit = min(float(GEMINI_IDLE_CLOSE_SEC), scp.get_idle_chrome_close_sec())
+            time.sleep(min(5.0, max(0.2, idle_limit / 4.0)))
+            if ("pytest" in sys.modules or os.environ.get("PYTEST_CURRENT_TEST")) and os.environ.get("STUDIO_ENABLE_IDLE_WATCHER_IN_TESTS") != "1":
+                _GEMINI_IDLE_WATCHER_STARTED = False
+                return
             now = time.time()
             for aid in GEMINI_ACCOUNTS:
                 try:
                     cfg = GEMINI_ACCOUNTS_CONFIG[aid]
-                    tabs = _cdp_get_tabs(cfg["port"], timeout=1.0)
+                    port = cfg["port"]
+                    tabs = _cdp_get_tabs(port, timeout=1.0)
                     if tabs is None:
+                        _GEMINI_UNTRACKED_FIRST_SEEN.pop(port, None)
                         continue
                     with _GEMINI_STATE_LOCK:
-                        busy = bool(_GEMINI_ACTIVE_JOBS_BY_ACC.get(aid)) or bool(
-                            _GEMINI_PENDING_PROJECTS_BY_ACC.get(aid)
-                        )
+                        active_ids = set(_GEMINI_ACTIVE_JOBS_BY_ACC.get(aid, {}).keys())
+                        busy = bool(active_ids) or bool(_GEMINI_PENDING_PROJECTS_BY_ACC.get(aid))
                         last_act = float(_GEMINI_LAST_ACTIVITY_TS.get(aid, 0.0) or 0.0)
                         manual_ts = float(_GEMINI_MANUAL_OPEN_TS.get(aid, 0.0) or 0.0)
+                    first_seen = _GEMINI_UNTRACKED_FIRST_SEEN.setdefault(port, {})
                     if busy:
                         _GEMINI_LAST_ACTIVITY_TS[aid] = now
+                        if len(tabs) > max(1, len(active_ids)):
+                            scp.cleanup_inactive_tabs_for_port(
+                                port,
+                                tabs,
+                                active_ids,
+                                cdp_eval_js_fn=_cdp_eval_js,
+                                close_tab_fn=_cdp_close_tab,
+                                first_seen_map=first_seen,
+                                min_idle_sec_for_untracked=12.0,
+                                keep_one_if_idle=(not bool(active_ids)),
+                            )
                         continue
+                    if len(tabs) > 1:
+                        scp.cleanup_inactive_tabs_for_port(
+                            port,
+                            tabs,
+                            set(),
+                            cdp_eval_js_fn=_cdp_eval_js,
+                            close_tab_fn=_cdp_close_tab,
+                            first_seen_map=first_seen,
+                            min_idle_sec_for_untracked=8.0,
+                            keep_one_if_idle=True,
+                        )
                     # Nếu mở tay để đăng nhập: tự quét nhận email ngay khi user vừa login xong
                     if manual_ts > 0 and (now - manual_ts) < GEMINI_MANUAL_LOGIN_GRACE_SEC:
                         _inspect_gemini_account_login_state(aid)
                         continue
-                    if last_act > 0 and (now - last_act) >= GEMINI_IDLE_CLOSE_SEC:
+                    if last_act <= 0.0:
+                        _GEMINI_LAST_ACTIVITY_TS[aid] = now
+                        continue
+                    if (now - last_act) >= idle_limit:
                         _close_single_gemini_browser(
-                            aid, reason=f"Tự động tắt sau {int(GEMINI_IDLE_CLOSE_SEC)}s rảnh"
+                            aid, reason=f"Tự động tắt sau {int(round(idle_limit))}s rảnh"
                         )
                 except Exception:
                     pass
@@ -1271,7 +1310,7 @@ def ensure_gemini_debug_browser_open(
                 start_url,
             ]
             is_interactive_winsta0 = True
-            if os.name == "nt":
+            if os.name == "nt" and not os.environ.get("PYTEST_CURRENT_TEST") and "pytest" not in sys.modules:
                 try:
                     u32 = ctypes.windll.user32
                     h_winsta = u32.GetProcessWindowStation()
@@ -1358,28 +1397,46 @@ def ensure_gemini_debug_browser_open(
         }
 
 
-def sweep_all_gemini_idle_tabs() -> Dict[str, Any]:
+def sweep_all_gemini_idle_tabs(close_idle_browsers: bool = True) -> Dict[str, Any]:
     closed_tabs = 0
+    closed_browsers: List[str] = []
+    now = time.time()
     for aid in GEMINI_ACCOUNTS:
         cfg = GEMINI_ACCOUNTS_CONFIG[aid]
         port = cfg["port"]
-        tabs = _cdp_get_tabs(port, timeout=1.5) or []
-        if len(tabs) <= 1:
+        tabs = _cdp_get_tabs(port, timeout=1.5)
+        if not tabs:
             continue
         with _GEMINI_STATE_LOCK:
             busy_ids = set(_GEMINI_ACTIVE_JOBS_BY_ACC.get(aid, {}).keys())
-        kept = 0
-        for t in tabs:
-            tid = t.get("id")
-            if not tid or tid in busy_ids:
+            has_pending = bool(_GEMINI_PENDING_PROJECTS_BY_ACC.get(aid))
+            manual_ts = float(_GEMINI_MANUAL_OPEN_TS.get(aid, 0.0) or 0.0)
+        in_manual = bool(manual_ts > 0 and (now - manual_ts) < GEMINI_MANUAL_LOGIN_GRACE_SEC)
+        if close_idle_browsers and not busy_ids and not has_pending and not in_manual:
+            if _close_single_gemini_browser(aid, reason="Chrome Gemini không còn tab hoạt động"):
+                closed_browsers.append(aid)
                 continue
-            if kept < 1:
-                kept += 1
-                continue
-            _cdp_close_tab(port, tid)
-            closed_tabs += 1
+        closed_tabs += scp.cleanup_inactive_tabs_for_port(
+            port,
+            tabs,
+            busy_ids,
+            cdp_eval_js_fn=_cdp_eval_js,
+            close_tab_fn=_cdp_close_tab,
+            keep_one_if_idle=(not bool(busy_ids)),
+        )
     _GEMINI_STATUS_CACHE["ts"] = 0.0
-    return {"success": True, "ok": True, "provider": "gemini_web", "closed_tabs": closed_tabs}
+    return {
+        "success": True,
+        "ok": True,
+        "provider": "gemini_web",
+        "closed_tabs": closed_tabs,
+        "closed_browsers": closed_browsers,
+    }
+
+
+def cleanup_stale_gemini_tabs() -> Dict[str, Any]:
+    """Alias tương thích endpoint `/api/chrome/sweep-tabs`."""
+    return sweep_all_gemini_idle_tabs()
 
 
 def select_best_available_gemini_account(
@@ -1638,12 +1695,18 @@ class GeminiWebSession:
                 _GEMINI_PENDING_PROJECTS_BY_ACC.setdefault(self.acc_id, set()).discard(self.project_id)
                 _GEMINI_LAST_ACTIVITY_TS[self.acc_id] = time.time()
 
-        ready = self._wait_for_composer_ready(timeout_sec=24.0)
+        try:
+            ready = self._wait_for_composer_ready(timeout_sec=24.0)
+        except Exception:
+            self.close_session_tab(keep_open=False, is_error=True)
+            raise
         if not ready:
+            self.close_session_tab(keep_open=False, is_error=True)
             return False
         _install_gemini_tab_protection_js(self.ws_url, force=True)
         if lock_thinking_medium:
             self.ensure_thinking_effort_medium(target_effort=thinking_effort)
+        _GEMINI_LAST_ACTIVITY_TS[self.acc_id] = time.time()
         return True
 
     def _read_quota_banner(self) -> Tuple[str, int, str]:
@@ -1817,8 +1880,9 @@ class GeminiWebSession:
             self.ensure_thinking_effort_medium(target_effort=thinking_effort)
         return True
 
-    def close_session_tab(self, keep_open: bool = False) -> None:
+    def close_session_tab(self, keep_open: bool = False, is_error: bool = False) -> None:
         tid = self.tab_id
+        ws = self.ws_url
         with _GEMINI_STATE_LOCK:
             acc_jobs = _GEMINI_ACTIVE_JOBS_BY_ACC.get(self.acc_id, {})
             if tid and tid in acc_jobs:
@@ -1828,15 +1892,17 @@ class GeminiWebSession:
 
         if tid and not keep_open:
             tabs = _cdp_get_tabs(self.port, timeout=1.5) or []
-            if len(tabs) > MAX_THREADS_PER_GEMINI_ACCOUNT:
+            other_tabs = [t for t in tabs if t.get("id") and t.get("id") != tid]
+            if other_tabs:
                 _cdp_close_tab(self.port, tid)
-            elif self.ws_url:
+            elif ws:
                 try:
-                    _cdp_navigate(self.ws_url, GEMINI_GUARD_URL, timeout=2.0)
+                    _cdp_navigate(ws, "about:blank" if is_error else GEMINI_GUARD_URL, timeout=2.0)
                 except Exception:
                     pass
-        self.tab_id = None
-        self.ws_url = None
+        if not keep_open:
+            self.tab_id = None
+            self.ws_url = None
 
     def send_prompt_and_wait(
         self,
@@ -2658,3 +2724,25 @@ def normalize_gemini_acc_id(acc_id: str) -> str:
         if cand in GEMINI_ACCOUNTS_CONFIG:
             return cand
     return "gemini_1"
+
+
+set_all_gemini_chrome_visibility = set_gemini_window_visibility
+
+
+def ensure_chrome_debug_browser_open_gemini(
+    open_gemini_home: bool = True,
+    force_bring_to_front: bool = True,
+    run_hidden: bool = False,
+    acc_id: str = "gemini_1",
+    fast_if_already_open: bool = False,
+    manual_open: bool = True,
+) -> Dict[str, Any]:
+    """Alias cho API `/api/gemini/open-login` với `manual_open=True` mặc định để không tự tắt khi user đăng nhập."""
+    return ensure_gemini_debug_browser_open(
+        open_gemini_home=open_gemini_home,
+        force_bring_to_front=force_bring_to_front,
+        run_hidden=run_hidden,
+        acc_id=normalize_gemini_acc_id(acc_id),
+        fast_if_already_open=fast_if_already_open,
+        manual_open=manual_open,
+    )

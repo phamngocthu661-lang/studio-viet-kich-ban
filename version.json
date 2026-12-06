@@ -1,6 +1,6 @@
 {
-  "version": "V2.7.3-UNIFIED",
-  "build_number": 235,
+  "version": "V2.7.4-UNIFIED",
+  "build_number": 236,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 17:27",
-  "changelog": "Tu dong chuyen sang tao ChatGPT Project MOI TINH khi viet dan y/kich ban bi loi 2 lan lien tiep tren Project cu (ca Nhat Drama & PADRE MX, khong co mo lai Project cu, giu nguyen cac Part/Dan y da luu tren o cung de viet tiep); va triet de he thong cap nhat OTA (sua apply_install_plan dung _safe_copy_file/_safe_remove_file chong khoa file Windows, sua _schedule_app_restart kiem tra WMI & fallback DETACHED_PROCESS, sua ket nut Cap nhat UI shell.js, va chuan hoa tim Python/.venv/bo co -I trong Cap_Nhat_Nhanh.bat & Cap_Nhat_Ca_2_App.bat)."
+  "released_at": "2026-12-06 21:14",
+  "changelog": "Khong bat Chrome khong su dung (chi mo theo cum 3 tab can dung); dong NGAY tab ranh va tab loi khong de mo song song ton tai nguyen; va tu tat cua so Chrome ranh sau 30 giay khong su dung (ca ChatGPT & Gemini 2 kenh)."
 }

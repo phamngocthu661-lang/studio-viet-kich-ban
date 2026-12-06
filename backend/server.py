@@ -771,7 +771,10 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             c1 = ctx["cgweb"].cleanup_stale_tabs()
             c2 = ctx["gemweb"].cleanup_stale_gemini_tabs()
             return {"ok": True, "cleaned_chatgpt": c1, "cleaned_gemini": c2}
-        return ctx["cgweb"].sweep_completed_and_idle_tabs_across_all_accounts()
+        c1 = ctx["cgweb"].sweep_completed_and_idle_tabs_across_all_accounts()
+        gem_sweep = getattr(ctx["gemweb"], "sweep_all_gemini_idle_tabs", None)
+        c2 = gem_sweep() if callable(gem_sweep) else {"ok": True, "closed_tabs": 0}
+        return {**(c1 if isinstance(c1, dict) else {"ok": True}), "cleaned_gemini": c2}
 
     # --- Trạm Viết Kịch Bản & SEO ---
     @app.get("/api/adas/ideas")

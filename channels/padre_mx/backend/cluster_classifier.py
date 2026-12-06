@@ -803,15 +803,16 @@ class ClusterClassifierService:
             "outline_vs_script": self.build_outline_vs_script_comparison(),
         }
 
-    def _ensure_ai_provider_ready(self, use_nine_router: bool) -> None:
+    def _ensure_ai_provider_ready(self, use_nine_router: bool, needed_jobs: int = 1) -> None:
         if use_nine_router:
             nr.validate_nine_router_ready(self.root_dir)
             return
-        from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
+        from shared import shared_chatgpt_profiles as scp
+        from . import chatgpt_web_client as _cgw_mod
 
-        if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+        if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=max(1, int(needed_jobs or 1)), run_hidden=False):
             time.sleep(5)
-            if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=max(1, int(needed_jobs or 1)), run_hidden=False):
                 raise RuntimeError(
                     "Chưa có cửa sổ Chrome ChatGPT Web nào đăng nhập sẵn. Hãy mở/đăng nhập 5 nick ChatGPT ở Tab 1 hoặc chuyển lại sang 9router."
                 )
@@ -833,7 +834,7 @@ class ClusterClassifierService:
             else:
                 todo.append(it)
         if todo:
-            self._ensure_ai_provider_ready(use_nine_router)
+            self._ensure_ai_provider_ready(use_nine_router, needed_jobs=len(todo))
             workers = nr.load_nine_router_config(self.root_dir)["workers"] if use_nine_router else 5
             _, init_eng = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nine_router)
             self._set(message=f"{init_eng} đang rút trích dấu vân tay 10 trục + Xương sống cho {len(todo)} kịch bản...", progress=15)
@@ -873,7 +874,7 @@ class ClusterClassifierService:
     ) -> None:
         if not missing_pairs:
             return
-        self._ensure_ai_provider_ready(use_nine_router)
+        self._ensure_ai_provider_ready(use_nine_router, needed_jobs=max(1, len(missing_pairs) // max(2, int(batch_size or sd.PAIR_BATCH_SIZE))))
         cfg = nr.load_nine_router_config(self.root_dir)
         model_id = str(cfg.get("model") or "") if use_nine_router else "chatgpt_web"
         prov_lbl = "9router" if use_nine_router else "chatgpt_web"
@@ -1471,7 +1472,7 @@ Chỉ trả về JSON: {{"XƯƠNG_SỐNG": "...", {keys}}}
                 if force_rescore_all or not x.get("has_fingerprint") or not (Path(x["dir"]) / OUTLINE_FINGERPRINT_FILE).exists()
             ]
             if need_ol:
-                self._ensure_ai_provider_ready(use_nr)
+                self._ensure_ai_provider_ready(use_nr, needed_jobs=len(need_ol))
                 _, init_eng_ol = mr.format_active_engine_label(nr, self.root_dir, self.story_service, use_nr)
                 self._set(message=f"{init_eng_ol} đang đọc {len(need_ol)} Dàn Ý mới...", progress=25)
             for x in new_outlines:

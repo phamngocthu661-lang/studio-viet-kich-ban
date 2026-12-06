@@ -442,7 +442,15 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
 
     @app.post("/api/chrome/sweep-tabs")
     def api_chrome_sweep_tabs():
-        return sweep_completed_and_idle_tabs_across_all_accounts()
+        res = sweep_completed_and_idle_tabs_across_all_accounts()
+        try:
+            from .gemini_web_client import sweep_all_gemini_idle_tabs
+            gem_res = sweep_all_gemini_idle_tabs()
+        except Exception:
+            gem_res = {"ok": True, "closed_tabs": 0}
+        if isinstance(res, dict):
+            res["cleaned_gemini"] = gem_res
+        return res
 
     # --- Trạm Viết Kịch Bản & SEO ---
     @app.get("/api/adas/ideas")

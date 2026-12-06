@@ -4582,7 +4582,9 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         - Nếu tài khoản nào bị limit thì tạm dừng tài khoản đó 30 phút và chuyển sang nick khác tạo ngay.
         """
         # (Trước đây import nhầm tên CHATGPT_ACCOUNTS không tồn tại -> bước đổi nick tạo lại Thumbnail luôn bị lỗi ImportError)
-        from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open, ACCOUNTS_CONFIG as CHATGPT_ACCOUNTS
+        from . import chatgpt_web_client as _jp_cgw
+        ACCOUNTS_CONFIG = _jp_cgw.ACCOUNTS_CONFIG
+        CHATGPT_ACCOUNTS = ACCOUNTS_CONFIG
 
         proj_dir = self.projects_dir / ma_id
         proj_dir.mkdir(parents=True, exist_ok=True)
@@ -4615,7 +4617,12 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
 
         if open_accounts:
             try:
-                ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                scp.call_ensure_chatgpt_accounts_for_jobs(
+                    _jp_cgw,
+                    needed_jobs=1,
+                    preferred_acc_id=preferred_acc_id,
+                    run_hidden=False,
+                )
             except Exception:
                 pass
 
@@ -4776,10 +4783,14 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
         def _yield() -> bool:
             return bool(self.should_stop or (should_yield_cb is not None and should_yield_cb()))
 
-        # Tạo bù SONG SONG: mỗi nick ChatGPT rảnh nhận 1 mã (tối đa số nick đang không bị khóa)
+        # Tạo bù SONG SONG theo nhu cầu cụm 3 tab: chỉ bật đủ số Chrome cần dùng
         try:
-            from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
-            ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+            from . import chatgpt_web_client as _jp_cgw_th
+            scp.call_ensure_chatgpt_accounts_for_jobs(
+                _jp_cgw_th,
+                needed_jobs=max(1, len(missing_ids)),
+                run_hidden=False,
+            )
         except Exception:
             pass
         free_accs = [a for a in CHATGPT_ACC_IDS if not is_account_in_cooldown(a)[0]] or list(CHATGPT_ACC_IDS)
@@ -7085,8 +7096,11 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
             except Exception:
                 pass
             if session is not None:
-                # Nếu đã hoàn thành 100%, đóng hoặc tái chế Tab ngay để giải phóng RAM (Master Blueprint V6.0)
-                session.close_session_tab(keep_open=not locals().get("completed_ok", False))
+                # Luôn giải phóng và đóng ngay tab vừa xong hoặc tab lỗi (không giữ tab rảnh/lỗi chạy song song)
+                try:
+                    session.close_session_tab(keep_open=False, is_error=not locals().get("completed_ok", False))
+                except TypeError:
+                    session.close_session_tab(keep_open=False)
 
     def start_render_video_for_ideas_async(
         self,
@@ -7521,9 +7535,26 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             active_accs = logged_accs if logged_accs else ["acc_1"]
                             pool_size = max(1, len(active_accs)) * MAX_THREADS_PER_ACCOUNT
                     else:
+                        from . import chatgpt_web_client as _jp_cgw_loop
+                        with self.lock:
+                            _q_now = len(self._run_queue) + len(self._run_active_ids)
+                        pending_jobs_now = max(1, _q_now or len(added) or 1)
+                        try:
+                            cfg_p_pre = self.root_dir / "config.json"
+                            pm_pre = (os.environ.get("STUDIO_PERF_MODE") or "").strip().lower()
+                            if not pm_pre and cfg_p_pre.exists():
+                                pm_pre = str(json.loads(cfg_p_pre.read_text(encoding="utf-8")).get("performance_mode", "full_100")).strip().lower()
+                            if pm_pre == "work_70":
+                                pending_jobs_now = min(pending_jobs_now, MAX_THREADS_PER_ACCOUNT)
+                        except Exception:
+                            pass
                         if is_first_setup and not preferred_acc_id:
                             try:
-                                ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                scp.call_ensure_chatgpt_accounts_for_jobs(
+                                    _jp_cgw_loop,
+                                    needed_jobs=pending_jobs_now,
+                                    run_hidden=False,
+                                )
                             except Exception:
                                 pass
                         auto_close_flag = bool(is_first_setup)
@@ -7541,7 +7572,12 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                         else:
                             if is_first_setup and preferred_acc_id and not logged_accs:
                                 try:
-                                    ensure_all_saved_chatgpt_accounts_open(run_hidden=False)
+                                    scp.call_ensure_chatgpt_accounts_for_jobs(
+                                        _jp_cgw_loop,
+                                        needed_jobs=pending_jobs_now,
+                                        preferred_acc_id=preferred_acc_id,
+                                        run_hidden=False,
+                                    )
                                 except Exception:
                                     pass
                                 try:
@@ -8264,9 +8300,14 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
 
             def _final_sweep(ids: List[str]) -> bool:
                 """Trả về True nếu đã quét xong; False nếu dừng sớm tạo bù Thumbnail vì có kịch bản mới nạp vào."""
-                # Dọn dẹp tab Chrome để giải phóng RAM cho Voice & Render Video
+                # Dọn dẹp tab Chrome & tắt các Chrome rảnh không dùng để giải phóng RAM cho Voice & Render Video
                 try:
                     sweep_completed_and_idle_tabs_across_all_accounts()
+                except Exception:
+                    pass
+                try:
+                    from .gemini_web_client import sweep_all_gemini_idle_tabs
+                    sweep_all_gemini_idle_tabs()
                 except Exception:
                     pass
                 # QUÉT VÉT LẦN CUỐI ĐẢM BẢO MỌI KỊCH BẢN (CỦA MÃ BẬT RENDER) ĐÃ XONG ĐỀU ĐƯỢC RENDER MP4
@@ -8293,6 +8334,11 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                             should_yield_cb=lambda: bool(self._run_queue),
                         )
                         sweep_completed_and_idle_tabs_across_all_accounts()
+                        try:
+                            from .gemini_web_client import sweep_all_gemini_idle_tabs
+                            sweep_all_gemini_idle_tabs()
+                        except Exception:
+                            pass
                         if res_th.get("interrupted"):
                             return False
                     except Exception as e_ens_th:
@@ -8556,7 +8602,10 @@ YÊU CẦU VIẾT TIẾP NỐI PART {part_letter}:
                     message=f"[{ma_id}] ❌ Lỗi tạo Thumbnail: {str(e)}",
                 )
             finally:
-                session.close_session_tab(keep_open=not completed_ok)
+                try:
+                    session.close_session_tab(keep_open=False, is_error=not completed_ok)
+                except TypeError:
+                    session.close_session_tab(keep_open=False)
                 with self.lock:
                     self.is_running = False
 

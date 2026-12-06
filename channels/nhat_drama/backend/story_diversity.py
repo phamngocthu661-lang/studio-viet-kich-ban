@@ -751,12 +751,13 @@ class StoryDiversityService:
                 if require_nine_router:
                     nr.validate_nine_router_ready(self.root_dir)
                 if require_chatgpt:
-                    # Mở sẵn Chrome của mọi nick đã đăng nhập (giống lúc viết kịch bản) để chia việc cho các nick
-                    from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
+                    # Chỉ bật đủ số Chrome cần dùng (cụm 3 tab/Chrome) thay vì mở hàng loạt Chrome nhàn rỗi
+                    from shared import shared_chatgpt_profiles as scp
+                    from . import chatgpt_web_client as _cgw_mod
 
-                    if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+                    if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, max_accounts=1, run_hidden=False):
                         time.sleep(8)  # Chrome vừa mở có thể chưa tải xong trang -> kiểm tra lại đúng 1 lần
-                        if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+                        if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, max_accounts=1, run_hidden=False):
                             raise RuntimeError(
                                 "Chưa có nick ChatGPT nào đăng nhập. Hãy đăng nhập trên cửa sổ Chrome của từng nick rồi chạy lại "
                                 "(chưa cấp thẻ nào)."
@@ -1521,11 +1522,12 @@ Chỉ trả về JSON là mảng có đúng {len(others)} phần tử, "so" từ
             if is_card_idea(ideas.get(m)) and not (self.engine.projects_dir / m / CARD_CHECK_FILE).exists()
         ]
         if todo:
-            from .chatgpt_web_client import ensure_all_saved_chatgpt_accounts_open
+            from shared import shared_chatgpt_profiles as scp
+            from . import chatgpt_web_client as _cgw_mod
 
-            if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+            if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=len(todo), run_hidden=False):
                 time.sleep(8)
-                if not ensure_all_saved_chatgpt_accounts_open(run_hidden=False):
+                if not scp.call_ensure_chatgpt_accounts_for_jobs(_cgw_mod, needed_jobs=len(todo), run_hidden=False):
                     raise RuntimeError("Có kịch bản Thẻ truyện chưa chấm STEP 5 trên ChatGPT. Hãy mở Chrome đăng nhập nick ChatGPT hoặc chấm STEP 5 trước.")
             self._parallel([lambda m=m: _one(m) for m in todo])
 
