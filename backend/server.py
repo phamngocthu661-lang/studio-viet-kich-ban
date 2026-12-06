@@ -28,6 +28,7 @@ if str(ROOT_DIR_DEFAULT) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR_DEFAULT))
 
 from shared.shared_license import UnifiedLicenseManager, get_channel_metadata, normalize_channel_key
+from shared import shared_video_distribution as svd
 from shared.shared_ota import (
     apply_github_update as ota_apply_github_update,
     check_for_github_update as ota_check_for_github_update,
@@ -545,6 +546,39 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
         cg_project_id: Optional[str] = None
         archived: bool = True
         ma_id: Optional[str] = None
+
+    class DistChannelItemReq(BaseModel):
+        target_id: Optional[str] = None
+        name: str
+        output_dir: str = ""
+        active: bool = True
+        order: int = 1
+
+    class DistConfigReq(BaseModel):
+        channels: List[DistChannelItemReq]
+
+    class DistRunReq(BaseModel):
+        target_ids: Optional[List[str]] = None
+        source_mode: str = "all_classified"
+        group_ids: Optional[List[str]] = None
+        ma_ids: Optional[List[str]] = None
+        only_unassigned: bool = True
+        pick_strategy: str = "split_all"
+        limit_per_channel: int = 0
+        copy_to_folders: bool = True
+
+    class DistUnassignReq(BaseModel):
+        ma_ids: Optional[List[str]] = None
+        target_id: Optional[str] = None
+        delete_copied_files: bool = True
+
+    class DistBrowseReq(BaseModel):
+        initial_dir: Optional[str] = None
+        title: Optional[str] = None
+
+    class DistOpenDirReq(BaseModel):
+        target_id: Optional[str] = None
+        path: Optional[str] = None
 
     # ------------------------------ Studio & Unified License Routes ------------------------------
     @app.get("/")
@@ -1370,7 +1404,18 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
             ctx["sync_split"](ctx["cluster_service"].get_classify_output_dir(), ctx["adas_engine"].projects_dir)
         except Exception:
             pass
-        return ctx["cluster_service"].get_inventory_summary()
+        summary = dict(ctx["cluster_service"].get_inventory_summary())
+        try:
+            dist_ov = svd.get_distribution_overview(ctx)
+            summary["group_stats"] = dist_ov.get("group_stats") or svd.build_group_stats_summary(
+                ctx,
+                summary.get("latest_report"),
+                summary.get("latest_outline_report"),
+            )
+            summary["distribution"] = dist_ov
+        except Exception:
+            pass
+        return summary
 
     @app.post("/api/cluster/import-external")
     def api_cluster_import_external(req: ImportDirReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
@@ -1549,15 +1594,107 @@ def create_app(root_dir: Optional[Path] = None) -> FastAPI:
 
         if target.exists() and target.is_file():
             target = target.parent
-        allowed_roots = (ctx["base_dir"].resolve(), proj_root, cls_dir, batches_root)
+        dist_roots: List[Path] = []
+        try:
+            st_dist = svd.load_distribution_state(ctx)
+            for ch in st_dist.get("channels") or []:
+                dist_roots.append(svd.resolve_channel_output_dir(ctx, ch))
+        except Exception:
+            dist_roots = []
+        allowed_roots = (ctx["base_dir"].resolve(), proj_root, cls_dir, batches_root, *dist_roots)
         is_known = any(target == r or r in target.parents for r in allowed_roots)
         if not target.exists():
-            if is_known or kind in ("projects", "kho", "classify", "outline_split", "outline_sent", "sent", "batches"):
+            if is_known or kind in ("projects", "kho", "classify", "outline_split", "outline_sent", "sent", "batches", "distribution"):
                 target.mkdir(parents=True, exist_ok=True)
             else:
                 raise HTTPException(status_code=404, detail=f"Thư mục không tồn tại: {target}")
         _open_folder_on_desktop(target, helper_dir)
         return {"ok": True, "success": True, "path": str(target)}
+
+    # --- Bảng Thống Kê Nhóm & Phân Bổ Video Sang Nhiều Kênh ---
+    @app.get("/api/distribution/state")
+    def api_distribution_state(channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        return svd.get_distribution_overview(ctx)
+
+    @app.post("/api/distribution/config")
+    def api_distribution_config(req: DistConfigReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        payload = [item.model_dump() if hasattr(item, "model_dump") else item.dict() for item in req.channels]
+        svd.update_distribution_channels(ctx, payload)
+        return {"ok": True, "overview": svd.get_distribution_overview(ctx)}
+
+    @app.post("/api/distribution/browse-dir")
+    def api_distribution_browse_dir(req: DistBrowseReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        init_dir = (req.initial_dir or "").strip() or str(ctx["cluster_service"].get_classify_output_dir())
+        chosen = _pick_folder_dialog(req.title or "Chọn thư mục xuất kịch bản cho Kênh YouTube", init_dir)
+        if not chosen:
+            return {"cancelled": True, "path": ""}
+        return {"cancelled": False, "path": chosen}
+
+    @app.post("/api/distribution/preview")
+    def api_distribution_preview(req: DistRunReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        try:
+            return svd.plan_distribution(
+                ctx,
+                target_ids=req.target_ids,
+                source_mode=req.source_mode,
+                group_ids=req.group_ids,
+                ma_ids=req.ma_ids,
+                only_unassigned=req.only_unassigned,
+                pick_strategy=req.pick_strategy,
+                limit_per_channel=req.limit_per_channel,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/distribution/execute")
+    def api_distribution_execute(req: DistRunReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        _require_channel_license(ctx["channel_key"])
+        try:
+            return svd.execute_distribution(
+                ctx,
+                target_ids=req.target_ids,
+                source_mode=req.source_mode,
+                group_ids=req.group_ids,
+                ma_ids=req.ma_ids,
+                only_unassigned=req.only_unassigned,
+                pick_strategy=req.pick_strategy,
+                limit_per_channel=req.limit_per_channel,
+                copy_to_folders=req.copy_to_folders,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/distribution/unassign")
+    def api_distribution_unassign(req: DistUnassignReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        return svd.unassign_scripts(
+            ctx,
+            ma_ids=req.ma_ids,
+            target_id=req.target_id,
+            delete_copied_files=req.delete_copied_files,
+        )
+
+    @app.post("/api/distribution/open-dir")
+    def api_distribution_open_dir(req: DistOpenDirReq, channel: Optional[str] = None, x_studio_channel: Optional[str] = Header(None)):
+        ctx = _resolve_ctx(channel, x_studio_channel)
+        state = svd.load_distribution_state(ctx)
+        target: Optional[Path] = None
+        if req.target_id:
+            ch = next((c for c in state["channels"] if c["target_id"] == req.target_id), None)
+            if ch:
+                target = svd.resolve_channel_output_dir(ctx, ch)
+        if target is None and req.path:
+            target = Path(str(req.path).strip()).resolve()
+        if target is None:
+            target = (Path(ctx["cluster_service"].get_classify_output_dir()) / "PHAN_BO_KENH").resolve()
+        target.mkdir(parents=True, exist_ok=True)
+        _open_folder_on_desktop(target, helper_dir)
+        return {"ok": True, "path": str(target)}
 
     # --- V5.2 Stats & Logs ---
     @app.get("/api/v52/stats")

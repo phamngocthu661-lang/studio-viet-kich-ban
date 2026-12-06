@@ -104,6 +104,7 @@
     });
     const cnt = selectedIdeaIdsSet.size;
     if ($("ideas-sel-count")) $("ideas-sel-count").textContent = String(cnt);
+    if ($("ideas-sel-dist-count")) $("ideas-sel-dist-count").textContent = String(cnt);
     _syncMasterCheckbox($("chk-all-ideas"), document.querySelectorAll("#ideas-table-body .idea-chk"));
   }
 
@@ -197,11 +198,13 @@
     const cntPending = ideasCache.filter((it) => !it.has_script && it.approved_for_script !== true).length;
     const cntRunning = ideasCache.filter((it) => it.status === "RUNNING").length;
     const cntOutlineDone = ideasCache.filter((it) => !it.has_script && !!it.has_outline).length;
+    const cntScriptDone = ideasCache.filter((it) => !!it.has_script).length;
     const cntDispatched = ideasCache.filter((it) => !!it.has_script || it.approved_for_script === true).length;
     const cntAwait = ideasCache.filter((it) => !(it.has_script && it.has_seo) && !!it.has_outline && it.approved_for_script !== true).length;
     if ($("ideas-cnt-pending")) $("ideas-cnt-pending").textContent = cntPending;
     if ($("ideas-cnt-running")) $("ideas-cnt-running").textContent = cntRunning;
     if ($("ideas-cnt-outline-done")) $("ideas-cnt-outline-done").textContent = cntOutlineDone;
+    if ($("ideas-cnt-script-done")) $("ideas-cnt-script-done").textContent = cntScriptDone;
     if ($("ideas-cnt-dispatched")) $("ideas-cnt-dispatched").textContent = cntDispatched;
     if ($("ideas-cnt-await")) $("ideas-cnt-await").textContent = cntAwait;
     if ($("ideas-cnt-all")) $("ideas-cnt-all").textContent = ideasCache.length;
@@ -218,6 +221,7 @@
       const isDispatched = !!it.has_script || it.approved_for_script === true;
       if (filter === "running_now") return it.status === "RUNNING";
       if (filter === "outline_done") return !it.has_script && !!it.has_outline;
+      if (filter === "script_done") return !!it.has_script;
       if (filter === "queue_pending") return !isDispatched;
       if (filter === "dispatched") return isDispatched;
       if (filter === "done") return done;
@@ -270,6 +274,9 @@
         : (it.bound_gemini_acc_id
             ? `<span class="pill pill-green" title="Khóa 1-1 trên Gemini Nick ${escapeHtml(it.bound_gemini_acc_id)}">✨ ${escapeHtml(it.bound_gemini_label || it.bound_gemini_acc_id)}</span>`
             : "");
+      const distBadge = it.assigned_channel_name
+        ? `<span class="pill pill-blue" title="Đã phân bổ ${escapeHtml(it.assigned_group_label || "")} lúc ${escapeHtml(it.assigned_at || "")}">📺 ${escapeHtml(it.assigned_channel_name)}</span>`
+        : "";
       const approveBtnHtml = (!it.has_script && it.has_outline)
         ? (isApproved
             ? `<button class="btn btn-sm" data-unapprove="${mid}" type="button" title="Đưa về chờ kiểm tra">Hoàn</button>`
@@ -289,7 +296,7 @@
             <div ${stepCls}>${escapeHtml(it.current_step || "Chờ chạy")}</div>
           </td>
           <td>
-            <div class="row" style="gap:4px;">${runningBadge} ${outlineBadge} ${approvalBadge} ${kbBadge} ${seoBadge} ${cardBadge} ${projBadge}</div>
+            <div class="row" style="gap:4px;">${runningBadge} ${outlineBadge} ${approvalBadge} ${kbBadge} ${seoBadge} ${cardBadge} ${projBadge} ${distBadge}</div>
           </td>
           <td>
             <div class="row" style="gap:4px;">
@@ -410,6 +417,43 @@
       });
       updateIdeasSelUI();
       if (!picked) alert("Không có mã Dàn Ý Đạt nào đang chờ duyệt trong bộ lọc hiện tại.");
+    });
+  }
+  if ($("btn-select-done-scripts")) {
+    $("btn-select-done-scripts").addEventListener("click", () => {
+      const byMid = new Map(ideasCache.map((x) => [String(x.ma_id || ""), x]));
+      if ($("ideas-filter") && $("ideas-filter").value !== "script_done" && $("ideas-filter").value !== "all") {
+        setIdeasFilter("script_done");
+      }
+      let picked = 0;
+      document.querySelectorAll("#ideas-table-body .idea-chk").forEach((chk) => {
+        const mid = String(chk.value || "").trim();
+        const it = byMid.get(mid);
+        if (it && !!it.has_script) {
+          chk.checked = true;
+          selectedIdeaIdsSet.add(mid);
+          picked++;
+        }
+      });
+      updateIdeasSelUI();
+      if (!picked) alert("Chưa có kịch bản nào viết xong để tích chọn.");
+    });
+  }
+  if ($("btn-send-selected-to-dist")) {
+    $("btn-send-selected-to-dist").addEventListener("click", () => {
+      const doneIds = Array.from(selectedIdeaIdsSet).filter((mid) => {
+        const it = ideasCache.find((x) => x.ma_id === mid);
+        return it && !!it.has_script;
+      });
+      if (!doneIds.length) {
+        alert("Hãy tích chọn ít nhất 1 mã Đã Viết Xong Kịch Bản (hoặc bấm '☑️ Chọn KB Xong') trước!");
+        return;
+      }
+      const tabCls = document.querySelector('.tab-btn[data-tab="tab-cluster"]');
+      if (tabCls) tabCls.click();
+      setTimeout(() => {
+        if (window.StudioDistUI) window.StudioDistUI.preselectIdsFromTab1(doneIds);
+      }, 180);
     });
   }
   if ($("btn-approve-selected")) {
@@ -637,6 +681,9 @@
     document.querySelectorAll("[data-cfilter]").forEach((x) => {
       x.classList.toggle("btn-blue", x.dataset.cfilter === activeClusterFilter);
     });
+    if (window.StudioDistUI) {
+      window.StudioDistUI.setStatsTab(activeClusterFilter === "outline_report" || activeClusterFilter === "outlines_in_kho" ? "outline" : "script");
+    }
     renderClusterTable();
   }
 
@@ -872,6 +919,7 @@
       if (summaryParts.length) {
         $("st-last-summary").textContent = summaryParts.join(" | ");
       }
+      if (window.StudioDistUI) window.StudioDistUI.updateFromSummary(s);
       renderClusterTable();
     } catch (_) {}
   }
@@ -1154,7 +1202,9 @@
     }
 
     thead.innerHTML = `<tr><th>Nhóm / Folder Đầu Ra</th><th style="width:110px;">Tầng</th><th style="width:70px;">Số bài</th><th style="width:90px;">Trùng Max</th><th>Thành viên & Gợi ý chọn</th><th style="width:110px;">Thao tác</th></tr>`;
-    const groups = (rep.groups || []).filter((g) => activeClusterFilter === "all" || g.tier === activeClusterFilter);
+    const isGroupExact = String(activeClusterFilter || "").startsWith("group:");
+    const targetGid = isGroupExact ? activeClusterFilter.slice(6) : "";
+    const groups = (rep.groups || []).filter((g) => activeClusterFilter === "all" || (isGroupExact ? g.group_id === targetGid : g.tier === activeClusterFilter));
     if (!groups.length) {
       tbody.innerHTML = '<tr><td colspan="6" class="muted">Không có nhóm nào trong mục lọc này.</td></tr>';
       return;
@@ -2306,6 +2356,21 @@
   }
 
   // -------------------- Init --------------------
+  if (window.StudioDistUI) {
+    window.StudioDistUI.init({
+      groupHostId: "dist-group-stats-host",
+      distHostId: "dist-panel-host",
+      getSelectedTab1Ids: () => Array.from(selectedIdeaIdsSet),
+      onFilterGroup: (gid, _tier) => {
+        if (gid === "__SEED_CLEAN__") setActiveClusterFilter("01_HAT_GIONG_DOC_LAP");
+        else if (gid === "__MILD_OVERLAP__") setActiveClusterFilter("02_TRUNG_NHE");
+        else if (gid === "__UNCLASSIFIED__") setActiveClusterFilter("all");
+        else setActiveClusterFilter("group:" + gid);
+      },
+      onViewOutlineReport: () => setActiveClusterFilter("outline_report"),
+      onAfterDistributionChange: () => { refreshIdeas(); refreshClusterSummary(); },
+    });
+  }
   refreshAccounts();
   refreshIdeas();
   refreshCgProjects(true);

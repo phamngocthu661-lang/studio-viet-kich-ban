@@ -3116,3 +3116,289 @@ def test_three_parallel_tabs_three_projects_and_rebalance_both_channels(isolated
         time.sleep(0.1)
     assert eng_jp._run_worker_active is False
     assert len(jp_ol_urls) == 3, f"Nhật Drama only_outline chỉ mở {len(jp_ol_urls)} Project: {jp_ol_urls}"
+
+
+def test_group_stats_summary_and_cluster_aware_video_distribution(isolated_writer_env):
+    """Kiểm định V2.6.0: Bảng thống kê Cụm/Nhóm (Cụm 1..N, Hạt giống, Dàn ý) + Phân bổ video nhiều kênh + UI lọc KB xong."""
+    app, c, tmp_path = isolated_writer_env
+    from channels.nhat_drama.backend.cluster_classifier import _pair_key as jp_pair_key
+    from channels.padre_mx.backend.cluster_classifier import _pair_key as mx_pair_key
+    from shared.shared_license import generate_license_key, get_machine_hwids
+
+    hw = get_machine_hwids()
+    k_studio = generate_license_key("M01", hwid_input=hw["hwid"], key_prefix="STUDIO")["key"]
+    assert c.post("/api/license/activate", json={"license_key": k_studio}).status_code == 200
+
+    # 1) Kiểm tra frontend routes & DOM elements mới trên cả 2 kênh
+    r_shared = c.get("/static/shared_distribution_ui.js")
+    assert r_shared.status_code == 200 and "StudioDistUI" in r_shared.text
+    for ck in ("nhat_drama", "padre_mx"):
+        r_ui = c.get(f"/ui/{ck}/index.html")
+        assert r_ui.status_code == 200
+        assert "script_done" in r_ui.text
+        assert "ideas-cnt-script-done" in r_ui.text
+        assert "dist-group-stats-host" in r_ui.text
+        assert "dist-panel-host" in r_ui.text
+        assert "/static/shared_distribution_ui.js" in r_ui.text
+
+    # 2) Kênh nhat_drama: tạo 8 KB đã viết xong (2 hạt giống, Cụm 1 = 4 bài, Cụm 2 = 2 bài) + 1 mã mới chỉ xong DY
+    jp_ctx = app.state.contexts["nhat_drama"]
+    jp_cs = jp_ctx["cluster_service"]
+    jp_adas = jp_ctx["adas_engine"]
+
+    jp_scripts = {
+        "JP_S1": "老後の喫茶店で働く元職人の静かな再出発物語。 " * 120,
+        "JP_S2": "山奥の温泉旅館で出会った親子の和解ストーリー。 " * 120,
+        "JP_C1_1": "団地で暮らす定年退職後の夫と長男の財産トラブル第1話。 " * 120,
+        "JP_C1_2": "団地で暮らす定年退職後の夫と長男の財産トラブル第2話。 " * 120,
+        "JP_C1_3": "団地で暮らす定年退職後の夫と長男の財産トラブル第3話。 " * 120,
+        "JP_C1_4": "団地で暮らす定年退職後の夫と長男の財産トラブル第4話。 " * 120,
+        "JP_C2_1": "元大企業部長が町工場の顧問として復活する逆転劇A。 " * 120,
+        "JP_C2_2": "元大企業部長が町工場の顧問として復活する逆転劇B。 " * 120,
+    }
+    jp_shas = {}
+    jp_ideas = []
+    for mid, txt in jp_scripts.items():
+        pdir = jp_cs.projects_dir / mid
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / "script_clean.txt").write_text(txt, encoding="utf-8")
+        (pdir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").write_text(f"TITLE {mid}\nDESC", encoding="utf-8")
+        sha = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+        jp_shas[mid] = sha
+        (pdir / "dau_van_tay_noi_dung.json").write_text(
+            json.dumps({"sha256": sha, "noi_dung": {f"D{i}": mid for i in range(1, 11)}}),
+            encoding="utf-8",
+        )
+        info = {
+            "ma_id": mid,
+            "locked_title": f"タイトル {mid}",
+            "has_outline": True,
+            "has_script": True,
+            "has_seo": True,
+            "pure_char_count": len(txt.replace(" ", "")),
+        }
+        (pdir / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        jp_ideas.append(info)
+
+    # Thêm 1 mã chỉ mới xong Dàn ý (chưa có KB -> không được tính vào đã viết xong & không bị chia)
+    ol_only_dir = jp_cs.projects_dir / "JP_OL_ONLY"
+    ol_only_dir.mkdir(parents=True, exist_ok=True)
+    (ol_only_dir / "step3_architecture.txt").write_text("STORY BIBLE OUTLINE ONLY " * 40, encoding="utf-8")
+    ol_only_info = {
+        "ma_id": "JP_OL_ONLY",
+        "locked_title": "Chưa viết KB JP_OL_ONLY",
+        "has_outline": True,
+        "has_script": False,
+        "has_seo": False,
+    }
+    (ol_only_dir / "idea_info.json").write_text(json.dumps(ol_only_info, ensure_ascii=False), encoding="utf-8")
+    jp_ideas.append(ol_only_info)
+    jp_adas.save_ideas_list(jp_ideas)
+
+    c1_set = {"JP_C1_1", "JP_C1_2", "JP_C1_3", "JP_C1_4"}
+    c2_set = {"JP_C2_1", "JP_C2_2"}
+    jp_pairs = {}
+    all_jp_mids = sorted(jp_scripts.keys())
+    for i, a in enumerate(all_jp_mids):
+        for b in all_jp_mids[i + 1 :]:
+            if a in c1_set and b in c1_set:
+                pct = 68.0
+            elif a in c2_set and b in c2_set:
+                pct = 55.0
+            else:
+                pct = 9.0
+            jp_pairs[jp_pair_key(jp_shas[a], jp_shas[b])] = {"pct": pct, "provider": "9router"}
+    jp_cs.save_pair_cache(jp_pairs)
+    rep_jp = jp_cs.run_check_and_classify_sync(low_threshold=20.0, cluster_threshold=30.0, reclassify_only=True)
+    assert rep_jp["so_hat_giong_doc_lap"] == 2
+    assert rep_jp["so_cum_trung"] == 2
+
+    # Tạo thêm outline report giả lập để kiểm tra group_stats.outline_groups
+    jp_cs.outline_report_path.parent.mkdir(parents=True, exist_ok=True)
+    jp_cs.outline_report_path.write_text(
+        json.dumps(
+            {
+                "tong_dan_y_moi": 4,
+                "so_dan_y_dat": 1,
+                "so_dan_y_trung": 3,
+                "so_cum_trung": 1,
+                "clusters_summary": [
+                    {
+                        "cluster_name": "CUM_001",
+                        "count": 3,
+                        "members": ["OL_A", "OL_B", "OL_C"],
+                        "refs": [],
+                        "keep_id": "OL_A",
+                        "max_pct": 48.0,
+                        "anchor": "OL_A",
+                        "folder": str(tmp_path / "ol_cum1"),
+                        "overflow_deleted_count": 0,
+                    }
+                ],
+                "chi_tiet_bai": [
+                    {"ma_id": "OL_CLEAN", "outline_pass": True, "max_pct": 12.0},
+                    {"ma_id": "OL_A", "outline_pass": False, "max_pct": 48.0},
+                    {"ma_id": "OL_B", "outline_pass": False, "max_pct": 48.0},
+                    {"ma_id": "OL_C", "outline_pass": False, "max_pct": 45.0},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    h_jp = {"X-Studio-Channel": "nhat_drama"}
+    r_sum_jp = c.get("/api/cluster/summary", headers=h_jp)
+    assert r_sum_jp.status_code == 200
+    sum_jp = r_sum_jp.json()
+    gs_jp = sum_jp["group_stats"]
+    assert gs_jp["total_completed_scripts"] == 8
+    assert gs_jp["total_unassigned_scripts"] == 8
+    assert gs_jp["kpis"]["seed_count"] == 2
+    assert gs_jp["kpis"]["cluster_count"] == 2
+    assert gs_jp["kpis"]["cluster_scripts_count"] == 6
+    c1_row = next(r for r in gs_jp["script_groups"] if r["group_type"] == "cluster" and r["count"] == 4)
+    c2_row = next(r for r in gs_jp["script_groups"] if r["group_type"] == "cluster" and r["count"] == 2)
+    assert set(c1_row["members"]) == c1_set
+    assert set(c2_row["members"]) == c2_set
+    assert any(r["group_type"] == "outline_cluster" and r["count"] == 3 for r in gs_jp["outline_groups"])
+
+    # Cấu hình 2 kênh phân bổ JP
+    out_jp_a = tmp_path / "RENDER_JP_A"
+    out_jp_b = tmp_path / "RENDER_JP_B"
+    r_cfg = c.post(
+        "/api/distribution/config",
+        headers=h_jp,
+        json={
+            "channels": [
+                {"target_id": "jp_a", "name": "Kênh JP A", "output_dir": str(out_jp_a), "active": True, "order": 1},
+                {"target_id": "jp_b", "name": "Kênh JP B", "output_dir": str(out_jp_b), "active": True, "order": 2},
+            ]
+        },
+    )
+    assert r_cfg.status_code == 200 and len(r_cfg.json()["overview"]["channels"]) == 2
+
+    # Dry-run preview: 8 KB chia đều 2 kênh -> mỗi kênh nhận đúng 4 bài (2 bài Cụm 1, 1 bài Cụm 2, 1 bài Hạt giống)
+    r_prev = c.post(
+        "/api/distribution/preview",
+        headers=h_jp,
+        json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True},
+    )
+    assert r_prev.status_code == 200
+    prev_jp = r_prev.json()
+    assert prev_jp["planned_count"] == 8
+    assert all("JP_OL_ONLY" != x["ma_id"] for x in prev_jp["plan"])
+    for ch_s in prev_jp["by_channel"]:
+        assert ch_s["planned_count"] == 4
+        ch_plan = [x for x in prev_jp["plan"] if x["target_id"] == ch_s["target_id"]]
+        assert sum(1 for x in ch_plan if x["ma_id"] in c1_set) == 2
+        assert sum(1 for x in ch_plan if x["ma_id"] in c2_set) == 1
+
+    # Execute & kiểm tra file sạch + manifest + badge Tab 1 + chống chia trùng lần 2
+    r_exec = c.post(
+        "/api/distribution/execute",
+        headers=h_jp,
+        json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True, "copy_to_folders": True},
+    )
+    assert r_exec.status_code == 200
+    exec_jp = r_exec.json()
+    assert exec_jp["executed_count"] == 8 and exec_jp["copied_count"] == 8
+    assert (out_jp_a / "_DANH_SACH_PHAN_BO.csv").is_file()
+    assert (out_jp_b / "_DANH_SACH_PHAN_BO.txt").is_file()
+    for ch_dir in (out_jp_a, out_jp_b):
+        sub_dirs = [d for d in ch_dir.iterdir() if d.is_dir()]
+        assert len(sub_dirs) == 4
+        for sd in sub_dirs:
+            assert (sd / "script_clean.txt").is_file()
+            assert (sd / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").is_file()
+            assert (sd / "idea_info.json").is_file()
+
+    ideas_resp_jp = c.get("/api/adas/ideas", headers=h_jp).json()["ideas"]
+    assigned_names = {it["ma_id"]: it.get("assigned_channel_name") for it in ideas_resp_jp if it["ma_id"] != "JP_OL_ONLY"}
+    assert all(v in ("Kênh JP A", "Kênh JP B") for v in assigned_names.values())
+
+    r_prev_again = c.post(
+        "/api/distribution/preview",
+        headers=h_jp,
+        json={"source_mode": "all_classified", "pick_strategy": "split_all", "only_unassigned": True},
+    )
+    assert r_prev_again.json()["planned_count"] == 0
+    assert r_prev_again.json()["skipped_assigned_count"] == 8
+
+    # Gỡ phân bổ Kênh JP A: xóa sạch bundle đã copy, giữ nguyên kho gốc & bỏ badge trên Tab 1
+    r_unassign = c.post(
+        "/api/distribution/unassign",
+        headers=h_jp,
+        json={"target_id": "jp_a", "delete_copied_files": True},
+    )
+    assert r_unassign.status_code == 200 and r_unassign.json()["removed_count"] == 4
+    assert len([d for d in out_jp_a.iterdir() if d.is_dir()]) == 0
+    assert (jp_cs.projects_dir / "JP_C1_1" / "script_clean.txt").is_file()
+
+    # 3) Kênh padre_mx: kiểm tra cô lập dữ liệu & phân bổ theo mã chọn + copy THUMBNAIL-NENXANH.png
+    h_mx = {"X-Studio-Channel": "padre_mx"}
+    r_state_mx = c.get("/api/distribution/state", headers=h_mx)
+    assert r_state_mx.status_code == 200
+    assert r_state_mx.json()["assignments_count"] == 0  # Không dính JP
+
+    mx_ctx = app.state.contexts["padre_mx"]
+    mx_cs = mx_ctx["cluster_service"]
+    mx_adas = mx_ctx["adas_engine"]
+    mx_shas = {}
+    mx_ideas = []
+    for mid in ("MX01", "MX02", "MX03"):
+        pdir = mx_cs.projects_dir / mid
+        pdir.mkdir(parents=True, exist_ok=True)
+        txt = f"Historia mexicana en Jalisco sobre un padre anciano llamado Don Mateo {mid}. " * 110
+        (pdir / "script_clean.txt").write_text(txt, encoding="utf-8")
+        (pdir / "00_TIEU_DE_VA_SEO_YOUTUBE.txt").write_text(f"TITULO {mid}\nSEO", encoding="utf-8")
+        (pdir / "THUMBNAIL-NENXANH.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNG" + mid.encode("ascii"))
+        sha = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+        mx_shas[mid] = sha
+        (pdir / "dau_van_tay_noi_dung.json").write_text(
+            json.dumps({"sha256": sha, "noi_dung": {f"D{i}": mid for i in range(1, 11)}}),
+            encoding="utf-8",
+        )
+        info = {
+            "ma_id": mid,
+            "locked_title": f"Titulo {mid}",
+            "has_outline": True,
+            "has_script": True,
+            "has_seo": True,
+            "has_green": True,
+        }
+        (pdir / "idea_info.json").write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        mx_ideas.append(info)
+    mx_adas.save_ideas_list(mx_ideas)
+
+    mx_pairs = {}
+    for i, a in enumerate(("MX01", "MX02", "MX03")):
+        for b in ("MX01", "MX02", "MX03")[i + 1 :]:
+            mx_pairs[mx_pair_key(mx_shas[a], mx_shas[b])] = {"pct": 64.0, "provider": "9router"}
+    mx_cs.save_pair_cache(mx_pairs)
+    mx_cs.run_check_and_classify_sync(low_threshold=20.0, cluster_threshold=35.0, reclassify_only=True)
+
+    mx_out_dirs = [tmp_path / f"MX_CH_{i}" for i in (1, 2, 3)]
+    c.post(
+        "/api/distribution/config",
+        headers=h_mx,
+        json={
+            "channels": [
+                {"target_id": f"mx_{i}", "name": f"Canal MX {i}", "output_dir": str(mx_out_dirs[i - 1]), "active": True, "order": i}
+                for i in (1, 2, 3)
+            ]
+        },
+    )
+    r_mx_exec = c.post(
+        "/api/distribution/execute",
+        headers=h_mx,
+        json={"source_mode": "selected_ids", "ma_ids": ["MX01", "MX02", "MX03"], "pick_strategy": "split_all", "copy_to_folders": True},
+    )
+    assert r_mx_exec.status_code == 200
+    assert r_mx_exec.json()["executed_count"] == 3
+    for d in mx_out_dirs:
+        subdirs = [x for x in d.iterdir() if x.is_dir()]
+        assert len(subdirs) == 1
+        assert (subdirs[0] / "THUMBNAIL-NENXANH.png").is_file()
+        assert (subdirs[0] / "script_clean.txt").is_file()
+

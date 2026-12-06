@@ -268,3 +268,19 @@
   - Gộp `get_shared_active_tabs_for_port` vào `busy_tabs` và bổ sung `Target.createTarget` qua CDP WebSocket để tạo Tab mới giữ nguyên `#studio_login_guard` trước fallback `/json/new` `PUT`/`GET`; đồng thời truyền `preferred_acc_id` khi bấm đẩy & chạy từ Tab 3 PADRE MX.
 - **Cô lập Test 100% & Mở rộng Kiểm định ([`tests/test_unified_writer.py`](file:///D:/STUDIO_VIET_KICH_BAN/tests/test_unified_writer.py)):**
   - Cô lập `cg_project_manager.config_file` & `registry_file` vào `tmp_path` trong `isolated_writer_env` và xác nhận `Barrier(3)` cho cả `only_outline=False` lẫn `only_outline=True`, 0 bản ghi trùng Project, đủ 3 `tab_slot` `{0, 1, 2}` ở cả 2 kênh (`23 passed` trong `46.33s`).
+
+
+## Cập nhật V2.6.0-UNIFIED — 06/12/2026 (Build #230): Bộ Lọc Kịch Bản Đã Viết Xong, Bảng Thống Kê Cụm & Phân Bổ Video Sang Nhiều Kênh (Nhật Drama + PADRE MX)
+- **Bộ lọc nhanh Kịch Bản Đã Viết Xong & Thao tác hàng loạt ở Tab 1 ([`frontend/ui/nhat_drama/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/index.html), [`frontend/ui/nhat_drama/app.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/nhat_drama/app.js), [`frontend/ui/padre_mx/index.html`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/index.html), [`frontend/ui/padre_mx/app.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/ui/padre_mx/app.js)):**
+  - Thêm nút lọc nhanh **`✅ Đã Viết Xong KB (N)`** kèm bộ đếm trực tiếp và option `script_done` (`!!it.has_script`) trong `#ideas-pool-bar` + `#ideas-filter` của cả **Nhật Drama** và **PADRE MX**.
+  - Thêm nút **`☑️ Chọn KB Xong`**, nút **`📺 Phân Bổ Video (N)`** chuyển thẳng các mã KB đã tích sang Tab 2, và hiển thị badge **`📺 <Tên Kênh>`** ngay trên từng dòng bài ở Tab 1 sau khi phân bổ.
+- **Engine Thống Kê Cụm & Phân Bổ Video Đa Kênh ([`shared/shared_video_distribution.py`](file:///D:/STUDIO_VIET_KICH_BAN/shared/shared_video_distribution.py)):**
+  - **`build_group_stats_summary()`**: Tạo bảng thống kê số lượng kịch bản theo từng nhóm (`🟢 Hạt Giống Độc Lập`, `🟡 Trùng Nhẹ`, `🔴 Cụm 1..N (CUM_001..)` kèm số bài đã/chưa phân bổ từng kênh) cho **CẢ Check Kho Kịch Bản (`latest_report`) lẫn Check Trùng Dàn Ý (`latest_outline_report`)**.
+  - **`plan_distribution()` & `execute_distribution()`**: Chia đều từng Cụm sang các kênh đích (`Kênh 1, Kênh 2, Kênh 3...` hoặc thư mục Render tùy chỉnh) theo thuật toán Balanced Round-Robin xen kẽ cụm để tránh trùng chủ đề trên cùng 1 kênh; hỗ trợ xem trước (`preview`), giữ/bỏ qua bài đã chia (`only_unassigned`), copy bộ file sạch (`script_clean.txt`, `00_TIEU_DE_VA_SEO_YOUTUBE.txt`, `THUMBNAIL-NENXANH.png`, `idea_info.json`, `_DANH_SACH_PHAN_BO.csv/.txt`) và gỡ phân bổ (`unassign_scripts`) giữ nguyên kho gốc.
+- **Backend API & Shared UI Component ([`backend/server.py`](file:///D:/STUDIO_VIET_KICH_BAN/backend/server.py), [`frontend/shared_distribution_ui.js`](file:///D:/STUDIO_VIET_KICH_BAN/frontend/shared_distribution_ui.js)):**
+  - Mở rộng `GET /api/cluster/summary` (trả thêm `group_stats` và `distribution` tương thích ngược 100%) và bổ sung bộ endpoint `/api/distribution/{state,config,browse-dir,preview,execute,unassign,open-dir}` bảo vệ qua middleware bản quyền từng kênh.
+  - Tạo widget dùng chung `StudioDistUI` (`/static/shared_distribution_ui.js`) gắn đồng bộ vào Tab 2 của cả 2 kênh (hỗ trợ lọc thẳng từng Cụm, mở folder, xem trước, thêm/sửa/xóa kênh, chọn folder Render và gỡ phân bổ).
+- **Kiểm định & Test sau nâng cấp:**
+  - `node --check` 3 file JS (`shared_distribution_ui.js`, `ui/nhat_drama/app.js`, `ui/padre_mx/app.js`) + `python -m compileall -q`: **PASS**.
+  - `code_ontology_guard.py verify`: **PASS** (`80/80` file Python, 0 đứt gãy import, 100% tương thích ngược Baseline).
+  - `pytest tests/test_unified_writer.py -v`: **`24 passed`** (`39.38s` trên Python `3.11.9`, bao gồm `test_group_stats_summary_and_cluster_aware_video_distribution`).

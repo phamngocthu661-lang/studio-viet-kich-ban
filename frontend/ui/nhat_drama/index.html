@@ -309,13 +309,16 @@
                 <option value="queue_pending" selected>Chưa đưa đi viết KB (Mặc định)</option>
                 <option value="running_now">⏳ Đang viết / Xếp hàng</option>
                 <option value="outline_done">🧩 Đã xong Dàn Ý</option>
+                <option value="script_done">✅ Đã viết xong KB</option>
                 <option value="dispatched">Đã đưa đi / Đã viết KB (Giữ check trùng)</option>
                 <option value="awaiting_approval">Chờ bạn duyệt DY</option>
                 <option value="pending">Tất cả chưa viết xong</option>
-                <option value="done">Đã xong KB + SEO</option>
+                <option value="done">Đã xong trọn bộ (KB + SEO)</option>
                 <option value="all">Tất cả kho</option>
               </select>
               <button class="btn btn-sm" id="btn-select-clean-ideas" type="button" title="Tích chọn nhanh tất cả mã Dàn ý Đạt (<=30%) đang hiển thị">☑️ Chọn DY Đạt</button>
+              <button class="btn btn-sm" id="btn-select-done-scripts" type="button" title="Tích chọn tất cả mã Đã Viết Xong Kịch Bản đang hiển thị">☑️ Chọn KB Xong</button>
+              <button class="btn btn-sm btn-primary" id="btn-send-selected-to-dist" type="button" title="Mở Tab 2 Phân Bổ Video sang nhiều Kênh với các mã KB đang tích">📺 Phân Bổ Video (<span id="ideas-sel-dist-count">0</span>)</button>
               <button class="btn btn-sm btn-blue" id="btn-approve-selected" type="button" title="Duyệt viết Kịch bản cho các mã ID đã tích chọn">✅ Duyệt Đã Chọn (<span id="ideas-sel-count">0</span>)</button>
               <button class="btn btn-sm" id="btn-unapprove-selected" type="button" title="Hoàn về chờ kiểm tra cho các mã ID đã tích chọn">↩️ Hoàn Duyệt</button>
               <button class="btn btn-sm btn-primary" id="btn-approve-all-clean" type="button" title="Đánh dấu đã kiểm tra cho tất cả mã có Dàn ý ĐẠT đang chờ duyệt">✅ Duyệt Tất Cả DY Đạt</button>
@@ -327,6 +330,7 @@
             <button class="btn btn-sm btn-blue" data-ideas-pool="queue_pending" type="button">📝 Chưa Đưa Đi KB (<span id="ideas-cnt-pending">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="running_now" type="button">⏳ Đang Chạy (<span id="ideas-cnt-running">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="outline_done" type="button">🧩 Đã Xong DY (<span id="ideas-cnt-outline-done">0</span>)</button>
+            <button class="btn btn-sm" data-ideas-pool="script_done" type="button">✅ Đã Viết Xong KB (<span id="ideas-cnt-script-done">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="dispatched" type="button">🎬 Đã Đưa Đi / Đã Viết KB (<span id="ideas-cnt-dispatched">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="awaiting_approval" type="button">👀 Chờ Duyệt DY (<span id="ideas-cnt-await">0</span>)</button>
             <button class="btn btn-sm" data-ideas-pool="all" type="button">📚 Tất Cả (<span id="ideas-cnt-all">0</span>)</button>
@@ -497,6 +501,9 @@
         </div>
       </div>
 
+      <!-- Bảng thống kê nhóm/cụm & Phân bổ kênh -->
+      <div id="dist-group-stats-host"></div>
+
       <!-- Bảng kết quả Nhóm & Cụm -->
       <div class="card">
         <div class="card-title">
@@ -542,6 +549,8 @@
           </table>
         </div>
       </div>
+
+      <div id="dist-panel-host"></div>
     </section>
 
     <!-- TAB 3: TÌM KIẾM & TẠO TIÊU ĐỀ (CHATGPT PROJECT RIÊNG >= 90Đ + KHO + CHECK TRÙNG 4 TẦNG) -->
@@ -753,6 +762,8 @@
           </table>
         </div>
       </div>
+
+      <div id="dist-panel-host"></div>
     </section>
 
     <!-- LOGS -->
@@ -790,6 +801,7 @@
   </div>
 
   <script src="/static/channel_bridge.js" data-channel="nhat_drama"></script>
+  <script src="/static/shared_distribution_ui.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

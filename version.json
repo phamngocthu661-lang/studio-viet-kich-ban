@@ -1,6 +1,6 @@
 {
-  "version": "V2.5.2-UNIFIED",
-  "build_number": 229,
+  "version": "V2.6.0-UNIFIED",
+  "build_number": 230,
   "app": "STUDIO_VIET_KICH_BAN",
   "channels": [
     "nhat_drama",
@@ -8,6 +8,6 @@
   ],
   "repo": "phamngocthu661-lang/studio-viet-kich-ban",
   "branch": "main",
-  "released_at": "2026-12-06 04:13",
-  "changelog": "Va triet de cac loi con sot khien ChatGPT Web de tut ve 1 Tab: cho phep rebalance sang Tab 2/Tab 3 ca khi Viet Dan Y (only_outline=True) va Viet Lai; sua loi ghi trung 2 ban ghi Project trong registry PADRE MX; bo loi goi dup _acquire_acc_tab_slot gay ro slot & de tab_slot=1 o Nhat Drama; bo sung CDP Target.createTarget mo tab giu nguyen #studio_login_guard va co lap 100% test khoi du lieu that"
+  "released_at": "2026-12-06 11:59",
+  "changelog": "Bo sung bo loc nhanh Da Viet Xong KB (N) tren Tab 1 ca 2 kenh; Bang Thong Ke Nhom/Cum sau phan loai (Cum 1..N so KB, Hat Giong, Trung Nhe & Cum Dan Y) tren Tab 2; va he thong Phan Bo Kich Ban/Video sang nhieu kenh YouTube chia deu tung Cum chong trung chu de, xem truoc ke hoach va xuat bo file sach chuan Render"
 }

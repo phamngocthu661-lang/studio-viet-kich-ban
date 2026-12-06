@@ -230,6 +230,7 @@
               <option value="all">Tất cả</option>
               <option value="running_now">⏳ Đang chạy / Viết DY</option>
               <option value="outline_ready">🧩 Đã xong Dàn ý</option>
+              <option value="script_done">✅ Đã viết xong KB</option>
               <option value="queue_pending">Chờ duyệt / Chờ viết</option>
               <option value="approved">Đã duyệt Dàn ý</option>
               <option value="done">Đã xong (5 nhóm file)</option>
@@ -237,12 +238,21 @@
           </div>
           <div class="row">
             <button id="btn-select-clean-ideas" type="button" title="Tích chọn nhanh tất cả mã Dàn ý Đạt đang hiển thị">☑️ Chọn DY Đạt</button>
+            <button id="btn-select-done-scripts" type="button" title="Tích chọn nhanh tất cả mã Đã Viết Xong Kịch Bản đang hiển thị">☑️ Chọn KB Xong</button>
+            <button class="btn-green" id="btn-send-selected-to-dist" type="button" title="Chuyển sang Tab 2 để phân bổ các mã KB đã tích sang nhiều Kênh">📺 Phân Bổ Video (<span id="ideas-sel-dist-count">0</span>)</button>
             <button class="btn-amber" id="btn-run-outlines">📝 Chỉ Viết Dàn Ý (Các mã đã chọn)</button>
             <button class="btn-purple" id="btn-approve-selected">✅ Duyệt Dàn Ý Đã Chọn (<span id="ideas-sel-count">0</span>)</button>
             <button id="btn-unapprove-selected" type="button" title="Đưa các mã đã chọn về chờ duyệt">↩️ Hoàn Duyệt</button>
             <button class="btn-green" id="btn-run-clean">🚀 Viết KB + SEO + Nền Xanh (Đã duyệt)</button>
             <button class="btn-red" id="btn-stop-adas">⏹ Dừng</button>
           </div>
+        </div>
+        <div class="row" id="ideas-pool-bar" style="gap:6px; margin:8px 0 6px;">
+          <button class="btn-blue" data-ideas-pool="all" type="button">📚 Tất Cả (<span id="ideas-cnt-all">0</span>)</button>
+          <button data-ideas-pool="queue_pending" type="button">📝 Chờ Viết (<span id="ideas-cnt-pending">0</span>)</button>
+          <button data-ideas-pool="running_now" type="button">⏳ Đang Chạy (<span id="ideas-cnt-running">0</span>)</button>
+          <button data-ideas-pool="outline_ready" type="button">🧩 Đã Xong DY (<span id="ideas-cnt-outline-done">0</span>)</button>
+          <button data-ideas-pool="script_done" type="button">✅ Đã Viết Xong KB (<span id="ideas-cnt-script-done">0</span>)</button>
         </div>
         <div class="progress-wrap"><div class="progress-bar" id="adas-progress"></div></div>
         <div id="adas-status-msg" style="color:var(--muted); margin-bottom:6px;">Sẵn sàng.</div>
@@ -413,6 +423,9 @@
         <div class="progress-wrap"><div class="progress-bar" id="cls-progress"></div></div>
       </div>
 
+      <!-- BẢNG THỐNG KÊ NHÓM / CỤM -->
+      <div id="dist-group-stats-host"></div>
+
       <!-- 3 KHUNG PHÂN LOẠI TRỰC QUAN + BẢNG KẾT QUẢ -->
       <div class="card">
         <div class="row" style="justify-content:space-between; margin-bottom:6px;">
@@ -483,6 +496,8 @@
           </table>
         </div>
       </div>
+
+      <div id="dist-panel-host"></div>
     </section>
 
     <!-- TAB 3 -->
@@ -598,6 +613,7 @@
   </div>
 
   <script src="/static/channel_bridge.js" data-channel="padre_mx"></script>
+  <script src="/static/shared_distribution_ui.js"></script>
   <script src="/ui/padre_mx/app.js"></script>
 </body>
 </html>

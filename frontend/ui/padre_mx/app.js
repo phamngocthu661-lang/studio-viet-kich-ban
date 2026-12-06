@@ -112,7 +112,9 @@
     Array.from(selectedIdeaIdsSet).forEach((id) => {
       if (!validIds.has(id)) selectedIdeaIdsSet.delete(id);
     });
-    if ($("ideas-sel-count")) $("ideas-sel-count").textContent = String(selectedIdeaIdsSet.size);
+    const selSz = selectedIdeaIdsSet.size;
+    if ($("ideas-sel-count")) $("ideas-sel-count").textContent = String(selSz);
+    if ($("ideas-sel-dist-count")) $("ideas-sel-dist-count").textContent = String(selSz);
     _syncMasterCheckboxMX($("chk-all-ideas"), document.querySelectorAll("#ideas-tbody .idea-chk"));
   }
 
@@ -195,10 +197,28 @@
     banner.classList.add("hidden");
   }
 
+  function setIdeasFilterMX(val) {
+    if ($("ideas-filter")) $("ideas-filter").value = val;
+    document.querySelectorAll("#ideas-pool-bar [data-ideas-pool]").forEach((b) => {
+      b.classList.toggle("btn-blue", b.dataset.ideasPool === val);
+    });
+    renderIdeas();
+  }
+
   function renderIdeas() {
     const f = $("ideas-filter").value;
+    document.querySelectorAll("#ideas-pool-bar [data-ideas-pool]").forEach((b) => {
+      b.classList.toggle("btn-blue", b.dataset.ideasPool === f);
+    });
+    const cntPending = ideasCache.filter((it) => !it.has_script).length;
     const cntRunning = ideasCache.filter((it) => it.status === "RUNNING").length;
     const cntOutlineReady = ideasCache.filter((it) => !!it.has_outline && !it.has_script).length;
+    const cntScriptDone = ideasCache.filter((it) => !!it.has_script).length;
+    if ($("ideas-cnt-all")) $("ideas-cnt-all").textContent = String(ideasCache.length);
+    if ($("ideas-cnt-pending")) $("ideas-cnt-pending").textContent = String(cntPending);
+    if ($("ideas-cnt-running")) $("ideas-cnt-running").textContent = String(cntRunning);
+    if ($("ideas-cnt-outline-done")) $("ideas-cnt-outline-done").textContent = String(cntOutlineReady);
+    if ($("ideas-cnt-script-done")) $("ideas-cnt-script-done").textContent = String(cntScriptDone);
     updateIdeasLiveBannerMX(cntRunning, cntOutlineReady, lastAdasStateMX);
 
     const _ideaRankMX = (it) => {
@@ -210,6 +230,7 @@
     const rows = ideasCache.filter((it) => {
       if (f === "running_now") return it.status === "RUNNING";
       if (f === "outline_ready") return !!it.has_outline && !it.has_script;
+      if (f === "script_done") return !!it.has_script;
       if (f === "done") return !!(it.has_script && it.has_seo);
       if (f === "approved") return !!it.approved_for_script && !it.has_script;
       if (f === "queue_pending") return !it.has_script;
@@ -234,6 +255,9 @@
       const projBadge = it.bound_cg_project_id
         ? `<div style="margin-top:3px;"><a href="${escapeHtml(it.bound_cg_project_url || "#")}" target="_blank" class="pill ok" style="text-decoration:none; font-size:11px;" title="Project riêng: ${escapeHtml(it.bound_cg_project_id)}">📁 ${escapeHtml(it.bound_acc_id || "")} · ${escapeHtml(it.bound_project_name || it.bound_cg_project_id)}</a></div>`
         : "";
+      const distBadge = it.assigned_channel_name
+        ? `<div style="margin-top:3px;"><span class="pill ok" style="font-size:11px;" title="Đã phân bổ ${escapeHtml(it.assigned_group_label || "")} lúc ${escapeHtml(it.assigned_at || "")}">📺 ${escapeHtml(it.assigned_channel_name)}</span></div>`
+        : "";
       const approveAct = !it.approved_for_script
         ? `<button class="btn-purple" onclick="window._appApprove('${escapeHtml(mid)}')">Duyệt</button>`
         : (!it.has_script ? `<button onclick="window._appUnapprove('${escapeHtml(mid)}')" title="Hoàn về chờ duyệt">Hoàn</button>` : "");
@@ -243,7 +267,7 @@
         <td><strong>${escapeHtml(mid)}</strong></td>
         <td>
           <div>${escapeHtml((it.locked_title || it.draft_title_ja || "").slice(0, 95))}</div>
-          ${stepLine}${projBadge}
+          ${stepLine}${projBadge}${distBadge}
         </td>
         <td>${olPill}</td>
         <td><span class="pill ${it.approved_for_script ? "ok" : "warn"}">${it.approved_for_script ? "Đã duyệt" : "Chờ duyệt"}</span></td>
@@ -291,6 +315,46 @@
   };
   $("modal-close").addEventListener("click", () => $("detail-modal").classList.remove("open"));
   $("ideas-filter").addEventListener("change", renderIdeas);
+  document.querySelectorAll("#ideas-pool-bar [data-ideas-pool]").forEach((b) => {
+    b.addEventListener("click", () => setIdeasFilterMX(b.dataset.ideasPool));
+  });
+  if ($("btn-select-done-scripts")) {
+    $("btn-select-done-scripts").addEventListener("click", () => {
+      const byMid = new Map(ideasCache.map((x) => [String(x.ma_id || ""), x]));
+      if ($("ideas-filter") && $("ideas-filter").value !== "script_done" && $("ideas-filter").value !== "all") {
+        setIdeasFilterMX("script_done");
+      }
+      let picked = 0;
+      document.querySelectorAll("#ideas-tbody .idea-chk").forEach((c) => {
+        const mid = String(c.value || "").trim();
+        const it = byMid.get(mid);
+        if (it && !!it.has_script) {
+          c.checked = true;
+          selectedIdeaIdsSet.add(mid);
+          picked++;
+        }
+      });
+      updateIdeasSelUIMX();
+      if (!picked) alert("Chưa có kịch bản nào viết xong để tích chọn.");
+    });
+  }
+  if ($("btn-send-selected-to-dist")) {
+    $("btn-send-selected-to-dist").addEventListener("click", () => {
+      const doneIds = Array.from(selectedIdeaIdsSet).filter((mid) => {
+        const it = ideasCache.find((x) => x.ma_id === mid);
+        return it && !!it.has_script;
+      });
+      if (!doneIds.length) {
+        alert("Hãy tích chọn ít nhất 1 mã Đã Viết Xong Kịch Bản (hoặc bấm '☑️ Chọn KB Xong') trước!");
+        return;
+      }
+      const tabCls = document.querySelector('.tab-btn[data-tab="tab-cluster"]');
+      if (tabCls) tabCls.click();
+      setTimeout(() => {
+        if (window.StudioDistUI) window.StudioDistUI.preselectIdsFromTab1(doneIds);
+      }, 180);
+    });
+  }
   $("chk-all-ideas").addEventListener("change", (e) => {
     const checked = !!e.target.checked;
     document.querySelectorAll("#ideas-tbody .idea-chk").forEach((c) => {
@@ -417,6 +481,9 @@
     document.querySelectorAll("[data-cfilter-card]").forEach((card) => {
       card.classList.toggle("active", card.dataset.cfilterCard === activeClusterFilter);
     });
+    if (window.StudioDistUI) {
+      window.StudioDistUI.setStatsTab(activeClusterFilter === "outline_report" || activeClusterFilter === "outlines_in_kho" ? "outline" : "script");
+    }
     renderClusterTable();
   }
 
@@ -919,7 +986,9 @@
     const lowLbl = Math.round(Number(rep.low_threshold_pct ?? 20));
     const highLbl = Math.round(Number(rep.cluster_threshold_pct ?? 35));
     thead.innerHTML = '<tr><th>Nhóm / Folder Đầu Ra</th><th style="width:150px;">Khung / Tầng</th><th style="width:70px;">Số bài</th><th style="width:90px;">Trùng Max</th><th>Thành viên &amp; Gợi ý chọn</th><th style="width:120px;">Thao tác</th></tr>';
-    const groups = (rep.groups || []).filter((g) => activeClusterFilter === "all" || g.tier === activeClusterFilter);
+    const isGroupExact = String(activeClusterFilter || "").startsWith("group:");
+    const targetGid = isGroupExact ? activeClusterFilter.slice(6) : "";
+    const groups = (rep.groups || []).filter((g) => activeClusterFilter === "all" || (isGroupExact ? g.group_id === targetGid : g.tier === activeClusterFilter));
     if (!groups.length) {
       tbody.innerHTML = '<tr><td colspan="6" class="muted">Không có bài/nhóm nào thuộc khung đang chọn.</td></tr>';
       return;
@@ -989,6 +1058,7 @@
         parts.push(`🟢 ${latestClusterReport.so_hat_giong_doc_lap} Sạch | 🟡 ${midN} Nhẹ | 🔴 ${latestClusterReport.so_cum_trung} Cụm`);
       }
       if ($("st-last-summary")) $("st-last-summary").textContent = parts.length ? parts.join(" · ") : "Chưa phân loại";
+      if (window.StudioDistUI) window.StudioDistUI.updateFromSummary(sum);
       renderClusterTable();
     } catch (_) {}
   }
@@ -1290,6 +1360,21 @@
     } catch (_) {}
   }
 
+  if (window.StudioDistUI) {
+    window.StudioDistUI.init({
+      groupHostId: "dist-group-stats-host",
+      distHostId: "dist-panel-host",
+      getSelectedTab1Ids: () => Array.from(selectedIdeaIdsSet),
+      onFilterGroup: (gid, _tier) => {
+        if (gid === "__SEED_CLEAN__") setActiveClusterFilter("01_HAT_GIONG_DOC_LAP");
+        else if (gid === "__MILD_OVERLAP__") setActiveClusterFilter("02_TRUNG_NHE");
+        else if (gid === "__UNCLASSIFIED__") setActiveClusterFilter("all");
+        else setActiveClusterFilter("group:" + gid);
+      },
+      onViewOutlineReport: () => setActiveClusterFilter("outline_report"),
+      onAfterDistributionChange: () => { refreshIdeas(); refreshCluster(); },
+    });
+  }
   loadWfConfig();
   loadNineRouter();
   refreshAccounts();
